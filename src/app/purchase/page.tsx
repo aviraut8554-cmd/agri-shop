@@ -17,6 +17,11 @@ interface Row {
   line: PurchaseLineInput;
 }
 
+/** Batch number is needed for batch-tracked items; expiry is required by law
+ * for seeds, pesticides and bio products, optional for fertilizers. */
+const needsBatch = (r: Row) => !!r.product.batchTracked;
+const needsExpiry = (r: Row) => !!r.product.batchTracked && ["seed", "pesticide", "bio"].includes(r.product.category);
+
 export default function Page() {
   return (
     <Suspended>
@@ -38,6 +43,7 @@ function PurchasePage() {
   const [paperTotal, setPaperTotal] = useState(0);
   const [err, setErr] = useState("");
   const [busy, setBusy] = useState(false);
+  const [tried, setTried] = useState(false);
 
   useEffect(() => {
     if (!editId) return;
@@ -100,8 +106,13 @@ function PurchasePage() {
     if (!supplier) return setErr(t("selectSupplier"));
     if (!billNo.trim()) return setErr(t("supplierBillNo"));
     if (!rows.length) return;
-    const missing = rows.find((r) => r.product.batchTracked && (!r.line.batchNo.trim() || !r.line.expiry));
-    if (missing) return setErr(`${missing.line.name}: ${t("batch")} / ${t("expiry")}`);
+    setTried(true);
+    const noBatch = rows.find((r) => needsBatch(r) && !r.line.batchNo.trim());
+    if (noBatch) return setErr(t("needBatch").replace("{name}", noBatch.line.name));
+    const noExpiry = rows.find((r) => needsExpiry(r) && !r.line.expiry);
+    if (noExpiry) return setErr(t("needExpiry").replace("{name}", noExpiry.line.name));
+    const softMissing = rows.filter((r) => r.product.batchTracked && !r.line.expiry && !needsExpiry(r));
+    if (softMissing.length && !confirm(t("noExpiryConfirm").replace("{names}", softMissing.map((r) => r.line.name).join(", ")))) return;
     if (mismatch && !confirm(t("totalMismatch"))) return;
     setBusy(true);
     try {
@@ -138,8 +149,21 @@ function PurchasePage() {
                 <button className="px-2 text-xl text-slate-400 hover:text-red-600" onClick={() => setRows((rs) => rs.filter((x) => x.key !== r.key))}>×</button>
               </div>
               <div className="mt-2 grid grid-cols-2 gap-2 sm:grid-cols-9">
-                <Field label={t("batch")}><Input value={r.line.batchNo} onChange={(e) => update(r.key, { batchNo: e.target.value })} /></Field>
-                <Field label={t("expiry")} className="sm:col-span-2"><Input type="date" value={r.line.expiry} onChange={(e) => update(r.key, { expiry: e.target.value })} /></Field>
+                <Field label={needsBatch(r) ? `${t("batch")} *` : t("batch")}>
+                  <Input
+                    value={r.line.batchNo}
+                    onChange={(e) => update(r.key, { batchNo: e.target.value })}
+                    className={tried && needsBatch(r) && !r.line.batchNo.trim() ? "border-red-500 ring-2 ring-red-100" : ""}
+                  />
+                </Field>
+                <Field label={needsExpiry(r) ? `${t("expiry")} *` : t("expiry")} className="sm:col-span-2">
+                  <Input
+                    type="date"
+                    value={r.line.expiry}
+                    onChange={(e) => update(r.key, { expiry: e.target.value })}
+                    className={tried && needsExpiry(r) && !r.line.expiry ? "border-red-500 ring-2 ring-red-100" : ""}
+                  />
+                </Field>
                 <Field label={t("qty")}><NumInput value={r.line.qty} onChange={(n) => update(r.key, { qty: n })} /></Field>
                 <Field label={t("freeQty")}><NumInput value={r.line.freeQty ?? 0} onChange={(n) => update(r.key, { freeQty: n })} /></Field>
                 <Field label={t("rate")}><NumInput value={r.line.rate} onChange={(n) => update(r.key, { rate: n })} /></Field>

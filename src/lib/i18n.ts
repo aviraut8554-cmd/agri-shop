@@ -3,6 +3,9 @@ import type { Lang } from "./types";
 type Dict = Record<string, string>;
 
 const en: Dict = {
+  "needBatch": "{name}: enter the batch number.",
+  "needExpiry": "{name}: enter the expiry date. It is required for seeds and pesticides.",
+  "noExpiryConfirm": "No expiry date for: {names}. Save anyway?",
   "status": "Status",
   "active": "Active",
   "inactive": "Inactive",
@@ -285,6 +288,9 @@ const en: Dict = {
 };
 
 const hi: Dict = {
+  "needBatch": "{name}: बैच नंबर डालें।",
+  "needExpiry": "{name}: एक्सपायरी तारीख डालें। बीज और कीटनाशक के लिए ज़रूरी है।",
+  "noExpiryConfirm": "इनकी एक्सपायरी तारीख नहीं है: {names}। फिर भी सेव करें?",
   "status": "स्थिति",
   "active": "सक्रिय",
   "inactive": "निष्क्रिय",
@@ -567,6 +573,9 @@ const hi: Dict = {
 };
 
 const mr: Dict = {
+  "needBatch": "{name}: बॅच नंबर टाका.",
+  "needExpiry": "{name}: एक्सपायरी तारीख टाका. बियाणे आणि कीटकनाशकासाठी आवश्यक आहे.",
+  "noExpiryConfirm": "यांची एक्सपायरी तारीख नाही: {names}. तरी सेव्ह करायचे?",
   "status": "स्थिती",
   "active": "सक्रिय",
   "inactive": "निष्क्रिय",
