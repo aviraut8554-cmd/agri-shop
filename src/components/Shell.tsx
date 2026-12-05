@@ -1,8 +1,8 @@
 "use client";
 
 import Link from "next/link";
-import { usePathname } from "next/navigation";
-import { useState, type ReactNode } from "react";
+import { usePathname, useRouter } from "next/navigation";
+import { useEffect, useState, type ReactNode } from "react";
 import { useApp } from "./AppProvider";
 import { cx } from "./ui";
 import { Bell } from "./Bell";
@@ -28,6 +28,18 @@ export function Shell({ children }: { children: ReactNode }) {
   const { t, shop, user, logout, lang, setLang, online, sync, runSync } = useApp();
   const path = usePathname();
   const [open, setOpen] = useState(false);
+  const router = useRouter();
+  // F2 anywhere: start a new bill.
+  useEffect(() => {
+    const onKey = (e: KeyboardEvent) => {
+      if (e.key !== "F2") return;
+      e.preventDefault();
+      if (window.location.pathname.startsWith("/billing")) window.dispatchEvent(new Event("new-bill"));
+      else router.push("/billing/");
+    };
+    window.addEventListener("keydown", onKey);
+    return () => window.removeEventListener("keydown", onKey);
+  }, [router]);
   const active = (href: string) => (href === "/" ? path === "/" : path.startsWith(href));
   const nav = (
     <nav className="flex flex-col gap-0.5 p-2">

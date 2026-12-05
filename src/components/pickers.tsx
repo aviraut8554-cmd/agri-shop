@@ -4,17 +4,13 @@ import { useMemo, useRef, useState } from "react";
 import { useLiveQuery } from "dexie-react-hooks";
 import { db, stamp } from "@/lib/db";
 import { stockByProduct } from "@/lib/ops";
+import { matchScore } from "@/lib/search";
 import type { Party, PartyType, Product } from "@/lib/types";
 import { useApp } from "./AppProvider";
 import { Button, Field, Input, Modal, cx } from "./ui";
 
-function match(q: string, ...fields: string[]) {
-  const s = q.trim().toLowerCase();
-  if (!s) return true;
-  return s.split(/\s+/).every((w) => fields.some((f) => (f || "").toLowerCase().includes(w)));
-}
 
-export function ProductSearch({ onPick, autoFocus }: { onPick: (p: Product) => void; autoFocus?: boolean }) {
+export function ProductSearch({ onPick, autoFocus, inputId = "item-search" }: { onPick: (p: Product) => void; autoFocus?: boolean; inputId?: string }) {
   const { t } = useApp();
   const [q, setQ] = useState("");
   const [hi, setHi] = useState(0);
@@ -25,8 +21,11 @@ export function ProductSearch({ onPick, autoFocus }: { onPick: (p: Product) => v
     () =>
       (products ?? [])
         .filter((p) => p.active && !p.deleted)
-        .filter((p) => match(q, p.name, p.nameLocal, p.code, p.technical, p.company))
-        .slice(0, 30),
+        .map((p) => ({ p, score: p.code && p.code === q.trim() ? 3 : matchScore(q, [p.name, p.nameLocal, p.code, p.technical, p.company]) }))
+        .filter((x) => x.score > 0)
+        .sort((a, b) => b.score - a.score)
+        .slice(0, 30)
+        .map((x) => x.p),
     [products, q],
   );
   const pick = (p: Product) => {
@@ -39,6 +38,8 @@ export function ProductSearch({ onPick, autoFocus }: { onPick: (p: Product) => v
     <div className="relative">
       <Input
         ref={ref}
+        id={inputId}
+        autoComplete="off"
         autoFocus={autoFocus}
         placeholder={t("searchItem")}
         value={q}
@@ -47,7 +48,8 @@ export function ProductSearch({ onPick, autoFocus }: { onPick: (p: Product) => v
           setHi(0);
         }}
         onKeyDown={(e) => {
-          if (e.key === "ArrowDown") setHi((h) => Math.min(h + 1, list.length - 1));
+          if (e.key === "Escape") setQ("");
+          else if (e.key === "ArrowDown") setHi((h) => Math.min(h + 1, list.length - 1));
           else if (e.key === "ArrowUp") setHi((h) => Math.max(h - 1, 0));
           else if (e.key === "Enter" && list[hi]) {
             e.preventDefault();
@@ -104,7 +106,14 @@ export function PartySearch({
   const [adding, setAdding] = useState(false);
   const parties = useLiveQuery(() => db.parties.where("type").equals(type).toArray(), [type]);
   const list = useMemo(
-    () => (parties ?? []).filter((p) => !p.deleted && match(q, p.name, p.nameLocal, p.village, p.phone)).slice(0, 30),
+    () =>
+      (parties ?? [])
+        .filter((p) => !p.deleted)
+        .map((p) => ({ p, score: matchScore(q, [p.name, p.nameLocal, p.village], p.phone) }))
+        .filter((x) => x.score > 0)
+        .sort((a, b) => b.score - a.score)
+        .slice(0, 30)
+        .map((x) => x.p),
     [parties, q],
   );
   if (value) {
@@ -123,6 +132,8 @@ export function PartySearch({
   return (
     <div className="relative">
       <Input
+        id="party-search"
+        autoComplete="off"
         placeholder={`${t(type === "farmer" ? "selectFarmer" : "selectSupplier")}${allowNone ? ` (${t("walkIn")})` : ""}`}
         value={q}
         onChange={(e) => setQ(e.target.value)}

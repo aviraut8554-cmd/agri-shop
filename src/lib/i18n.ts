@@ -3,6 +3,10 @@ import type { Lang } from "./types";
 type Dict = Record<string, string>;
 
 const en: Dict = {
+  "repeatLast": "Repeat last bill",
+  "topProducts": "Most sold (tap to add)",
+  "billShortcuts": "F2 new bill · F3 item · F4 farmer · F9 save",
+  "discardBill": "Clear this bill and start a new one?",
   "bill": "Bill",
   "alerts": "Alerts",
   "alExpired": "{name} ({batch}) has expired",
@@ -371,6 +375,10 @@ const en: Dict = {
 };
 
 const hi: Dict = {
+  "repeatLast": "पिछला बिल दोहराएं",
+  "topProducts": "सबसे ज़्यादा बिकने वाले (दबाकर जोड़ें)",
+  "billShortcuts": "F2 नया बिल · F3 माल · F4 किसान · F9 सेव",
+  "discardBill": "यह बिल हटाकर नया बिल शुरू करें?",
   "bill": "बिल",
   "alerts": "सूचनाएं",
   "alExpired": "{name} ({batch}) एक्सपायर हो गया",
@@ -739,6 +747,10 @@ const hi: Dict = {
 };
 
 const mr: Dict = {
+  "repeatLast": "मागील बिल पुन्हा",
+  "topProducts": "सर्वात जास्त विकले जाणारे (दाबून जोडा)",
+  "billShortcuts": "F2 नवीन बिल · F3 माल · F4 शेतकरी · F9 सेव्ह",
+  "discardBill": "हे बिल काढून नवीन बिल सुरू करायचे?",
   "bill": "बिल",
   "alerts": "सूचना",
   "alExpired": "{name} ({batch}) एक्सपायर झाले",

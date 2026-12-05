@@ -6,6 +6,7 @@ import { useLiveQuery } from "dexie-react-hooks";
 import { audit, db, nowIso, stamp } from "@/lib/db";
 import { balances } from "@/lib/ops";
 import { INDIAN_STATES, money } from "@/lib/calc";
+import { matchScore } from "@/lib/search";
 import type { Party, PartyType } from "@/lib/types";
 import { useApp } from "./AppProvider";
 import { Button, Card, Empty, Field, Input, Modal, NumInput, PageTitle, Select, Table, Textarea } from "./ui";
@@ -21,7 +22,7 @@ export function PartiesList({ type }: { type: PartyType }) {
   const list = useMemo(() => {
     const s = q.toLowerCase();
     return (parties ?? []).filter(
-      (p) => !p.deleted && (!village || p.village === village) && (!s || [p.name, p.nameLocal, p.phone, p.village].some((f) => f.toLowerCase().includes(s))),
+      (p) => !p.deleted && (!village || p.village === village) && (!s || matchScore(s, [p.name, p.nameLocal, p.village], p.phone) > 0),
     );
   }, [parties, q, village]);
   const total = list.reduce((s, p) => s + Math.max(0, bal?.get(p.id) ?? 0), 0);

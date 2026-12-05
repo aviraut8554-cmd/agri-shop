@@ -10,6 +10,7 @@ import { audit, db, nowIso, stamp } from "@/lib/db";
 import { addOpeningStock, batchesWithStock, stockByBatch } from "@/lib/ops";
 import { addDays, daysBetween, fmtDate, r2 } from "@/lib/calc";
 import { today } from "@/lib/db";
+import { matchScore } from "@/lib/search";
 import type { Category, Product } from "@/lib/types";
 
 const CATS: Category[] = ["seed", "fertilizer", "pesticide", "bio", "other"];
@@ -112,7 +113,7 @@ function ProductsPage() {
     return (products ?? []).filter((p) => {
       if (p.deleted) return false;
       if (cat && p.category !== cat) return false;
-      if (s && ![p.name, p.nameLocal, p.company, p.technical, p.code].some((f) => f.toLowerCase().includes(s))) return false;
+      if (s && matchScore(s, [p.name, p.nameLocal, p.company, p.technical, p.code]) === 0) return false;
       const i = info?.get(p.id);
       const qty = i?.qty ?? 0;
       switch (filter) {

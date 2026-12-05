@@ -7,7 +7,7 @@ import { Suspended } from "@/components/Suspended";
 import { useApp } from "@/components/AppProvider";
 import { PartySearch, ProductSearch } from "@/components/pickers";
 import { Badge, Button, Card, Field, Input, NumInput, PageTitle, Select } from "@/components/ui";
-import { addDays, calcSaleLine, money, totals } from "@/lib/calc";
+import { addDays, calcSaleLine, fmtDate, money, totals } from "@/lib/calc";
 import { db, today } from "@/lib/db";
 import { balances, batchesWithStock, isDayLocked, saveSale, updateSale } from "@/lib/ops";
 import type { Batch, LineItem, Party, Product, Sale } from "@/lib/types";
@@ -91,18 +91,14 @@ function BillingPage() {
   const credit = Math.max(0, Math.round((tot.total - paidCash - paidUpi) * 100) / 100);
   const td = today();
 
-  const addProduct = async (p: Product) => {
+  /** Add a product (or more of it) to the bill: earliest-expiring usable batch, current rate. */
+  const addProduct = async (p: Product, qty = 1): Promise<boolean> => {
     const batches = await batchesFor(p.id, editing);
     const usable = batches.filter((b) => b.qty > 0 && (!b.expiry || b.expiry >= td));
-    const b = usable[0] ?? batches[0];
+    const b = usable[0] ?? batches.find((x) => !x.expiry || x.expiry >= td);
     if (!b) {
       setErr(t("errNoStock").replace("{name}", p.name));
-      return;
-    }
-    const existing = rows.find((r) => r.line.productId === p.id && r.line.batchId === b.id);
-    if (existing) {
-      updateLine(existing.key, { qty: existing.line.qty + 1 });
-      return;
+      return false;
     }
     const line = calcSaleLine({
       productId: p.id,
@@ -112,7 +108,7 @@ function BillingPage() {
       batchNo: b.batchNo,
       expiry: b.expiry,
       unit: p.unit,
-      qty: 1,
+      qty,
       rate: p.saleRate || p.mrp,
       discountPct: 0,
       gstRate: p.gstRate,
@@ -120,9 +116,88 @@ function BillingPage() {
       tax: 0,
       amount: 0,
     });
-    setRows((rs) => [...rs, { key: crypto.randomUUID(), product: p, batches, line }]);
+    setRows((rs) => {
+      const existing = rs.find((r) => r.line.productId === p.id && r.line.batchId === b.id);
+      if (existing) {
+        return rs.map((r) => (r === existing ? { ...r, line: calcSaleLine({ ...r.line, qty: r.line.qty + qty }) } : r));
+      }
+      return [...rs, { key: crypto.randomUUID(), product: p, batches, line }];
+    });
     setErr("");
+    return true;
   };
+
+  /** Most sold products of the last 90 days, for one-tap adding. */
+  const topProducts = useLiveQuery(async () => {
+    const since = addDays(today(), -90);
+    const qty = new Map<string, number>();
+    for (const sale of await db.sales.where("date").aboveOrEqual(since).toArray()) {
+      if (sale.status !== "active") continue;
+      for (const i of sale.items) qty.set(i.productId, (qty.get(i.productId) ?? 0) + 1);
+    }
+    const ids = [...qty.entries()].sort((a, b) => b[1] - a[1]).map(([id]) => id);
+    const products = (await db.products.bulkGet(ids)).filter((p): p is Product => !!p && !!p.active && !p.deleted);
+    return products.slice(0, 10);
+  }, []);
+
+  /** The selected farmer's last bill, to repeat it. */
+  const lastSale = useLiveQuery(async () => {
+    if (!party) return null;
+    const list = (await db.sales.where("partyId").equals(party.id).toArray()).filter((x) => x.status === "active" && x.id !== editing?.id);
+    list.sort((a, b) => b.date.localeCompare(a.date) || b.createdAt.localeCompare(a.createdAt));
+    return list[0] ?? null;
+  }, [party, editing]);
+
+  const repeatLast = async () => {
+    if (!lastSale) return;
+    const missing: string[] = [];
+    for (const li of lastSale.items) {
+      const p = await db.products.get(li.productId);
+      if (!p || !p.active || p.deleted || !(await addProduct(p, li.qty))) missing.push(li.name);
+    }
+    setErr(missing.length ? t("errNoStock").replace("{name}", missing.join(", ")) : "");
+  };
+
+  const resetBill = () => {
+    setRows([]);
+    setParty(null);
+    setCash(0);
+    setUpi(0);
+    setPayMode("cash");
+    setSeason("");
+    setErr("");
+    setDate(today());
+    setTimeout(() => document.getElementById("item-search")?.focus(), 50);
+  };
+
+  // Keyboard shortcuts: F3 item search, F4 farmer, F9 save; F2 (from the header) new bill.
+  useEffect(() => {
+    const onKey = (e: KeyboardEvent) => {
+      const typing = e.target instanceof HTMLElement && /^(INPUT|SELECT|TEXTAREA)$/.test(e.target.tagName);
+      if (e.key === "F9") {
+        e.preventDefault();
+        document.getElementById("save-bill")?.click();
+      } else if (e.key === "F3" || (e.key === "/" && !typing)) {
+        e.preventDefault();
+        document.getElementById("item-search")?.focus();
+      } else if (e.key === "F4") {
+        e.preventDefault();
+        document.getElementById("party-search")?.focus();
+      }
+    };
+    window.addEventListener("keydown", onKey);
+    return () => window.removeEventListener("keydown", onKey);
+  }, []);
+
+  useEffect(() => {
+    const onNew = () => {
+      if (editing) return;
+      if (rows.length && !confirm(t("discardBill"))) return;
+      resetBill();
+    };
+    window.addEventListener("new-bill", onNew);
+    return () => window.removeEventListener("new-bill", onNew);
+  });
 
   const updateLine = (key: string, patch: Partial<LineItem>) =>
     setRows((rs) =>
@@ -196,7 +271,9 @@ function BillingPage() {
 
   return (
     <>
-      <PageTitle>{editing ? `${t("edit")} — ${editing.billNo}` : t("billing")}</PageTitle>
+      <PageTitle action={<span className="hidden text-xs text-slate-500 lg:inline">{t("billShortcuts")}</span>}>
+        {editing ? `${t("edit")} — ${editing.billNo}` : t("billing")}
+      </PageTitle>
       <div className="grid gap-4 lg:grid-cols-[1fr_320px]">
         <div className="flex flex-col gap-4">
           <Card>
@@ -210,9 +287,33 @@ function BillingPage() {
                 {party.creditLimit > 0 && <> · {t("creditLimit")}: {money(party.creditLimit)}</>}
               </div>
             )}
+            {party && lastSale && !editing && (
+              <button
+                onClick={repeatLast}
+                className="mt-2 w-full rounded-lg border border-dashed border-emerald-400 bg-emerald-50 px-3 py-2 text-left text-sm text-emerald-900 hover:bg-emerald-100"
+              >
+                ↻ {t("repeatLast")} · {fmtDate(lastSale.date)} · {lastSale.items.map((i) => `${i.name} × ${i.qty}`).join(", ")} · {money(lastSale.total)}
+              </button>
+            )}
           </Card>
           <Card>
-            <ProductSearch onPick={addProduct} autoFocus />
+            <ProductSearch onPick={(p) => addProduct(p)} autoFocus />
+            {(topProducts ?? []).length > 0 && (
+              <div className="mt-3">
+                <div className="mb-1 text-xs font-medium text-slate-500">{t("topProducts")}</div>
+                <div className="flex flex-wrap gap-1.5">
+                  {topProducts!.map((p) => (
+                    <button
+                      key={p.id}
+                      onClick={() => addProduct(p)}
+                      className="rounded-full border border-slate-300 bg-white px-3 py-1.5 text-sm hover:border-emerald-500 hover:bg-emerald-50"
+                    >
+                      + {p.name}
+                    </button>
+                  ))}
+                </div>
+              </div>
+            )}
             <div className="mt-3 flex flex-col divide-y divide-slate-100">
               {rows.map((r, i) => {
                 const w = warnings(r);
@@ -284,8 +385,8 @@ function BillingPage() {
             </div>
           )}
           {err && <p className="mt-3 text-sm text-red-600">{err}</p>}
-          <Button className="mt-4 w-full text-base" disabled={busy || rows.length === 0} onClick={save}>
-            {t("saveBill")} · {money(tot.total)}
+          <Button id="save-bill" className="mt-4 w-full text-base" disabled={busy || rows.length === 0} onClick={save}>
+            {t("saveBill")} · {money(tot.total)} <span className="hidden text-xs font-normal opacity-80 lg:inline">(F9)</span>
           </Button>
         </Card>
       </div>

@@ -68,6 +68,23 @@ function PurchasePage() {
     })();
   }, [editId]);
 
+  useEffect(() => {
+    const onKey = (e: KeyboardEvent) => {
+      if (e.key === "F9") {
+        e.preventDefault();
+        document.getElementById("save-purchase")?.click();
+      } else if (e.key === "F3") {
+        e.preventDefault();
+        document.getElementById("item-search")?.focus();
+      } else if (e.key === "F4") {
+        e.preventDefault();
+        document.getElementById("party-search")?.focus();
+      }
+    };
+    window.addEventListener("keydown", onKey);
+    return () => window.removeEventListener("keydown", onKey);
+  }, []);
+
   const pickSupplier = (s: Party | null) => {
     setSupplier(s);
     if (s) setDueDate(addDays(date, s.creditDays || 0));
@@ -189,7 +206,9 @@ function PurchasePage() {
           <div className="text-xl font-bold">{money(tot.total)}</div>
         </div>
         {err && <p className="mt-2 text-sm text-red-600">{err}</p>}
-        <Button className="mt-3 w-full" disabled={busy || !rows.length} onClick={save}>{t("savePurchase")}</Button>
+        <Button id="save-purchase" className="mt-3 w-full" disabled={busy || !rows.length} onClick={save}>
+          {t("savePurchase")} <span className="hidden text-xs font-normal opacity-80 lg:inline">(F9)</span>
+        </Button>
       </Card>
     </>
   );

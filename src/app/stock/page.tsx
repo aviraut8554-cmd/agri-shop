@@ -8,6 +8,7 @@ import { Badge, Button, Card, Empty, Field, Input, Modal, NumInput, PageTitle, S
 import { addDays, daysBetween, fmtDate, money, r2 } from "@/lib/calc";
 import { db, today } from "@/lib/db";
 import { adjustStock, stockByBatch } from "@/lib/ops";
+import { matchScore } from "@/lib/search";
 import type { Batch, MoveReason, Product } from "@/lib/types";
 
 interface BRow {
@@ -38,7 +39,7 @@ export default function StockPage() {
   const td = today();
   const rows = useMemo(() => {
     const s = q.toLowerCase();
-    return (data?.rows ?? []).filter((r) => !s || [r.product.name, r.product.company, r.batch.batchNo].some((f) => f.toLowerCase().includes(s)));
+    return (data?.rows ?? []).filter((r) => !s || matchScore(s, [r.product.name, r.product.nameLocal, r.product.company, r.batch.batchNo]) > 0);
   }, [data, q]);
   const inStock = rows.filter((r) => r.qty > 0);
   const expiring = inStock
