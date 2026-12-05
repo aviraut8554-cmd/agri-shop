@@ -20,6 +20,7 @@ const NAV: { href: string; key: string; icon: string }[] = [
   { href: "/products/", key: "products", icon: "🌱" },
   { href: "/stock/", key: "stock", icon: "📊" },
   { href: "/cashbook/", key: "cashbook", icon: "₹" },
+  { href: "/insights/", key: "insights", icon: "💡" },
   { href: "/reports/", key: "reports", icon: "📈" },
   { href: "/settings/", key: "settings", icon: "⚙" },
 ];

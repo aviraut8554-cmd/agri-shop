@@ -56,3 +56,28 @@ test("alerts cover stock, farmers, suppliers, licences and shop routine", async 
   await snooze([list[0].id]);
   assert.ok((await snoozed())[list[0].id]);
 });
+
+test("insights add up with the demo data", async () => {
+  const { computeInsights } = await import("../src/lib/insights");
+  const { addDays, today } = { addDays: (await import("../src/lib/calc")).addDays, today: (await import("../src/lib/db")).today };
+  const td = today();
+  const r = { from: addDays(td, -89), to: td };
+  const ins = await computeInsights(r);
+  const sales = (await db.sales.toArray()).filter((s) => s.status === "active" && s.date >= r.from);
+  const returns = (await db.returns.toArray()).filter((x) => x.kind === "sale");
+  const gross = sales.reduce((s, x) => s + x.total, 0) - returns.reduce((s, x) => s + x.total, 0);
+  assert.ok(Math.abs(ins.kpis.sales - gross) < 0.01, `net sales ${ins.kpis.sales} vs ${gross}`);
+  assert.equal(ins.kpis.bills, sales.length);
+  assert.ok(Math.abs(ins.mix.cash + ins.mix.upi + ins.mix.credit - sales.reduce((s, x) => s + x.total, 0)) < 0.01, "payment mix adds to sales");
+  assert.ok(Math.abs(ins.trend.reduce((s, x) => s + x.sales, 0) - sales.reduce((s, x) => s + x.total, 0)) < 0.01, "trend adds to sales");
+  assert.ok(Math.abs(ins.categories.reduce((s, x) => s + x.sales, 0) - sales.reduce((s, x) => s + x.total, 0)) < 1, "categories add to sales");
+  assert.ok(ins.kpis.grossProfit > 0 && ins.kpis.marginPct > 0 && ins.kpis.marginPct < 100);
+  assert.equal(ins.kpis.netProfit, Math.round((ins.kpis.grossProfit - ins.kpis.expenses) * 100) / 100);
+  assert.ok(ins.dues.total > 0 && ins.dues.overdue > 0);
+  assert.ok(ins.stock.value > 0 && ins.stock.expiredValue > 0);
+  assert.ok(ins.products.length > 0 && ins.farmers.length > 0 && ins.villages.length > 0);
+  // Today only: hourly trend.
+  const one = await computeInsights({ from: td, to: td });
+  assert.equal(one.trendUnit, "hour");
+  assert.equal(one.prevRange.from, addDays(td, -1));
+});
