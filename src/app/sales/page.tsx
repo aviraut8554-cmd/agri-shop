@@ -86,6 +86,8 @@ function SalesList() {
   );
 }
 
+const printedBills = new Set<string>();
+
 function SaleView({ id, autoPrint }: { id: string; autoPrint: boolean }) {
   const { t, ctx, can, shop } = useApp();
   const router = useRouter();
@@ -96,11 +98,16 @@ function SaleView({ id, autoPrint }: { id: string; autoPrint: boolean }) {
   const [busy, setBusy] = useState(false);
   const [cn, setCn] = useState<Return | null>(null);
   useEffect(() => {
-    if (sale && autoPrint) {
-      const tm = setTimeout(() => window.print(), 400);
-      return () => clearTimeout(tm);
-    }
-  }, [sale, autoPrint]);
+    // Print once, right after the bill is saved. Sync later updates the same
+    // record; that must not open the print dialog again.
+    if (!sale || !autoPrint || printedBills.has(sale.id)) return;
+    printedBills.add(sale.id);
+    const billId = sale.id;
+    setTimeout(() => {
+      window.print();
+      router.replace(`/sales/?id=${billId}`);
+    }, 400);
+  }, [sale, autoPrint, router]);
   if (sale === undefined) return null;
   if (sale === null) return <Empty>{t("noData")}</Empty>;
   const pdf = async () => {
