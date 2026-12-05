@@ -233,3 +233,9 @@ export interface Setting {
   key: string;
   value: string;
 }
+
+/** A billing device of the shop; each has its own bill-number prefix. */
+export interface Device extends SyncFields {
+  name: string;
+  prefix: string;
+}

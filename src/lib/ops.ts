@@ -147,13 +147,24 @@ export async function nextBillNo(date: string, series: "inv" | "cn" = "inv"): Pr
   const prefix = await getSetting("devicePrefix", "A");
   const year = fy(date);
   const key = series === "inv" ? `seq:${prefix}:${year}` : `seq:CN-${prefix}:${year}`;
-  const n = Number(await getSetting(key, "0")) + 1;
+  const head = `${series === "cn" ? "CN-" : ""}${prefix}/${year}/`;
+  let maxUsed = 0;
+  if (series === "inv") {
+    await db.sales.where("billNo").startsWith(head).each((x) => {
+      maxUsed = Math.max(maxUsed, Number(x.billNo.slice(head.length)) || 0);
+    });
+  } else {
+    await db.returns.each((x) => {
+      if (x.creditNoteNo.startsWith(head)) maxUsed = Math.max(maxUsed, Number(x.creditNoteNo.slice(head.length)) || 0);
+    });
+  }
+  const n = Math.max(Number(await getSetting(key, "0")), maxUsed) + 1;
   await setSetting(key, String(n));
-  return `${series === "cn" ? "CN-" : ""}${prefix}/${year}/${String(n).padStart(4, "0")}`;
+  return `${head}${String(n).padStart(4, "0")}`;
 }
 
 async function assertOpen(date: string) {
-  if (await db.dayClosings.where("date").equals(date).first()) {
+  if (await isDayLocked(date)) {
     throw new Error(`Day ${date} is closed. Reopen it in Cash Book first.`);
   }
 }
@@ -212,6 +223,53 @@ export async function saveSale(ctx: Ctx, input: SaleInput): Promise<Sale> {
     },
   );
   return saved;
+}
+
+/** Owner edit of a saved bill. The bill keeps its number; old stock moves are
+ * voided and new ones written, so stock and khata follow the new items. */
+export async function updateSale(ctx: Ctx, old: Sale, input: SaleInput): Promise<Sale> {
+  if (old.status !== "active") throw new Error("Cancelled bills cannot be edited");
+  if ((await db.returns.where("refId").equals(old.id).count()) > 0) throw new Error("This bill has a return. It cannot be edited.");
+  await assertOpen(old.date);
+  await assertOpen(input.date);
+  const t = totals(input.items);
+  const credit = r2(t.total - input.paidCash - input.paidUpi);
+  if (credit < 0) throw new Error("Paid amount is more than bill total");
+  if (credit > 0 && !input.party) throw new Error("Credit needs a farmer");
+  const paid = await allocatedTo(old.id);
+  if (paid > credit) throw new Error(`Payments of ${paid} are linked to this bill; credit cannot be less than that.`);
+  if (paid > 0 && input.party?.id !== old.partyId) throw new Error("Payments are linked to this bill; the farmer cannot be changed.");
+  const updated: Sale = {
+    ...old,
+    date: input.date,
+    partyId: input.party?.id ?? "",
+    partyName: input.party?.name ?? "Walk-in",
+    partyState: input.partyState,
+    items: input.items,
+    taxable: t.taxable,
+    tax: t.tax,
+    interState: (input.partyState && input.partyState !== input.shopState ? 1 : 0) as 0 | 1,
+    roundOff: t.roundOff,
+    total: t.total,
+    paidCash: r2(input.paidCash),
+    paidUpi: r2(input.paidUpi),
+    credit,
+    dueDate: credit > 0 ? input.dueDate : "",
+    season: credit > 0 ? input.season : "",
+    updatedAt: nowIso(),
+  };
+  await db.transaction("rw", [db.sales, db.stockMoves, db.audit, db.outbox, db.dayClosings], async () => {
+    const moves = await db.stockMoves.where("refId").equals(old.id).toArray();
+    for (const m of moves) {
+      if (!m.deleted && m.reason === "sale") await db.stockMoves.update(m.id, { deleted: 1, updatedAt: nowIso() });
+    }
+    for (const li of input.items) {
+      await move(ctx, { id: li.batchId, productId: li.productId }, -li.qty, "sale", "sale", old.id, input.date);
+    }
+    await db.sales.put(updated);
+    await audit(ctx.shopId, ctx.user, "sales", old.id, "update", `edited ${old.billNo}: ${old.total} -> ${updated.total}`);
+  });
+  return updated;
 }
 
 export async function cancelSale(ctx: Ctx, sale: Sale, reason: string) {
@@ -603,7 +661,7 @@ async function cashBefore(date: string): Promise<number> {
     n += r.kind === "sale" ? -r.total : r.total;
   });
   await db.dayClosings.where("date").below(date).each((c) => {
-    n += c.countedCash - c.expectedCash;
+    if (!c.deleted) n += c.countedCash - c.expectedCash;
   });
   return r2(n);
 }
@@ -629,7 +687,7 @@ export async function cashBook(date: string) {
   const refundCash = r2(rets.filter((r) => r.kind === "sale").reduce((s, r) => s + r.total, 0));
   const refundIn = r2(rets.filter((r) => r.kind === "purchase").reduce((s, r) => s + r.total, 0));
   const closing = r2(opening + cashSales + cashIn + refundIn - cashOut - expCash - refundCash);
-  const closed = await db.dayClosings.where("date").equals(date).first();
+  const closed = (await db.dayClosings.where("date").equals(date).toArray()).find((c) => !c.deleted);
   return {
     opening, cashSales, upiSales, creditSales, cashIn, bankIn, cashOut, bankOut,
     expCash, expBank, refundCash, refundIn, closing, closed, sales, pays, exps,
@@ -637,5 +695,5 @@ export async function cashBook(date: string) {
 }
 
 export async function isDayLocked(date: string): Promise<boolean> {
-  return !!(await db.dayClosings.where("date").equals(date).first());
+  return (await db.dayClosings.where("date").equals(date).toArray()).some((c) => !c.deleted);
 }

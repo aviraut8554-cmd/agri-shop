@@ -1,0 +1,229 @@
+"use client";
+
+import { createClient, type SupabaseClient } from "@supabase/supabase-js";
+import { SYNC_TABLES, db, getSetting, markRemote, nowIso, setSetting, stamp } from "./db";
+import type { Role } from "./types";
+
+// Public values (the publishable key is meant to be in the browser).
+const URL = process.env.NEXT_PUBLIC_SUPABASE_URL || "https://ifkxdgfciesiwkycicmy.supabase.co";
+const KEY = process.env.NEXT_PUBLIC_SUPABASE_PUBLISHABLE_KEY || "sb_publishable_LVYlAFkZWukjDL3IfJIlqw_Y1U2vB_H";
+
+let client: SupabaseClient | null = null;
+/** Tests replace the cloud client with an in-memory fake. */
+export function setClientForTests(c: unknown) {
+  client = c as SupabaseClient;
+}
+export function supa(): SupabaseClient {
+  if (!client) client = createClient(URL, KEY, { auth: { persistSession: true, autoRefreshToken: true } });
+  return client;
+}
+
+export interface Membership {
+  shopId: string;
+  shopName: string;
+  role: Role;
+  displayName: string;
+  email: string;
+  discountLimitPct: number;
+  userId: string;
+  active: boolean;
+}
+
+const MEMBER_KEY = "cloudMember";
+
+export async function cachedMember(): Promise<Membership | null> {
+  const v = await getSetting(MEMBER_KEY);
+  return v ? (JSON.parse(v) as Membership) : null;
+}
+export async function setCachedMember(m: Membership | null) {
+  await setSetting(MEMBER_KEY, m ? JSON.stringify(m) : "");
+}
+
+export async function myMemberships(): Promise<Membership[]> {
+  const { data: u } = await supa().auth.getUser();
+  if (!u.user) return [];
+  const { data, error } = await supa()
+    .from("shop_members")
+    .select("shop_id, role, display_name, email, discount_limit_pct, user_id, shops(name, active)")
+    .eq("user_id", u.user.id);
+  if (error) throw error;
+  return (data ?? []).map((r) => {
+    const shop = (Array.isArray(r.shops) ? r.shops[0] : r.shops) as { name: string; active: boolean } | null;
+    return {
+      shopId: r.shop_id,
+      shopName: shop?.name ?? "",
+      role: r.role as Role,
+      displayName: r.display_name || r.email,
+      email: r.email,
+      discountLimitPct: Number(r.discount_limit_pct),
+      userId: r.user_id,
+      active: shop?.active ?? true,
+    };
+  });
+}
+
+export async function createCloudShop(id: string, name: string): Promise<void> {
+  const { data: u } = await supa().auth.getUser();
+  if (!u.user) throw new Error("Not signed in");
+  const { error } = await supa().from("shops").insert({ id, name, owner_id: u.user.id });
+  if (error) throw error;
+}
+
+/* ---------------- Sync ---------------- */
+
+type Row = Record<string, unknown> & { id: string; _dirty?: number; updatedAt?: string; at?: string };
+
+const CHUNK = 300;
+
+/** Number of local changes not yet in the cloud. */
+export async function pendingCount(): Promise<number> {
+  let n = 0;
+  for (const t of SYNC_TABLES) n += await db.table(t).filter((r: Row) => r._dirty !== 0).count();
+  return n;
+}
+
+async function push(shopId: string): Promise<number> {
+  let sent = 0;
+  for (const t of SYNC_TABLES) {
+    const rows = (await db.table(t).filter((r: Row) => r._dirty !== 0).toArray()) as Row[];
+    for (let i = 0; i < rows.length; i += CHUNK) {
+      const part = rows.slice(i, i + CHUNK);
+      const payload = part.map((r) => {
+        const data = { ...r };
+        delete data._dirty;
+        return {
+          shop_id: shopId,
+          table_name: t,
+          id: r.id,
+          data,
+          deleted: !!r.deleted,
+          client_updated_at: (r.updatedAt as string) || (r.at as string) || nowIso(),
+        };
+      });
+      const { error } = await supa().from("records").upsert(payload, { onConflict: "shop_id,table_name,id" });
+      if (error) throw error;
+      // Clear the dirty flag only if the record did not change meanwhile.
+      await db.transaction("rw", db.table(t), async () => {
+        markRemote();
+        for (const r of part) {
+          const cur = (await db.table(t).get(r.id)) as Row | undefined;
+          if (cur && (cur.updatedAt ?? cur.at) === (r.updatedAt ?? r.at)) await db.table(t).update(r.id, { _dirty: 0 });
+        }
+      });
+      sent += part.length;
+    }
+  }
+  return sent;
+}
+
+async function pull(shopId: string): Promise<number> {
+  const key = `lastPull:${shopId}`;
+  const since = (await getSetting(key)) || "1970-01-01T00:00:00Z";
+  let offset = 0;
+  let maxSeen = since;
+  let got = 0;
+  for (;;) {
+    const { data, error } = await supa()
+      .from("records")
+      .select("table_name, id, data, server_updated_at")
+      .eq("shop_id", shopId)
+      .gt("server_updated_at", since)
+      .order("server_updated_at", { ascending: true })
+      .order("table_name", { ascending: true })
+      .order("id", { ascending: true })
+      .range(offset, offset + 999);
+    if (error) throw error;
+    if (!data?.length) break;
+    const byTable = new Map<string, Row[]>();
+    for (const r of data) {
+      if (!(SYNC_TABLES as readonly string[]).includes(r.table_name)) continue;
+      const list = byTable.get(r.table_name) ?? [];
+      list.push({ ...(r.data as Row), _dirty: 0 });
+      byTable.set(r.table_name, list);
+      if (r.server_updated_at > maxSeen) maxSeen = r.server_updated_at;
+    }
+    for (const [t, rows] of byTable) {
+      await db.transaction("rw", db.table(t), async () => {
+        markRemote();
+        for (const r of rows) {
+          const local = (await db.table(t).get(r.id)) as Row | undefined;
+          if (local && local._dirty === 1) continue; // local change wins; it is pushed next round
+          await db.table(t).put(r);
+        }
+      });
+    }
+    got += data.length;
+    if (data.length < 1000) break;
+    offset += 1000;
+  }
+  // Re-read the last minute next time: rows committed late with an earlier
+  // timestamp are not missed (re-applying a row is harmless).
+  if (maxSeen !== since) {
+    const back = new Date(new Date(maxSeen).getTime() - 60_000).toISOString();
+    await setSetting(key, back > since ? back : since);
+  }
+  return got;
+}
+
+export interface SyncResult {
+  pushed: number;
+  pulled: number;
+  at: string;
+}
+
+let running: Promise<SyncResult> | null = null;
+
+/** Push local changes, then pull changes from other devices. */
+export function syncNow(shopId: string): Promise<SyncResult> {
+  if (running) return running;
+  running = (async () => {
+    try {
+      const pushed = await push(shopId);
+      const pulled = await pull(shopId);
+      const at = nowIso();
+      await setSetting("lastSync", at);
+      return { pushed, pulled, at };
+    } finally {
+      running = null;
+    }
+  })();
+  return running;
+}
+
+/** Remove all shop data from this device (used when switching to another shop). */
+export async function clearLocalShopData() {
+  await db.transaction("rw", [...SYNC_TABLES.map((t) => db.table(t)), db.users, db.outbox, db.settings], async () => {
+    for (const t of SYNC_TABLES) await db.table(t).clear();
+    await db.users.clear();
+    await db.outbox.clear();
+    const keys = (await db.settings.toArray()).map((s) => s.key).filter((k) => k.startsWith("lastPull:") || k.startsWith("seq:") || ["shopId", MEMBER_KEY, "deviceId", "devicePrefix", "lastSync", "currentUser"].includes(k));
+    await db.settings.bulkDelete(keys);
+  });
+}
+
+/** Register this device with a bill prefix no other device of the shop uses. */
+export async function registerDevice(shopId: string, user: string): Promise<string> {
+  const mine = await getSetting("deviceId");
+  if (mine) {
+    const d = await db.devices.get(mine);
+    if (d && !d.deleted) {
+      await setSetting("devicePrefix", d.prefix);
+      return d.prefix;
+    }
+  }
+  const used = new Set<string>();
+  await db.devices.each((d) => {
+    if (!d.deleted) used.add(d.prefix);
+  });
+  await db.sales.each((s) => used.add(s.billNo.split("/")[0]));
+  let prefix = "";
+  for (const c of "ABCDEFGHJKLMNPQRSTUVWXYZ") if (!used.has(c)) { prefix = c; break; }
+  if (!prefix) prefix = "Z" + Math.floor(10 + Math.random() * 89);
+  const ua = typeof navigator !== "undefined" ? navigator.userAgent : "";
+  const name = /Android/i.test(ua) ? "Android" : /iPhone|iPad/i.test(ua) ? "iPhone" : /Windows/i.test(ua) ? "Windows PC" : "Device";
+  const d = stamp(shopId, user, { name: `${name} ${prefix}`, prefix });
+  await db.devices.add(d);
+  await setSetting("deviceId", d.id);
+  await setSetting("devicePrefix", prefix);
+  return prefix;
+}

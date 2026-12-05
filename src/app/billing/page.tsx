@@ -1,15 +1,16 @@
 "use client";
 
-import { useMemo, useState } from "react";
+import { useEffect, useMemo, useState } from "react";
 import { useLiveQuery } from "dexie-react-hooks";
-import { useRouter } from "next/navigation";
+import { useRouter, useSearchParams } from "next/navigation";
+import { Suspended } from "@/components/Suspended";
 import { useApp } from "@/components/AppProvider";
 import { PartySearch, ProductSearch } from "@/components/pickers";
 import { Badge, Button, Card, Field, Input, NumInput, PageTitle, Select } from "@/components/ui";
 import { addDays, calcSaleLine, money, totals } from "@/lib/calc";
-import { today } from "@/lib/db";
-import { balances, batchesWithStock, isDayLocked, saveSale } from "@/lib/ops";
-import type { Batch, LineItem, Party, Product } from "@/lib/types";
+import { db, today } from "@/lib/db";
+import { balances, batchesWithStock, isDayLocked, saveSale, updateSale } from "@/lib/ops";
+import type { Batch, LineItem, Party, Product, Sale } from "@/lib/types";
 
 type BatchQ = Batch & { qty: number };
 interface Row {
@@ -19,9 +20,29 @@ interface Row {
   line: LineItem;
 }
 
-export default function BillingPage() {
-  const { t, ctx, shop, user } = useApp();
+export default function Page() {
+  return (
+    <Suspended>
+      <BillingPage />
+    </Suspended>
+  );
+}
+
+/** Stock of batches, with this bill's own quantities added back while editing. */
+async function batchesFor(productId: string, editing: Sale | null): Promise<BatchQ[]> {
+  const list = await batchesWithStock(productId);
+  if (!editing) return list;
+  return list.map((b) => ({
+    ...b,
+    qty: b.qty + editing.items.filter((i) => i.batchId === b.id).reduce((s, i) => s + i.qty, 0),
+  }));
+}
+
+function BillingPage() {
+  const { t, ctx, shop, user, can } = useApp();
   const router = useRouter();
+  const editId = useSearchParams().get("edit");
+  const [editing, setEditing] = useState<Sale | null>(null);
   const [party, setParty] = useState<Party | null>(null);
   const [rows, setRows] = useState<Row[]>([]);
   const [cash, setCash] = useState(0);
@@ -33,7 +54,35 @@ export default function BillingPage() {
   const [err, setErr] = useState("");
   const [busy, setBusy] = useState(false);
   const partyBal =
-    useLiveQuery(async () => (party ? ((await balances("farmer")).get(party.id) ?? 0) : 0), [party]) ?? 0;
+    useLiveQuery(
+      async () => (party ? ((await balances("farmer")).get(party.id) ?? 0) - (editing?.partyId === party.id ? editing.credit : 0) : 0),
+      [party, editing],
+    ) ?? 0;
+
+  // Load a saved bill for editing (owner only).
+  useEffect(() => {
+    if (!editId) return;
+    (async () => {
+      const sale = await db.sales.get(editId);
+      if (!sale) return;
+      const loaded: Row[] = [];
+      for (const li of sale.items) {
+        const product = await db.products.get(li.productId);
+        if (!product) continue;
+        loaded.push({ key: crypto.randomUUID(), product, batches: await batchesFor(li.productId, sale), line: li });
+      }
+      const p = sale.partyId ? ((await db.parties.get(sale.partyId)) ?? null) : null;
+      setEditing(sale);
+      setParty(p);
+      setRows(loaded);
+      setDate(sale.date);
+      setCash(sale.paidCash);
+      setUpi(sale.paidUpi);
+      setPayMode(sale.credit > 0 && sale.paidCash + sale.paidUpi > 0 ? "mix" : sale.credit > 0 ? "credit" : sale.paidUpi > 0 && sale.paidCash > 0 ? "mix" : sale.paidUpi > 0 ? "upi" : "cash");
+      if (sale.dueDate) setDueDate(sale.dueDate);
+      setSeason(sale.season);
+    })();
+  }, [editId]);
 
   const items = rows.map((r) => r.line);
   const tot = useMemo(() => totals(items), [items]);
@@ -43,7 +92,7 @@ export default function BillingPage() {
   const td = today();
 
   const addProduct = async (p: Product) => {
-    const batches = await batchesWithStock(p.id);
+    const batches = await batchesFor(p.id, editing);
     const usable = batches.filter((b) => b.qty > 0 && (!b.expiry || b.expiry >= td));
     const b = usable[0] ?? batches[0];
     if (!b) {
@@ -120,7 +169,7 @@ export default function BillingPage() {
     if (overLimit && !confirm(`${t("overLimit")}. Continue?`)) return;
     setBusy(true);
     try {
-      const sale = await saveSale(ctx, {
+      const input = {
         date,
         party,
         partyState: party?.state || shop.state,
@@ -130,8 +179,15 @@ export default function BillingPage() {
         paidUpi,
         dueDate,
         season,
-      });
-      router.push(`/sales/?id=${sale.id}&print=1`);
+      };
+      if (editing) {
+        if (!can("editBills")) throw new Error(t("ownerOnly"));
+        await updateSale(ctx, editing, input);
+        router.push(`/sales/?id=${editing.id}`);
+      } else {
+        const sale = await saveSale(ctx, input);
+        router.push(`/sales/?id=${sale.id}&print=1`);
+      }
     } catch (e) {
       setErr((e as Error).message);
       setBusy(false);
@@ -140,7 +196,7 @@ export default function BillingPage() {
 
   return (
     <>
-      <PageTitle>{t("billing")}</PageTitle>
+      <PageTitle>{editing ? `${t("edit")} — ${editing.billNo}` : t("billing")}</PageTitle>
       <div className="grid gap-4 lg:grid-cols-[1fr_320px]">
         <div className="flex flex-col gap-4">
           <Card>

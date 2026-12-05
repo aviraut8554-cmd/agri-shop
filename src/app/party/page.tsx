@@ -10,6 +10,7 @@ import { Badge, Button, Card, Empty, Field, Input, Modal, NumInput, Select, Tabl
 import { fmtDate, money } from "@/lib/calc";
 import { db, today } from "@/lib/db";
 import { deletePayment, ledger, openDocs, savePayment, type LedgerRow, type OpenDoc } from "@/lib/ops";
+import { elementToPdf, shareOrDownload } from "@/lib/pdf";
 import type { Party, PayMode } from "@/lib/types";
 
 export default function Page() {
@@ -80,15 +81,31 @@ function PartyView({ party }: { party: Party }) {
             <Input type="date" value={from} onChange={(e) => setFrom(e.target.value)} className="w-40" />
             <Input type="date" value={to} onChange={(e) => setTo(e.target.value)} className="w-40" />
             <Button variant="secondary" onClick={() => window.print()}>{t("print")}</Button>
+            <Button
+              variant="secondary"
+              onClick={async () => {
+                const el = document.getElementById("statement-pdf");
+                if (!el) return;
+                const blob = await elementToPdf(el, { widthMm: 210 });
+                await shareOrDownload(blob, `statement-${party.name.replace(/\s+/g, "-")}-${to}.pdf`, `${shop.name}: ${party.name} — ${t("balance")} ${money(l.balance)}`);
+              }}
+            >
+              PDF
+            </Button>
           </div>
         }
       >
-        <div className="mb-2 hidden text-sm print:block">
-          <b>{shop.name}</b> · {shop.phone}
-          <br />
-          {party.name} · {party.village} · {party.phone} · {from ? fmtDate(from) : "…"} – {fmtDate(to)}
+        <div id="statement-pdf" className="bg-white p-1">
+          <div className="mb-2 text-sm">
+            <div className="text-base font-bold">{shop.name}</div>
+            <div className="text-slate-600">{[shop.address, shop.phone].filter(Boolean).join(" · ")}</div>
+            <div className="mt-1">
+              <b>{t("statement")}:</b> {party.name} · {[party.village, party.phone].filter(Boolean).join(" · ")} · {from ? fmtDate(from) : "…"} – {fmtDate(to)}
+            </div>
+          </div>
+          <LedgerTable rows={rows} opening={openingForRange} />
+          <div className="mt-2 text-right text-base font-bold">{t("balance")}: {money(l.balance)}</div>
         </div>
-        <LedgerTable rows={rows} opening={openingForRange} />
       </Card>
 
       {can("editBills") && (payments ?? []).filter((p) => !p.deleted).length > 0 && (

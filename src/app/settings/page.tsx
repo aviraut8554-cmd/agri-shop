@@ -1,6 +1,7 @@
 "use client";
 
-import { useEffect, useState } from "react";
+import { useCallback, useEffect, useState } from "react";
+import { supa } from "@/lib/cloud";
 import { useLiveQuery } from "dexie-react-hooks";
 import * as XLSX from "xlsx";
 import { useApp } from "@/components/AppProvider";
@@ -8,7 +9,7 @@ import { Badge, Button, Card, Field, Input, NumInput, PageTitle, Select, Table, 
 import { INDIAN_STATES, fmtDate } from "@/lib/calc";
 import { audit, db, getSetting, nowIso, setSetting, stamp } from "@/lib/db";
 import { addOpeningStock } from "@/lib/ops";
-import type { Category, Lang, Licence, PaperSize, Role, Shop, User } from "@/lib/types";
+import type { Category, Lang, Licence, PaperSize, Role, Shop } from "@/lib/types";
 
 export default function SettingsPage() {
   const { t, can } = useApp();
@@ -30,7 +31,7 @@ export default function SettingsPage() {
           <DeviceCard />
           <LicenceCard />
         </div>
-        <UsersCard />
+        <MembersCard />
         <ImportCard />
         <BackupCard />
         <AuditCard />
@@ -92,39 +93,40 @@ function ShopCard() {
 }
 
 function DeviceCard() {
-  const { t, can } = useApp();
-  const [prefix, setPrefix] = useState("A");
+  const { t, can, sync, runSync } = useApp();
+  const [prefix, setPrefix] = useState("");
   const [openingCash, setOpeningCash] = useState(0);
   const [saved, setSaved] = useState(false);
+  const devices = useLiveQuery(() => db.devices.toArray(), []);
   useEffect(() => {
     getSetting("devicePrefix", "A").then(setPrefix);
     getSetting("openingCash", "0").then((v) => setOpeningCash(Number(v)));
   }, []);
   return (
     <Card title={t("device")}>
-      <p className="mb-3 text-xs text-slate-500">Each device that makes bills needs its own prefix (A on the PC, B on the phone) so bill numbers never clash.</p>
-      <div className="grid grid-cols-2 gap-3">
-        <Field label={t("billPrefix")}>
-          <Input maxLength={2} value={prefix} disabled={!can("settings")} onChange={(e) => { setPrefix(e.target.value.toUpperCase().replace(/[^A-Z0-9]/g, "")); setSaved(false); }} />
-        </Field>
+      <div className="grid grid-cols-2 gap-3 text-sm">
+        <div>{t("billPrefix")}: <b>{prefix}</b></div>
+        <div>
+          {t("lastSync")}: {sync.lastSync ? new Date(sync.lastSync).toLocaleString("en-IN") : "—"}
+          {sync.pending > 0 && <> · {sync.pending} {t("pending")}</>}
+        </div>
+      </div>
+      {sync.error && <p className="mt-2 text-sm text-red-600">{t("syncError")}: {sync.error}</p>}
+      <div className="mt-2 text-xs text-slate-500">
+        {(devices ?? []).filter((d) => !d.deleted).map((d) => `${d.prefix} = ${d.name}`).join(" · ")}
+      </div>
+      <div className="mt-3 grid grid-cols-2 gap-3">
         <Field label={t("openingCash")}>
           <NumInput value={openingCash} disabled={!can("settings")} onChange={(n) => { setOpeningCash(n); setSaved(false); }} />
         </Field>
-      </div>
-      {can("settings") && (
-        <div className="mt-3 flex items-center gap-3">
-          <Button
-            onClick={async () => {
-              await setSetting("devicePrefix", prefix || "A");
-              await setSetting("openingCash", String(openingCash));
-              setSaved(true);
-            }}
-          >
-            {t("save")}
-          </Button>
+        <div className="flex items-end gap-2">
+          {can("settings") && (
+            <Button onClick={async () => { await setSetting("openingCash", String(openingCash)); setSaved(true); }}>{t("save")}</Button>
+          )}
+          <Button variant="secondary" onClick={runSync}>{t("syncNow")}</Button>
           {saved && <Badge tone="green">✓</Badge>}
         </div>
-      )}
+      </div>
     </Card>
   );
 }
@@ -171,29 +173,67 @@ function LicenceCard() {
   );
 }
 
-function UsersCard() {
-  const { t, ctx, user: me } = useApp();
-  const users = useLiveQuery(() => db.users.toArray(), []);
-  const [f, setF] = useState({ name: "", role: "staff" as Role, pin: "", discountLimitPct: 5 });
-  const [err, setErr] = useState("");
-  const update = async (u: User, patch: Partial<User>) => {
-    await db.users.update(u.id, { ...patch, updatedAt: nowIso() });
-    await audit(ctx.shopId, ctx.user, "users", u.id, "update", JSON.stringify({ ...patch, pin: patch.pin ? "****" : undefined }));
+function MembersCard() {
+  const { t, ctx, user: me, online } = useApp();
+  const [list, setList] = useState<{ user_id: string; role: Role; display_name: string; email: string; discount_limit_pct: number }[]>([]);
+  const [f, setF] = useState({ email: "", name: "", role: "staff" as Role, discount: 5 });
+  const [msg, setMsg] = useState("");
+  const [tick, setTick] = useState(0);
+  const load = useCallback(() => setTick((n) => n + 1), []);
+  useEffect(() => {
+    if (!online) return;
+    supa()
+      .from("shop_members")
+      .select("user_id, role, display_name, email, discount_limit_pct")
+      .eq("shop_id", ctx.shopId)
+      .then(({ data, error }) => {
+        if (error) setMsg(error.message);
+        else setList(data ?? []);
+      });
+  }, [online, ctx.shopId, tick]);
+  const update = async (userId: string, patch: Record<string, unknown>) => {
+    const { error } = await supa().from("shop_members").update(patch).eq("shop_id", ctx.shopId).eq("user_id", userId);
+    setMsg(error ? error.message : "✓");
+    load();
   };
   return (
-    <Card title={t("users")}>
+    <Card title={t("members")}>
+      {!online && <p className="mb-2 text-sm text-amber-700">{t("offline")}</p>}
       <Table>
         <thead><tr><th>{t("name")}</th><th>{t("role")}</th><th className="text-right">{t("discount")}</th><th></th></tr></thead>
         <tbody>
-          {(users ?? []).map((u) => (
-            <tr key={u.id} className={u.active ? "" : "opacity-50"}>
-              <td>{u.name}</td>
-              <td>{t(u.role)}</td>
-              <td className="text-right">{u.discountLimitPct}%</td>
-              <td className="whitespace-nowrap text-right">
-                <button className="px-1 text-emerald-800 underline" onClick={() => { const p = prompt("New 4-digit PIN"); if (p && /^\d{4}$/.test(p)) update(u, { pin: p }); }}>{t("pin")}</button>
-                {u.id !== me.id && (
-                  <button className="px-1 text-emerald-800 underline" onClick={() => update(u, { active: u.active ? 0 : 1 })}>{u.active ? "Disable" : "Enable"}</button>
+          {list.map((m) => (
+            <tr key={m.user_id}>
+              <td>{m.display_name}<div className="text-xs text-slate-500">{m.email}</div></td>
+              <td>
+                {m.user_id === me.id ? t(m.role) : (
+                  <Select value={m.role} onChange={(e) => update(m.user_id, { role: e.target.value })} className="min-h-0 py-1">
+                    <option value="staff">{t("staff")}</option>
+                    <option value="accountant">{t("accountant")}</option>
+                    <option value="owner">{t("owner")}</option>
+                  </Select>
+                )}
+              </td>
+              <td className="text-right">
+                {m.user_id === me.id ? `${m.discount_limit_pct}%` : (
+                  <button className="underline" onClick={() => { const v = prompt(t("discount"), String(m.discount_limit_pct)); if (v !== null && !isNaN(Number(v))) update(m.user_id, { discount_limit_pct: Number(v) }); }}>
+                    {m.discount_limit_pct}%
+                  </button>
+                )}
+              </td>
+              <td className="text-right">
+                {m.user_id !== me.id && (
+                  <button
+                    className="text-red-600 underline"
+                    onClick={async () => {
+                      if (!confirm(`${t("delete")} ${m.display_name}?`)) return;
+                      const { error } = await supa().from("shop_members").delete().eq("shop_id", ctx.shopId).eq("user_id", m.user_id);
+                      setMsg(error ? error.message : "✓");
+                      load();
+                    }}
+                  >
+                    {t("delete")}
+                  </button>
                 )}
               </td>
             </tr>
@@ -201,28 +241,27 @@ function UsersCard() {
         </tbody>
       </Table>
       <div className="mt-3 grid grid-cols-2 gap-2 sm:grid-cols-5">
+        <Input className="col-span-2" type="email" placeholder={t("email")} value={f.email} onChange={(e) => setF({ ...f, email: e.target.value })} />
         <Input placeholder={t("name")} value={f.name} onChange={(e) => setF({ ...f, name: e.target.value })} />
         <Select value={f.role} onChange={(e) => setF({ ...f, role: e.target.value as Role })}>
           <option value="staff">{t("staff")}</option>
           <option value="accountant">{t("accountant")}</option>
           <option value="owner">{t("owner")}</option>
         </Select>
-        <Input placeholder={`${t("pin")} (4)`} inputMode="numeric" maxLength={4} value={f.pin} onChange={(e) => setF({ ...f, pin: e.target.value.replace(/\D/g, "") })} />
-        <NumInput placeholder={t("discount")} value={f.discountLimitPct} onChange={(n) => setF({ ...f, discountLimitPct: n })} />
         <Button
+          disabled={!online}
           onClick={async () => {
-            if (!f.name.trim() || !/^\d{4}$/.test(f.pin)) return setErr("Name and 4-digit PIN");
-            const u = stamp(ctx.shopId, ctx.user, { ...f, name: f.name.trim(), active: 1 as const });
-            await db.users.add(u);
-            await audit(ctx.shopId, ctx.user, "users", u.id, "create", u.name);
-            setF({ name: "", role: "staff", pin: "", discountLimitPct: 5 });
-            setErr("");
+            const { error } = await supa().rpc("add_shop_member", { p_shop: ctx.shopId, p_email: f.email, p_role: f.role, p_name: f.name, p_discount: f.discount });
+            setMsg(error ? error.message : "✓");
+            if (!error) setF({ email: "", name: "", role: "staff", discount: 5 });
+            load();
           }}
         >
-          {t("add")}
+          {t("addMember")}
         </Button>
       </div>
-      {err && <p className="mt-2 text-sm text-red-600">{err}</p>}
+      <p className="mt-2 text-xs text-slate-500">{t("staffHint")}</p>
+      {msg && <p className="mt-2 text-sm">{msg}</p>}
     </Card>
   );
 }
@@ -354,7 +393,7 @@ function BackupCard() {
   };
   return (
     <Card title={t("backup")}>
-      <p className="mb-3 text-sm text-slate-600">Until cloud sync is switched on, data lives on this device. Take a backup every day and keep it on another device or drive.</p>
+      <p className="mb-3 text-sm text-slate-600">Your data is kept in the cloud when sync is working. A backup file is extra safety: take one every week and keep it on another drive.</p>
       <div className="flex flex-wrap gap-2">
         <Button onClick={exportJson}>{t("backup")} (.json)</Button>
         <Button variant="secondary" onClick={exportXlsx}>{t("exportAll")} (.xlsx)</Button>

@@ -2,15 +2,28 @@
 
 import { createContext, useCallback, useContext, useEffect, useMemo, useState, type ReactNode } from "react";
 import { useLiveQuery } from "dexie-react-hooks";
-import { CURRENT_USER_KEY, SHOP_ID_KEY, db, getSetting, setSetting, stamp } from "@/lib/db";
+import type { Session } from "@supabase/supabase-js";
+import { SHOP_ID_KEY, db, getSetting, setSetting, stamp } from "@/lib/db";
 import { translate } from "@/lib/i18n";
 import type { Lang, Role, Shop, User } from "@/lib/types";
 import { INDIAN_STATES } from "@/lib/calc";
+import {
+  cachedMember, clearLocalShopData, createCloudShop, myMemberships, pendingCount,
+  registerDevice, setCachedMember, supa, syncNow, type Membership,
+} from "@/lib/cloud";
 import { Button, Field, Input, Select } from "./ui";
+
+export interface SyncState {
+  state: "idle" | "syncing" | "error" | "offline";
+  pending: number;
+  lastSync: string;
+  error: string;
+}
 
 interface AppCtx {
   shop: Shop;
   user: User;
+  member: Membership;
   lang: Lang;
   setLang: (l: Lang) => void;
   t: (k: string) => string;
@@ -18,6 +31,8 @@ interface AppCtx {
   can: (action: "editBills" | "settings" | "seeCost" | "payments" | "prices") => boolean;
   logout: () => void;
   online: boolean;
+  sync: SyncState;
+  runSync: () => void;
 }
 
 const Ctx = createContext<AppCtx | null>(null);
@@ -34,20 +49,39 @@ const PERMS: Record<Role, string[]> = {
   staff: [],
 };
 
+type Phase = "loading" | "auth" | "pick" | "opening" | "ready";
+
+let syncBusy = false;
+
 export function AppProvider({ children }: { children: ReactNode }) {
-  const [ready, setReady] = useState(false);
-  const [shopId, setShopId] = useState("");
-  const [userId, setUserId] = useState("");
+  const [phase, setPhase] = useState<Phase>("loading");
+  const [session, setSession] = useState<Session | null>(null);
+  const [member, setMember] = useState<Membership | null>(null);
   const [lang, setLangState] = useState<Lang>("en");
   const [online, setOnline] = useState(true);
+  const [sync, setSync] = useState<SyncState>({ state: "idle", pending: 0, lastSync: "", error: "" });
+  const [openMsg, setOpenMsg] = useState("");
+  const t = useCallback((k: string) => translate(lang, k), [lang]);
 
+  // Start-up: language, saved session, cached shop membership (works offline).
   useEffect(() => {
     (async () => {
-      setShopId(await getSetting(SHOP_ID_KEY));
-      setUserId(sessionStorageGet(CURRENT_USER_KEY) || (await getSetting(CURRENT_USER_KEY)));
       setLangState(((await getSetting("lang", "en")) as Lang) || "en");
-      setReady(true);
+      const { data } = await supa().auth.getSession();
+      setSession(data.session);
+      const m = await cachedMember();
+      const shopId = await getSetting(SHOP_ID_KEY);
+      // Offline with a cached shop: open it even if the saved login cannot be refreshed now.
+      if (m && shopId === m.shopId && (data.session || !navigator.onLine)) {
+        setMember(m);
+        setPhase("ready");
+      } else if (!data.session) setPhase("auth");
+      else setPhase("pick");
     })();
+    const { data: sub } = supa().auth.onAuthStateChange((e, s) => {
+      setSession(s);
+      if (e === "SIGNED_OUT") setPhase("auth");
+    });
     const on = () => setOnline(navigator.onLine);
     on();
     window.addEventListener("online", on);
@@ -56,86 +90,173 @@ export function AppProvider({ children }: { children: ReactNode }) {
       navigator.serviceWorker.register("/sw.js").catch(() => {});
     }
     return () => {
+      sub.subscription.unsubscribe();
       window.removeEventListener("online", on);
       window.removeEventListener("offline", on);
     };
   }, []);
 
-  const shop = useLiveQuery(async () => (shopId ? (await db.shops.get(shopId)) ?? null : null), [shopId]);
-  const user = useLiveQuery(async () => (userId ? (await db.users.get(userId)) ?? null : null), [userId]);
-  const t = useCallback((k: string) => translate(lang, k), [lang]);
+  const shop = useLiveQuery(async () => (member ? ((await db.shops.get(member.shopId)) ?? null) : null), [member]);
 
   const setLang = useCallback((l: Lang) => {
     setLangState(l);
     setSetting("lang", l);
   }, []);
 
-  const logout = useCallback(() => {
-    setUserId("");
-    setSetting(CURRENT_USER_KEY, "");
-    sessionStorageSet(CURRENT_USER_KEY, "");
-  }, []);
+  // Background sync: push local changes, pull other devices' changes.
+  const runSync = useCallback(async () => {
+    if (!member || syncBusy) return;
+    if (!navigator.onLine) {
+      const pending = await pendingCount();
+      setSync((s) => ({ ...s, state: "offline", pending }));
+      return;
+    }
+    syncBusy = true;
+    setSync((s) => ({ ...s, state: "syncing" }));
+    try {
+      const r = await syncNow(member.shopId);
+      const list = await myMemberships();
+      const fresh = list.find((x) => x.shopId === member.shopId);
+      if (!fresh) throw new Error("You are no longer a member of this shop.");
+      if (JSON.stringify(fresh) !== JSON.stringify(member)) {
+        await setCachedMember(fresh);
+        setMember(fresh);
+      }
+      setSync({ state: "idle", pending: await pendingCount(), lastSync: r.at, error: "" });
+    } catch (e) {
+      const msg = (e as Error).message || String(e);
+      const network = /fetch|network|timeout/i.test(msg);
+      setSync({ state: network ? "offline" : "error", pending: await pendingCount(), lastSync: await getSetting("lastSync"), error: network ? "" : msg });
+    } finally {
+      syncBusy = false;
+    }
+  }, [member]);
+
+  useEffect(() => {
+    if (phase !== "ready") return;
+    const first = setTimeout(runSync, 500);
+    const timer = setInterval(runSync, 20_000);
+    const vis = () => {
+      if (document.visibilityState === "visible") runSync();
+    };
+    window.addEventListener("online", runSync);
+    document.addEventListener("visibilitychange", vis);
+    return () => {
+      clearTimeout(first);
+      clearInterval(timer);
+      window.removeEventListener("online", runSync);
+      document.removeEventListener("visibilitychange", vis);
+    };
+  }, [phase, runSync]);
+
+  // The shop record must exist locally (first device, or older cloud shops).
+  useEffect(() => {
+    if (phase === "ready" && member && shop === null) {
+      db.shops.put(defaultShop(member.shopId, member.shopName, member.displayName, lang, "Maharashtra"));
+    }
+  }, [phase, member, shop, lang]);
+
+  const logout = useCallback(async () => {
+    const pending = await pendingCount();
+    if (pending > 0 && !confirm(translate(lang, "unsyncedSignOut").replace("{n}", String(pending)))) return;
+    await supa().auth.signOut();
+    setMember(null);
+    setPhase("auth");
+  }, [lang]);
+
+  /** Open a shop on this device: clear another shop's data, pull, register device. */
+  const openShop = useCallback(
+    async (m: Membership) => {
+      setPhase("opening");
+      try {
+        const current = await getSetting(SHOP_ID_KEY);
+        const localShop = current ? await db.shops.get(current) : undefined;
+        if (current && current !== m.shopId && localShop) {
+          const pending = await pendingCount();
+          if (pending > 0 && !confirm(translate(lang, "unsyncedOtherShop").replace("{n}", String(pending)))) {
+            setPhase("pick");
+            return;
+          }
+          await clearLocalShopData();
+        }
+        await setSetting(SHOP_ID_KEY, m.shopId);
+        setOpenMsg(translate(lang, "syncing"));
+        await syncNow(m.shopId);
+        await registerDevice(m.shopId, m.displayName);
+        await setCachedMember(m);
+        setMember(m);
+        setPhase("ready");
+      } catch (e) {
+        alert((e as Error).message);
+        setPhase("pick");
+      }
+    },
+    [lang],
+  );
 
   const value = useMemo<AppCtx | null>(() => {
-    if (!shop || !user) return null;
+    if (!shop || !member) return null;
+    const user: User = {
+      id: member.userId,
+      shopId: member.shopId,
+      createdAt: "",
+      updatedAt: "",
+      name: member.displayName,
+      role: member.role,
+      pin: "",
+      discountLimitPct: member.discountLimitPct,
+      active: 1,
+    };
     return {
       shop,
       user,
+      member,
       lang,
       setLang,
       t,
-      ctx: { shopId: shop.id, user: user.name },
-      can: (a) => PERMS[user.role].includes(a),
+      ctx: { shopId: shop.id, user: member.displayName },
+      can: (a) => PERMS[member.role].includes(a),
       logout,
       online,
+      sync,
+      runSync,
     };
-  }, [shop, user, lang, setLang, t, logout, online]);
+  }, [shop, member, lang, setLang, t, logout, online, sync, runSync]);
 
-  if (!ready) return <Splash />;
-  if (!shopId || shop === null) return <Setup lang={lang} setLang={setLang} onDone={(s, u) => { setShopId(s); setUserId(u); }} />;
-  if (shop === undefined || (userId && user === undefined)) return <Splash />;
-  if (!userId || !user || !user.active) {
-    return (
-      <Login
-        lang={lang}
-        onLogin={(id) => {
-          setUserId(id);
-          setSetting(CURRENT_USER_KEY, id);
-          sessionStorageSet(CURRENT_USER_KEY, id);
-        }}
-      />
-    );
-  }
-  if (!value) return <Splash />;
+  if (phase === "loading") return <Splash />;
+  if (phase === "auth" || (!session && phase === "pick")) return <AuthScreen lang={lang} setLang={setLang} onDone={() => setPhase("pick")} />;
+  if (phase === "pick") return <ShopPicker lang={lang} onOpen={openShop} onLogout={logout} />;
+  if (phase === "opening") return <Splash text={openMsg} />;
+  if (!value || !member) return <Splash />;
+  if (!member.active) return <Splash text="This shop is not active. Contact support." />;
   return <Ctx.Provider value={value}>{children}</Ctx.Provider>;
 }
 
-function sessionStorageGet(k: string) {
-  try {
-    return sessionStorage.getItem(k) ?? "";
-  } catch {
-    return "";
-  }
-}
-function sessionStorageSet(k: string, v: string) {
-  try {
-    sessionStorage.setItem(k, v);
-  } catch {}
+function defaultShop(id: string, name: string, owner: string, lang: Lang, state: string): Shop {
+  return {
+    ...stamp(id, owner, {
+      name,
+      address: "",
+      phone: "",
+      gstin: "",
+      state,
+      billFooter: "Goods once sold will be taken back only as per rules. Use as per label.",
+      paperSize: "80mm" as const,
+      billLang: lang,
+    }),
+    id,
+  };
 }
 
-function Splash() {
-  return <div className="flex min-h-screen items-center justify-center text-slate-500">…</div>;
+function Splash({ text = "…" }: { text?: string }) {
+  return <div className="flex min-h-screen items-center justify-center p-6 text-center text-slate-500">{text}</div>;
 }
 
 function LangPicker({ lang, setLang }: { lang: Lang; setLang: (l: Lang) => void }) {
   return (
     <div className="flex gap-1">
       {(["en", "hi", "mr"] as Lang[]).map((l) => (
-        <button
-          key={l}
-          onClick={() => setLang(l)}
-          className={`rounded-md px-3 py-1 text-sm ${lang === l ? "bg-emerald-700 text-white" : "bg-slate-100"}`}
-        >
+        <button key={l} onClick={() => setLang(l)} className={`rounded-md px-3 py-1 text-sm ${lang === l ? "bg-emerald-700 text-white" : "bg-slate-100"}`}>
           {l === "en" ? "English" : l === "hi" ? "हिंदी" : "मराठी"}
         </button>
       ))}
@@ -143,98 +264,160 @@ function LangPicker({ lang, setLang }: { lang: Lang; setLang: (l: Lang) => void 
   );
 }
 
-function Setup({ lang, setLang, onDone }: { lang: Lang; setLang: (l: Lang) => void; onDone: (shopId: string, userId: string) => void }) {
+function AuthScreen({ lang, setLang, onDone }: { lang: Lang; setLang: (l: Lang) => void; onDone: () => void }) {
   const t = (k: string) => translate(lang, k);
-  const [f, setF] = useState({ name: "", address: "", phone: "", gstin: "", state: "Maharashtra", owner: "", pin: "" });
-  const [err, setErr] = useState("");
+  const [mode, setMode] = useState<"in" | "up">("in");
+  const [f, setF] = useState({ name: "", email: "", password: "" });
+  const [msg, setMsg] = useState("");
+  const [busy, setBusy] = useState(false);
   const submit = async () => {
-    if (!f.name.trim() || !f.owner.trim() || !/^\d{4}$/.test(f.pin)) {
-      setErr("Shop name, owner name and a 4-digit PIN are required");
-      return;
+    setMsg("");
+    if (!f.email.includes("@") || f.password.length < 6) return setMsg(t("authInvalid"));
+    setBusy(true);
+    try {
+      if (mode === "in") {
+        const { error } = await supa().auth.signInWithPassword({ email: f.email.trim(), password: f.password });
+        if (error) throw error;
+        onDone();
+      } else {
+        const { data, error } = await supa().auth.signUp({
+          email: f.email.trim(),
+          password: f.password,
+          options: { data: { name: f.name.trim() }, emailRedirectTo: window.location.origin },
+        });
+        if (error) throw error;
+        if (data.session) onDone();
+        else {
+          setMsg(t("checkEmail"));
+          setMode("in");
+        }
+      }
+    } catch (e) {
+      setMsg((e as Error).message);
+    } finally {
+      setBusy(false);
     }
-    const shopId = crypto.randomUUID();
-    const shop: Shop = {
-      ...stamp(shopId, f.owner, {
-        name: f.name.trim(),
-        address: f.address.trim(),
-        phone: f.phone.trim(),
-        gstin: f.gstin.trim().toUpperCase(),
-        state: f.state,
-        billFooter: "Goods once sold will be taken back only as per rules. Use as per label.",
-        paperSize: "80mm" as const,
-        billLang: lang,
-      }),
-      id: shopId,
-    };
-    const owner = stamp(shopId, f.owner, {
-      name: f.owner.trim(),
-      role: "owner" as const,
-      pin: f.pin,
-      discountLimitPct: 100,
-      active: 1 as const,
-    });
-    await db.transaction("rw", [db.shops, db.users, db.settings], async () => {
-      await db.shops.add(shop);
-      await db.users.add(owner);
-      await setSetting(SHOP_ID_KEY, shopId);
-      await setSetting(CURRENT_USER_KEY, owner.id);
-      await setSetting("devicePrefix", "A");
-    });
-    sessionStorageSet(CURRENT_USER_KEY, owner.id);
-    onDone(shopId, owner.id);
   };
   return (
-    <div className="mx-auto flex min-h-screen max-w-lg flex-col justify-center gap-4 p-4">
+    <div className="mx-auto flex min-h-screen max-w-sm flex-col justify-center gap-4 p-4">
       <LangPicker lang={lang} setLang={setLang} />
-      <h1 className="text-2xl font-bold">{t("setupTitle")}</h1>
-      <p className="text-sm text-slate-600">{t("setupHint")}</p>
-      <Field label={t("name")}><Input value={f.name} onChange={(e) => setF({ ...f, name: e.target.value })} /></Field>
-      <Field label={t("address")}><Input value={f.address} onChange={(e) => setF({ ...f, address: e.target.value })} /></Field>
-      <div className="grid grid-cols-2 gap-3">
-        <Field label={t("phone")}><Input inputMode="tel" value={f.phone} onChange={(e) => setF({ ...f, phone: e.target.value })} /></Field>
-        <Field label={t("gstin")}><Input value={f.gstin} onChange={(e) => setF({ ...f, gstin: e.target.value })} /></Field>
+      <h1 className="text-2xl font-bold">{t("appName")}</h1>
+      <div className="flex gap-2">
+        <button onClick={() => setMode("in")} className={`flex-1 rounded-lg py-2 text-sm font-semibold ${mode === "in" ? "bg-emerald-700 text-white" : "bg-slate-100"}`}>{t("signIn")}</button>
+        <button onClick={() => setMode("up")} className={`flex-1 rounded-lg py-2 text-sm font-semibold ${mode === "up" ? "bg-emerald-700 text-white" : "bg-slate-100"}`}>{t("signUp")}</button>
       </div>
-      <Field label={t("state")}>
-        <Select value={f.state} onChange={(e) => setF({ ...f, state: e.target.value })}>
-          {INDIAN_STATES.map((s) => <option key={s}>{s}</option>)}
-        </Select>
+      {mode === "up" && <Field label={t("name")}><Input value={f.name} onChange={(e) => setF({ ...f, name: e.target.value })} /></Field>}
+      <Field label={t("email")}><Input type="email" autoComplete="email" value={f.email} onChange={(e) => setF({ ...f, email: e.target.value })} /></Field>
+      <Field label={t("password")}>
+        <Input type="password" autoComplete={mode === "in" ? "current-password" : "new-password"} value={f.password} onChange={(e) => setF({ ...f, password: e.target.value })} onKeyDown={(e) => e.key === "Enter" && submit()} />
       </Field>
-      <div className="grid grid-cols-2 gap-3">
-        <Field label={`${t("owner")} — ${t("name")}`}><Input value={f.owner} onChange={(e) => setF({ ...f, owner: e.target.value })} /></Field>
-        <Field label={`${t("pin")} (4)`}><Input inputMode="numeric" maxLength={4} type="password" value={f.pin} onChange={(e) => setF({ ...f, pin: e.target.value.replace(/\D/g, "") })} /></Field>
-      </div>
-      {err && <p className="text-sm text-red-600">{err}</p>}
-      <Button onClick={submit}>{t("start")}</Button>
+      {msg && <p className="text-sm text-amber-700">{msg}</p>}
+      <Button onClick={submit} disabled={busy}>{mode === "in" ? t("signIn") : t("signUp")}</Button>
+      {mode === "in" && (
+        <button
+          className="text-sm text-emerald-800 underline"
+          onClick={async () => {
+            if (!f.email.includes("@")) return setMsg(t("email"));
+            const { error } = await supa().auth.resetPasswordForEmail(f.email.trim(), { redirectTo: window.location.origin });
+            setMsg(error ? error.message : t("checkEmail"));
+          }}
+        >
+          {t("forgotPassword")}
+        </button>
+      )}
     </div>
   );
 }
 
-function Login({ lang, onLogin }: { lang: Lang; onLogin: (id: string) => void }) {
+function ShopPicker({ lang, onOpen, onLogout }: { lang: Lang; onOpen: (m: Membership) => void; onLogout: () => void }) {
   const t = (k: string) => translate(lang, k);
-  const users = useLiveQuery(() => db.users.toArray(), []);
-  const [sel, setSel] = useState("");
-  const [pin, setPin] = useState("");
+  const [list, setList] = useState<{ shops: Membership[]; err: string } | null>(null);
+  const [localShop, setLocalShop] = useState<Shop | null>(null);
+  const [create, setCreate] = useState(false);
+  const [f, setF] = useState({ name: "", state: "Maharashtra" });
   const [err, setErr] = useState("");
-  const active = (users ?? []).filter((u) => u.active && !u.deleted);
-  const go = () => {
-    const u = active.find((x) => x.id === sel);
-    if (u && u.pin === pin) onLogin(u.id);
-    else setErr("Wrong PIN");
+  const [busy, setBusy] = useState(false);
+
+  useEffect(() => {
+    myMemberships()
+      .then((shops) => setList({ shops, err: "" }))
+      .catch((e: Error) => setList({ shops: [], err: e.message }));
+    db.shops
+      .toCollection()
+      .first()
+      .then((s) => setLocalShop(s ?? null));
+  }, []);
+
+  const shops = list?.shops ?? [];
+  const linked = shops.some((s) => s.shopId === localShop?.id);
+
+  const newShop = async (upload: boolean) => {
+    setErr("");
+    setBusy(true);
+    try {
+      const { data } = await supa().auth.getUser();
+      const meta = (data.user?.user_metadata ?? {}) as { name?: string };
+      const ownerName = meta.name || data.user?.email?.split("@")[0] || "Owner";
+      let shopId: string;
+      if (upload && localShop) {
+        shopId = localShop.id;
+        await createCloudShop(shopId, localShop.name);
+        await setSetting(SHOP_ID_KEY, shopId);
+      } else {
+        if (!f.name.trim()) throw new Error(t("name"));
+        if (localShop && !linked && !confirm(t("unsyncedOtherShop").replace("{n}", localShop.name))) {
+          setBusy(false);
+          return;
+        }
+        shopId = crypto.randomUUID();
+        await createCloudShop(shopId, f.name.trim());
+        await clearLocalShopData();
+        await db.shops.add(defaultShop(shopId, f.name.trim(), ownerName, lang, f.state));
+        await setSetting(SHOP_ID_KEY, shopId);
+      }
+      const m = (await myMemberships()).find((x) => x.shopId === shopId);
+      if (!m) throw new Error("Shop created, but could not open it. Please refresh.");
+      onOpen(m);
+    } catch (e) {
+      setErr((e as Error).message);
+      setBusy(false);
+    }
   };
+
   return (
-    <div className="mx-auto flex min-h-screen max-w-sm flex-col justify-center gap-4 p-4">
-      <h1 className="text-2xl font-bold">{t("login")}</h1>
-      <Field label={t("name")}>
-        <Select value={sel} onChange={(e) => setSel(e.target.value)}>
-          <option value="">—</option>
-          {active.map((u) => <option key={u.id} value={u.id}>{u.name} ({t(u.role === "staff" ? "staff" : u.role)})</option>)}
-        </Select>
-      </Field>
-      <Field label={t("pin")}>
-        <Input type="password" inputMode="numeric" maxLength={4} value={pin} onChange={(e) => setPin(e.target.value.replace(/\D/g, ""))} onKeyDown={(e) => e.key === "Enter" && go()} />
-      </Field>
+    <div className="mx-auto flex min-h-screen max-w-md flex-col justify-center gap-4 p-4">
+      <h1 className="text-2xl font-bold">{t("chooseShop")}</h1>
+      {!list && <p className="text-slate-500">…</p>}
+      {list?.err && <p className="text-sm text-red-600">{list.err} — {t("needInternet")}</p>}
+      {shops.map((m) => (
+        <button key={m.shopId} onClick={() => onOpen(m)} className="rounded-xl border border-slate-200 bg-white p-4 text-left shadow-sm hover:border-emerald-500">
+          <div className="font-semibold">{m.shopName}</div>
+          <div className="text-sm text-slate-500">{t(m.role)}</div>
+        </button>
+      ))}
+      {list && !list.err && shops.length === 0 && <p className="text-sm text-slate-600">{t("noShopYet")}</p>}
+      {localShop && !linked && list && !list.err && (
+        <div className="rounded-xl border border-amber-300 bg-amber-50 p-4 text-sm">
+          <p className="mb-2">{t("uploadLocalHint").replace("{shop}", localShop.name)}</p>
+          <Button disabled={busy} onClick={() => newShop(true)}>{t("uploadLocal")}</Button>
+        </div>
+      )}
+      {create ? (
+        <div className="grid gap-3 rounded-xl border border-slate-200 bg-white p-4">
+          <Field label={t("name")}><Input value={f.name} onChange={(e) => setF({ ...f, name: e.target.value })} /></Field>
+          <Field label={t("state")}>
+            <Select value={f.state} onChange={(e) => setF({ ...f, state: e.target.value })}>
+              {INDIAN_STATES.map((s) => <option key={s}>{s}</option>)}
+            </Select>
+          </Field>
+          <Button disabled={busy} onClick={() => newShop(false)}>{t("createShop")}</Button>
+        </div>
+      ) : (
+        list && !list.err && <Button variant="secondary" onClick={() => setCreate(true)}>+ {t("createShop")}</Button>
+      )}
       {err && <p className="text-sm text-red-600">{err}</p>}
-      <Button onClick={go}>{t("login")}</Button>
+      <p className="text-xs text-slate-500">{t("staffHint")}</p>
+      <button className="text-sm text-slate-600 underline" onClick={onLogout}>{t("signOut")}</button>
     </div>
   );
 }

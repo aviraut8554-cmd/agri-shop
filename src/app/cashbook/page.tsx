@@ -5,7 +5,7 @@ import { useLiveQuery } from "dexie-react-hooks";
 import { useApp } from "@/components/AppProvider";
 import { Badge, Button, Card, Field, Input, NumInput, PageTitle, Select, Stat, Table } from "@/components/ui";
 import { money, r2 } from "@/lib/calc";
-import { audit, db, stamp, today } from "@/lib/db";
+import { audit, db, nowIso, stamp, today } from "@/lib/db";
 import { cashBook } from "@/lib/ops";
 import type { PayMode } from "@/lib/types";
 
@@ -37,7 +37,7 @@ export default function CashbookPage() {
 
   const reopen = async () => {
     if (!cb.closed) return;
-    await db.dayClosings.delete(cb.closed.id);
+    await db.dayClosings.update(cb.closed.id, { deleted: 1, updatedAt: nowIso() });
     await audit(ctx.shopId, ctx.user, "dayClosings", cb.closed.id, "delete", `reopen ${date}`);
   };
 

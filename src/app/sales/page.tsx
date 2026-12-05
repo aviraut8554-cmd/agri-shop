@@ -12,6 +12,7 @@ import { Badge, Button, Card, Empty, Input, PageTitle, Table } from "@/component
 import { addDays, fmtDate, money } from "@/lib/calc";
 import { db, today } from "@/lib/db";
 import { cancelSale } from "@/lib/ops";
+import { elementToPdf, shareOrDownload } from "@/lib/pdf";
 import type { Sale } from "@/lib/types";
 
 export default function Page() {
@@ -92,6 +93,7 @@ function SaleView({ id, autoPrint }: { id: string; autoPrint: boolean }) {
   const returns = useLiveQuery(() => db.returns.where("refId").equals(id).toArray(), [id]);
   const [ret, setRet] = useState(false);
   const [err, setErr] = useState("");
+  const [busy, setBusy] = useState(false);
   useEffect(() => {
     if (sale && autoPrint) {
       const tm = setTimeout(() => window.print(), 400);
@@ -100,6 +102,20 @@ function SaleView({ id, autoPrint }: { id: string; autoPrint: boolean }) {
   }, [sale, autoPrint]);
   if (sale === undefined) return null;
   if (sale === null) return <Empty>{t("noData")}</Empty>;
+  const pdf = async () => {
+    const el = document.getElementById("invoice-pdf");
+    if (!el) return;
+    setBusy(true);
+    try {
+      const w = shop.paperSize === "58mm" ? 58 : shop.paperSize === "80mm" ? 80 : 0;
+      const blob = await elementToPdf(el, w ? { widthMm: w, singlePage: true } : { widthMm: 210 });
+      await shareOrDownload(blob, `${sale.billNo.replace(/\//g, "-")}.pdf`, `${shop.name} · ${sale.billNo} · ${money(sale.total)}`);
+    } catch (e) {
+      setErr((e as Error).message);
+    } finally {
+      setBusy(false);
+    }
+  };
   const share = async () => {
     const text = shareText(sale, shop.name);
     if (navigator.share) {
@@ -118,8 +134,12 @@ function SaleView({ id, autoPrint }: { id: string; autoPrint: boolean }) {
         {sale.status === "cancelled" && <Badge tone="red">{t("cancelled")}</Badge>}
         <div className="flex-1" />
         <Button onClick={() => window.print()}>{t("print")}</Button>
+        <Button variant="secondary" disabled={busy} onClick={pdf}>PDF</Button>
         <Button variant="secondary" onClick={share}>{t("share")}</Button>
         <Link href="/billing/"><Button variant="secondary">+ {t("billing")}</Button></Link>
+        {sale.status === "active" && can("editBills") && (returns ?? []).length === 0 && (
+          <Button variant="secondary" onClick={() => router.push(`/billing/?edit=${sale.id}`)}>{t("edit")}</Button>
+        )}
         {sale.status === "active" && <Button variant="secondary" onClick={() => setRet(true)}>{t("saleReturn")}</Button>}
         {sale.status === "active" && can("editBills") && (
           <Button
@@ -139,7 +159,9 @@ function SaleView({ id, autoPrint }: { id: string; autoPrint: boolean }) {
       </div>
       {err && <p className="no-print mb-2 text-sm text-red-600">{err}</p>}
       <div className="rounded-xl bg-white p-2 shadow-sm print:shadow-none">
-        <Invoice sale={sale} />
+        <div id="invoice-pdf" className="mx-auto w-fit bg-white">
+          <Invoice sale={sale} />
+        </div>
       </div>
       {(returns ?? []).length > 0 && (
         <Card className="no-print mt-4" title={t("returns")}>

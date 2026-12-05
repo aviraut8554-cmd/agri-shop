@@ -112,3 +112,25 @@ test("full shop flow", async () => {
   await assert.rejects(savePayment(ctx, F, { date: td, amount: 10, mode: "cash", reference: "", chequeDate: "", note: "" }), /closed/);
   await assert.rejects(saveSale(ctx, { date: td, party: null, partyState: STATE, shopState: STATE, items: [await saleLine(B, 1)], paidCash: 1350, paidUpi: 0, dueDate: "", season: "" }), /closed/);
 });
+
+test("owner edits a saved bill", async () => {
+  const { updateSale } = await import("../src/lib/ops");
+  const d = "2026-01-10";
+  const C = product("Seed X", 0, 500, 500);
+  await db.products.add(C);
+  await addOpeningStock(ctx, C.id, "S1", "2030-01-01", 10, 400, 500);
+  const F = party("farmer", "Suresh");
+  await db.parties.add(F);
+  const s = await saveSale(ctx, { date: d, party: F, partyState: STATE, shopState: STATE, items: [await saleLine(C, 2)], paidCash: 0, paidUpi: 0, dueDate: d, season: "" });
+  assert.equal((await stockByProduct()).get(C.id), 8);
+  const line = calcSaleLine({ ...s.items[0], qty: 3 });
+  const e = await updateSale(ctx, s, { date: d, party: F, partyState: STATE, shopState: STATE, items: [line], paidCash: 500, paidUpi: 0, dueDate: d, season: "" });
+  assert.equal(e.billNo, s.billNo);
+  assert.equal(e.total, 1500); assert.equal(e.credit, 1000);
+  assert.equal((await stockByProduct()).get(C.id), 7);
+  assert.equal((await balances("farmer")).get(F.id), 1000);
+  // Payment linked: credit cannot go below it.
+  await savePayment(ctx, F, { date: d, amount: 800, mode: "cash", reference: "", chequeDate: "", note: "" });
+  const cur = (await db.sales.get(s.id))!;
+  await assert.rejects(updateSale(ctx, cur, { date: d, party: F, partyState: STATE, shopState: STATE, items: [line], paidCash: 1000, paidUpi: 0, dueDate: d, season: "" }), /Payments/);
+});

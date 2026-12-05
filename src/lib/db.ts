@@ -17,6 +17,7 @@ import type {
   StockMove,
   SyncFields,
   User,
+  Device,
 } from "./types";
 
 // Local, offline-first database (IndexedDB). Every screen reads and writes
@@ -38,6 +39,7 @@ export class AgriDB extends Dexie {
   audit!: Table<AuditEntry, string>;
   outbox!: Table<OutboxEntry, number>;
   settings!: Table<Setting, string>;
+  devices!: Table<Device, string>;
 
   constructor() {
     super("agri-shop");
@@ -59,10 +61,38 @@ export class AgriDB extends Dexie {
       outbox: "++id, table",
       settings: "key",
     });
+    this.version(2).stores({ devices: "id, prefix" });
   }
 }
 
 export const db = new AgriDB();
+
+/** Tables that sync to the cloud. Local-only: users, settings, outbox. */
+export const SYNC_TABLES = [
+  "shops", "products", "batches", "stockMoves", "parties", "sales", "purchases",
+  "returns", "payments", "expenses", "dayClosings", "licences", "audit", "devices",
+] as const;
+export type SyncTable = (typeof SYNC_TABLES)[number];
+
+/** Writes made by the sync engine run in a transaction marked as remote, so
+ * they are not sent back to the cloud. Every other write marks the record
+ * dirty (_dirty = 1) until it is pushed. */
+type MarkedTx = { __remote?: boolean };
+export function markRemote() {
+  const tx = Dexie.currentTransaction as unknown as MarkedTx | null;
+  if (tx) tx.__remote = true;
+}
+for (const name of SYNC_TABLES) {
+  const table = db.table(name);
+  table.hook("creating", (_key, obj, tx) => {
+    (obj as { _dirty?: number })._dirty = (tx as unknown as MarkedTx).__remote ? 0 : 1;
+  });
+  table.hook("updating", (mods, _key, _obj, tx) => {
+    if ((tx as unknown as MarkedTx).__remote) return undefined;
+    if ("_dirty" in (mods as object)) return undefined;
+    return { _dirty: 1 };
+  });
+}
 
 export function uid(): string {
   if (typeof crypto !== "undefined" && "randomUUID" in crypto) {

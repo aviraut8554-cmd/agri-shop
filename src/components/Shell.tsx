@@ -24,7 +24,7 @@ const NAV: { href: string; key: string; icon: string }[] = [
 ];
 
 export function Shell({ children }: { children: ReactNode }) {
-  const { t, shop, user, logout, lang, setLang, online } = useApp();
+  const { t, shop, user, logout, lang, setLang, online, sync, runSync } = useApp();
   const path = usePathname();
   const [open, setOpen] = useState(false);
   const active = (href: string) => (href === "/" ? path === "/" : path.startsWith(href));
@@ -72,9 +72,17 @@ export function Shell({ children }: { children: ReactNode }) {
             + {t("billing")}
           </Link>
           <div className="flex-1" />
-          <span className={cx("rounded-full px-2 py-0.5 text-xs font-medium", online ? "bg-emerald-100 text-emerald-800" : "bg-amber-100 text-amber-800")} title={t("pendingSync")}>
-            ● {online ? t("online") : t("offline")}
-          </span>
+          <button
+            onClick={runSync}
+            title={sync.error ? `${t("syncError")}: ${sync.error}` : `${t("lastSync")}: ${sync.lastSync ? new Date(sync.lastSync).toLocaleTimeString("en-IN") : "—"}`}
+            className={cx(
+              "rounded-full px-2 py-1 text-xs font-medium",
+              sync.state === "error" ? "bg-red-100 text-red-800" : !online ? "bg-amber-100 text-amber-800" : sync.pending > 0 || sync.state === "syncing" ? "bg-sky-100 text-sky-800" : "bg-emerald-100 text-emerald-800",
+            )}
+          >
+            {sync.state === "syncing" ? "⟳" : "●"} {sync.state === "error" ? t("syncError") : !online ? t("offline") : t("online")}
+            {sync.pending > 0 && ` · ${sync.pending} ${t("pending")}`}
+          </button>
           <select
             value={lang}
             onChange={(e) => setLang(e.target.value as Lang)}

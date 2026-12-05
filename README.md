@@ -14,7 +14,10 @@ Billing, stock and credit software for agri input shops (seeds, fertilizers, pes
 - **Languages**: English, Hindi, Marathi (screens and bills).
 - **Offline**: all data is stored on the device (IndexedDB) and the app shell is cached by a service worker, so it opens and works with no internet. Installable on Android from Chrome ("Add to Home screen").
 
-Not in v1 (by plan): cloud sync and login (needs a Supabase project), WhatsApp API reminders, online orders, AI features.
+- **Cloud login and sync**: email + password login (Supabase). Each shop's data syncs between all its devices every 20 seconds when online; the app keeps working offline and syncs later. Owner adds staff and accountants by email in Settings → Members. Each device gets its own bill-number prefix automatically.
+- **Bill edit** (owner) and **PDF** of bills and farmer statements (share on WhatsApp from the phone).
+
+Not yet: WhatsApp API reminders, online orders, AI features.
 
 ## Run locally
 
@@ -36,6 +39,8 @@ The build is a static export, so `out/` can be hosted on Vercel or any static ho
 - `src/app/*` — screens
 - `public/sw.js` — offline service worker
 
-## Important
+## Cloud
 
-Until cloud sync is added, data lives only on the device where it was entered. Take a backup from **Settings → Backup** every day.
+- Supabase project `agri-shop` (see `supabase/`). Schema: `shops`, `shop_members`, `records` (one row per local record, JSON), all protected by row-level security.
+- In Supabase → Authentication → URL Configuration, set **Site URL** to the live app URL so email links open the app.
+- `npm test` runs calculation and sync tests.
