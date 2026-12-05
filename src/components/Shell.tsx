@@ -5,6 +5,7 @@ import { usePathname } from "next/navigation";
 import { useState, type ReactNode } from "react";
 import { useApp } from "./AppProvider";
 import { cx } from "./ui";
+import { Bell } from "./Bell";
 import type { Lang } from "@/lib/types";
 
 const NAV: { href: string; key: string; icon: string }[] = [
@@ -64,25 +65,27 @@ export function Shell({ children }: { children: ReactNode }) {
         </div>
       )}
       <div className="flex min-w-0 flex-1 flex-col">
-        <header className="no-print sticky top-0 z-30 flex items-center gap-2 border-b border-slate-200 bg-white px-3 py-2">
-          <button className="rounded-lg px-3 py-2 text-xl lg:hidden" onClick={() => setOpen(true)} aria-label="Menu">
+        <header className="no-print sticky top-0 z-30 flex items-center gap-1.5 border-b sm:gap-2 border-slate-200 bg-white px-3 py-2">
+          <button className="rounded-lg px-2 py-2 text-xl lg:hidden" onClick={() => setOpen(true)} aria-label="Menu">
             ☰
           </button>
-          <Link href="/billing/" className="rounded-lg bg-emerald-700 px-3 py-2 text-sm font-semibold text-white lg:hidden">
-            + {t("billing")}
+          <Link href="/billing/" className="whitespace-nowrap rounded-lg bg-emerald-700 px-3 py-2 text-sm font-semibold text-white lg:hidden">
+            + <span className="hidden sm:inline">{t("billing")}</span><span className="sm:hidden">{t("bill")}</span>
           </Link>
           <div className="flex-1" />
           <button
             onClick={runSync}
             title={sync.error ? `${t("syncError")}: ${t(sync.error)}` : `${t("lastSync")}: ${sync.lastSync ? new Date(sync.lastSync).toLocaleTimeString("en-IN") : "—"}`}
             className={cx(
-              "rounded-full px-2 py-1 text-xs font-medium",
+              "whitespace-nowrap rounded-full px-2 py-1 text-xs font-medium",
               sync.state === "error" ? "bg-red-100 text-red-800" : !online ? "bg-amber-100 text-amber-800" : sync.pending > 0 || sync.state === "syncing" ? "bg-sky-100 text-sky-800" : "bg-emerald-100 text-emerald-800",
             )}
           >
-            {sync.state === "syncing" ? "⟳" : "●"} {sync.state === "error" ? t("syncError") : !online ? t("offline") : t("online")}
-            {sync.pending > 0 && ` · ${sync.pending} ${t("pending")}`}
+            {sync.state === "syncing" ? "⟳" : "●"}
+            <span className="hidden sm:inline"> {sync.state === "error" ? t("syncError") : !online ? t("offline") : t("online")}</span>
+            {sync.pending > 0 && <span> {sync.pending}<span className="hidden sm:inline"> {t("pending")}</span></span>}
           </button>
+          <Bell />
           <select
             value={lang}
             onChange={(e) => setLang(e.target.value as Lang)}
@@ -93,8 +96,8 @@ export function Shell({ children }: { children: ReactNode }) {
             <option value="hi">हिं</option>
             <option value="mr">मरा</option>
           </select>
-          <button onClick={logout} className="rounded-md px-2 py-1.5 text-sm text-slate-600 hover:bg-slate-100" title={t("logout")}>
-            {user.name} ⇄
+          <button onClick={logout} className="whitespace-nowrap rounded-md px-2 py-1.5 text-sm text-slate-600 hover:bg-slate-100" title={`${user.name} · ${t("signOut")}`}>
+            <span className="hidden sm:inline">{user.name} </span>⇄
           </button>
         </header>
         <main className="mx-auto w-full max-w-6xl flex-1 p-3 sm:p-5">{children}</main>

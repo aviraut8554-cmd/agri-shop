@@ -33,3 +33,26 @@ test("demo data fills every area consistently", async () => {
   // Second load is refused.
   await assert.rejects(seedDemo(ctx), /errDemoNotEmpty/);
 });
+
+test("alerts cover stock, farmers, suppliers, licences and shop routine", async () => {
+  const { computeAlerts, snooze, snoozed } = await import("../src/lib/alerts");
+  const { translate } = await import("../src/lib/i18n");
+  const t = (k: string) => translate("en", k);
+  const list = await computeAlerts(t, { owner: true, syncPending: 0, syncError: "" });
+  const groups = new Set(list.map((a) => a.group));
+  for (const g of ["stock", "farmers", "suppliers", "compliance"]) assert.ok(groups.has(g as never), `has ${g} alerts`);
+  assert.ok(list.some((a) => a.title.includes("has expired")), "expired batch alert");
+  assert.ok(list.some((a) => /expires in \d+ days|expire within 90 days/.test(a.title)), "near expiry alert");
+  assert.ok(list.some((a) => a.title.includes("low on stock")), "low stock alert");
+  assert.ok(list.some((a) => a.id.startsWith("fod:")), "farmer overdue alert");
+  assert.ok(list.some((a) => a.id.startsWith("ssoon:")), "supplier due this week alert");
+  assert.ok(list.some((a) => a.id.startsWith("sod:")), "supplier overdue alert");
+  assert.ok(list.some((a) => a.id.startsWith("lic:")), "licence renewal alert");
+  assert.equal(list[0].level, "red", "most urgent first");
+  // Staff do not see supplier payments.
+  const staff = await computeAlerts(t, { owner: false, syncPending: 0, syncError: "" });
+  assert.ok(!staff.some((a) => a.group === "suppliers"));
+  // Snooze hides until tomorrow.
+  await snooze([list[0].id]);
+  assert.ok((await snoozed())[list[0].id]);
+});

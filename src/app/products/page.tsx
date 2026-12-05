@@ -2,11 +2,14 @@
 
 import { useMemo, useState } from "react";
 import { useLiveQuery } from "dexie-react-hooks";
+import { useRouter, useSearchParams } from "next/navigation";
+import { Suspended } from "@/components/Suspended";
 import { useApp } from "@/components/AppProvider";
 import { Badge, Button, Card, Empty, Field, Input, Modal, NumInput, PageTitle, Select, Table } from "@/components/ui";
 import { audit, db, nowIso, stamp } from "@/lib/db";
-import { addOpeningStock, batchesWithStock, stockByProduct } from "@/lib/ops";
-import { fmtDate } from "@/lib/calc";
+import { addOpeningStock, batchesWithStock, stockByBatch } from "@/lib/ops";
+import { addDays, daysBetween, fmtDate, r2 } from "@/lib/calc";
+import { today } from "@/lib/db";
 import type { Category, Product } from "@/lib/types";
 
 const CATS: Category[] = ["seed", "fertilizer", "pesticide", "bio", "other"];
@@ -30,28 +33,116 @@ const blank = (): Omit<Product, "id" | "shopId" | "createdAt" | "updatedAt"> => 
   active: 1,
 });
 
-export default function ProductsPage() {
+type Filter = "" | "expired" | "near" | "low" | "out" | "nohsn" | "inactive";
+const FILTERS: [Filter, string][] = [
+  ["", "filterAll"],
+  ["expired", "filterExpired"],
+  ["near", "filterNear"],
+  ["low", "filterLow"],
+  ["out", "filterOut"],
+  ["nohsn", "filterNoHsn"],
+  ["inactive", "filterInactive"],
+];
+
+interface StockInfo {
+  qty: number;
+  expiredQty: number;
+  nearQty: number;
+  nearest: string; // nearest expiry among batches in stock
+}
+
+/** Per product: stock, expired stock, stock expiring within 90 days, nearest expiry. */
+async function stockInfo(): Promise<Map<string, StockInfo>> {
+  const td = today();
+  const near = addDays(td, 90);
+  const [batches, q] = await Promise.all([db.batches.toArray(), stockByBatch()]);
+  const m = new Map<string, StockInfo>();
+  for (const b of batches) {
+    if (b.deleted) continue;
+    const i = m.get(b.productId) ?? { qty: 0, expiredQty: 0, nearQty: 0, nearest: "" };
+    const qty = q.get(b.id) ?? 0;
+    i.qty = r2(i.qty + qty);
+    if (qty > 0 && b.expiry) {
+      if (b.expiry < td) i.expiredQty = r2(i.expiredQty + qty);
+      else if (b.expiry <= near) i.nearQty = r2(i.nearQty + qty);
+      if (!i.nearest || b.expiry < i.nearest) i.nearest = b.expiry;
+    }
+    m.set(b.productId, i);
+  }
+  return m;
+}
+
+export default function Page() {
+  return (
+    <Suspended>
+      <ProductsPage />
+    </Suspended>
+  );
+}
+
+function ProductsPage() {
   const { t, can } = useApp();
+  const router = useRouter();
+  const filter = (useSearchParams().get("filter") ?? "") as Filter;
+  const setFilter = (f: Filter) => router.replace(f ? `/products/?filter=${f}` : "/products/");
   const [q, setQ] = useState("");
   const [cat, setCat] = useState("");
   const [edit, setEdit] = useState<Product | "new" | null>(null);
   const [view, setView] = useState<Product | null>(null);
   const products = useLiveQuery(() => db.products.orderBy("name").toArray(), []);
-  const stock = useLiveQuery(() => stockByProduct(), []);
+  const info = useLiveQuery(() => stockInfo(), []);
+  const td = today();
+  const counts = useMemo(() => {
+    const c: Record<string, number> = {};
+    for (const p of products ?? []) {
+      if (p.deleted) continue;
+      const i = info?.get(p.id);
+      const qty = i?.qty ?? 0;
+      if (i?.expiredQty) c.expired = (c.expired ?? 0) + 1;
+      if (i?.nearQty) c.near = (c.near ?? 0) + 1;
+      if (p.active && qty > 0 && qty <= p.reorderLevel) c.low = (c.low ?? 0) + 1;
+      if (p.active && qty <= 0) c.out = (c.out ?? 0) + 1;
+      if (p.active && !p.hsn.trim()) c.nohsn = (c.nohsn ?? 0) + 1;
+      if (!p.active) c.inactive = (c.inactive ?? 0) + 1;
+    }
+    return c;
+  }, [products, info]);
   const list = useMemo(() => {
     const s = q.toLowerCase();
-    return (products ?? []).filter(
-      (p) =>
-        !p.deleted &&
-        (!cat || p.category === cat) &&
-        (!s || [p.name, p.nameLocal, p.company, p.technical, p.code].some((f) => f.toLowerCase().includes(s))),
-    );
-  }, [products, q, cat]);
+    return (products ?? []).filter((p) => {
+      if (p.deleted) return false;
+      if (cat && p.category !== cat) return false;
+      if (s && ![p.name, p.nameLocal, p.company, p.technical, p.code].some((f) => f.toLowerCase().includes(s))) return false;
+      const i = info?.get(p.id);
+      const qty = i?.qty ?? 0;
+      switch (filter) {
+        case "expired": return !!i?.expiredQty;
+        case "near": return !!i?.nearQty;
+        case "low": return p.active && qty > 0 && qty <= p.reorderLevel;
+        case "out": return p.active && qty <= 0;
+        case "nohsn": return p.active && !p.hsn.trim();
+        case "inactive": return !p.active;
+        default: return true;
+      }
+    }).sort((a, b) => (filter === "expired" || filter === "near" ? (info?.get(a.id)?.nearest ?? "9").localeCompare(info?.get(b.id)?.nearest ?? "9") : 0));
+  }, [products, q, cat, filter, info]);
 
   return (
     <>
       <PageTitle action={can("prices") && <Button onClick={() => setEdit("new")}>+ {t("add")}</Button>}>{t("products")}</PageTitle>
       <Card>
+        <div className="mb-3 flex flex-wrap gap-2">
+          {FILTERS.map(([f, label]) => (
+            <button
+              key={f || "all"}
+              onClick={() => setFilter(f)}
+              className={`rounded-full px-3 py-1.5 text-sm font-medium ${filter === f ? "bg-emerald-700 text-white" : f === "expired" && counts.expired ? "bg-red-50 text-red-700 ring-1 ring-red-200" : "bg-slate-100 text-slate-700"}`}
+            >
+              {t(label)}
+              {f && counts[f] ? ` (${counts[f]})` : ""}
+            </button>
+          ))}
+        </div>
         <div className="mb-3 grid gap-2 sm:grid-cols-[1fr_200px]">
           <Input placeholder={t("search")} value={q} onChange={(e) => setQ(e.target.value)} />
           <Select value={cat} onChange={(e) => setCat(e.target.value)}>
@@ -71,12 +162,15 @@ export default function ProductsPage() {
                 <th className="text-right">{t("saleRate")}</th>
                 <th className="text-right">{t("gst")}</th>
                 <th className="text-right">{t("stock")}</th>
+                <th>{t("nearestExpiry")}</th>
                 <th></th>
               </tr>
             </thead>
             <tbody>
               {list.map((p) => {
-                const s = stock?.get(p.id) ?? 0;
+                const i = info?.get(p.id);
+                const s = i?.qty ?? 0;
+                const left = i?.nearest ? daysBetween(td, i.nearest) : null;
                 return (
                   <tr key={p.id} className={p.active ? "" : "opacity-50"}>
                     <td>
@@ -89,6 +183,20 @@ export default function ProductsPage() {
                     <td className="text-right">{p.gstRate}%</td>
                     <td className="text-right">
                       {s <= p.reorderLevel ? <Badge tone="red">{s} {p.unit}</Badge> : `${s} ${p.unit}`}
+                    </td>
+                    <td className="whitespace-nowrap">
+                      {i?.nearest ? (
+                        <>
+                          {fmtDate(i.nearest)}{" "}
+                          {left !== null && left < 0 ? (
+                            <Badge tone="red">{t("expired")}{i.expiredQty ? ` · ${i.expiredQty}` : ""}</Badge>
+                          ) : left !== null && left <= 90 ? (
+                            <Badge tone="amber">{left} {t("days")}</Badge>
+                          ) : null}
+                        </>
+                      ) : (
+                        "—"
+                      )}
                     </td>
                     <td className="whitespace-nowrap text-right">
                       <button className="px-2 text-emerald-800 underline" onClick={() => setView(p)}>{t("batch")}</button>
