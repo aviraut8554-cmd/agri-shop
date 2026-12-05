@@ -2,6 +2,7 @@
 
 import { useCallback, useEffect, useState } from "react";
 import { supa } from "@/lib/cloud";
+import { seedDemo } from "@/lib/demo";
 import { useLiveQuery } from "dexie-react-hooks";
 import * as XLSX from "xlsx";
 import { useApp } from "@/components/AppProvider";
@@ -34,6 +35,7 @@ export default function SettingsPage() {
         <MembersCard />
         <ImportCard />
         <BackupCard />
+        <DemoCard />
         <AuditCard />
       </div>
     </>
@@ -427,6 +429,36 @@ function AuditCard() {
           </tbody>
         </Table>
       </div>
+    </Card>
+  );
+}
+
+function DemoCard() {
+  const { t, ctx } = useApp();
+  const empty = useLiveQuery(async () => (await db.products.count()) === 0 && (await db.sales.count()) === 0, []);
+  const [msg, setMsg] = useState("");
+  const [busy, setBusy] = useState(false);
+  if (!empty) return null;
+  return (
+    <Card title={t("demoData")}>
+      <p className="mb-3 text-sm text-slate-600">{t("demoHint")}</p>
+      <Button
+        disabled={busy}
+        onClick={async () => {
+          setBusy(true);
+          try {
+            await seedDemo(ctx);
+            setMsg("✓");
+          } catch (e) {
+            setMsg((e as Error).message);
+          } finally {
+            setBusy(false);
+          }
+        }}
+      >
+        {t("loadDemo")}
+      </Button>
+      {msg && <p className="mt-2 text-sm">{msg}</p>}
     </Card>
   );
 }

@@ -12,6 +12,7 @@ import {
   registerDevice, setCachedMember, supa, syncNow, type Membership,
 } from "@/lib/cloud";
 import { Button, Field, Input, Select } from "./ui";
+import { seedDemo } from "@/lib/demo";
 
 export interface SyncState {
   state: "idle" | "syncing" | "error" | "offline";
@@ -351,7 +352,7 @@ function ShopPicker({ lang, onOpen, onLogout }: { lang: Lang; onOpen: (m: Member
   const shops = list?.shops ?? [];
   const linked = shops.some((s) => s.shopId === localShop?.id);
 
-  const newShop = async (upload: boolean) => {
+  const newShop = async (upload: boolean, demo = false) => {
     setErr("");
     setBusy(true);
     try {
@@ -364,16 +365,21 @@ function ShopPicker({ lang, onOpen, onLogout }: { lang: Lang; onOpen: (m: Member
         await createCloudShop(shopId, localShop.name);
         await setSetting(SHOP_ID_KEY, shopId);
       } else {
-        if (!f.name.trim()) throw new Error(t("name"));
+        const name = demo ? "Demo Krishi Kendra" : f.name.trim();
+        if (!name) throw new Error(t("name"));
         if (localShop && !linked && !confirm(t("unsyncedOtherShop").replace("{n}", localShop.name))) {
           setBusy(false);
           return;
         }
         shopId = crypto.randomUUID();
-        await createCloudShop(shopId, f.name.trim());
+        await createCloudShop(shopId, name);
         await clearLocalShopData();
-        await db.shops.add(defaultShop(shopId, f.name.trim(), ownerName, lang, f.state));
+        await db.shops.add(defaultShop(shopId, name, ownerName, lang, f.state));
         await setSetting(SHOP_ID_KEY, shopId);
+        if (demo) {
+          await registerDevice(shopId, ownerName);
+          await seedDemo({ shopId, user: ownerName });
+        }
       }
       const m = (await myMemberships()).find((x) => x.shopId === shopId);
       if (!m) throw new Error("Shop created, but could not open it. Please refresh.");
@@ -413,7 +419,12 @@ function ShopPicker({ lang, onOpen, onLogout }: { lang: Lang; onOpen: (m: Member
           <Button disabled={busy} onClick={() => newShop(false)}>{t("createShop")}</Button>
         </div>
       ) : (
-        list && !list.err && <Button variant="secondary" onClick={() => setCreate(true)}>+ {t("createShop")}</Button>
+        list && !list.err && (
+          <>
+            <Button variant="secondary" onClick={() => setCreate(true)}>+ {t("createShop")}</Button>
+            <Button variant="ghost" disabled={busy} onClick={() => newShop(false, true)}>{t("createDemoShop")}</Button>
+          </>
+        )
       )}
       {err && <p className="text-sm text-red-600">{err}</p>}
       <p className="text-xs text-slate-500">{t("staffHint")}</p>

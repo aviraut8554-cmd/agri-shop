@@ -3,6 +3,10 @@ import type { Lang } from "./types";
 type Dict = Record<string, string>;
 
 const en: Dict = {
+  demoData: "Demo data",
+  demoHint: "Fill this empty shop with sample products, farmers, suppliers, bills, payments, returns and expenses, to show how the app works.",
+  loadDemo: "Load demo data",
+  createDemoShop: "Create a demo shop with sample data",
   syncing: "Syncing shop data…",
   authInvalid: "Enter a valid email and a password of at least 6 characters",
   checkEmail: "Check your email and click the link, then sign in here.",
@@ -208,6 +212,10 @@ const en: Dict = {
 };
 
 const hi: Dict = {
+  demoData: "डेमो डेटा",
+  demoHint: "इस खाली दुकान में नमूना माल, किसान, सप्लायर, बिल, भुगतान, वापसी और खर्च भरें, ताकि ऐप कैसे काम करता है दिखा सकें।",
+  loadDemo: "डेमो डेटा भरें",
+  createDemoShop: "नमूना डेटा के साथ डेमो दुकान बनाएं",
   syncing: "दुकान का डेटा सिंक हो रहा है…",
   authInvalid: "सही ईमेल और कम से कम 6 अक्षर का पासवर्ड डालें",
   checkEmail: "ईमेल देखें और लिंक दबाएं, फिर यहाँ साइन इन करें।",
@@ -413,6 +421,10 @@ const hi: Dict = {
 };
 
 const mr: Dict = {
+  demoData: "डेमो डेटा",
+  demoHint: "या रिकाम्या दुकानात नमुना माल, शेतकरी, पुरवठादार, बिले, पेमेंट, परतावा आणि खर्च भरा, म्हणजे ॲप कसे चालते ते दाखवता येईल.",
+  loadDemo: "डेमो डेटा भरा",
+  createDemoShop: "नमुना डेटासह डेमो दुकान तयार करा",
   syncing: "दुकानाचा डेटा सिंक होत आहे…",
   authInvalid: "योग्य ईमेल आणि किमान 6 अक्षरांचा पासवर्ड टाका",
   checkEmail: "ईमेल पहा आणि लिंक दाबा, मग इथे साइन इन करा.",
