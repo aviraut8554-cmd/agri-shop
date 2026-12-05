@@ -114,7 +114,7 @@ function ProductForm({ product, onClose }: { product: Product | null; onClose: (
   const [err, setErr] = useState("");
   const set = <K extends keyof typeof f>(k: K, v: (typeof f)[K]) => setF({ ...f, [k]: v });
   const save = async () => {
-    if (!f.name.trim()) return setErr(t("name"));
+    if (!f.name.trim()) return setErr(t("enterProductName"));
     if (f.saleRate > f.mrp && f.mrp > 0) return setErr(t("aboveMrp"));
     if (product) {
       await db.products.update(product.id, { ...f, updatedAt: nowIso() });

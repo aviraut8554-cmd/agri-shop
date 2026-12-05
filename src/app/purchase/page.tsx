@@ -103,8 +103,8 @@ function PurchasePage() {
 
   const save = async () => {
     setErr("");
-    if (!supplier) return setErr(t("selectSupplier"));
-    if (!billNo.trim()) return setErr(t("supplierBillNo"));
+    if (!supplier) return setErr(t("errSelectSupplier"));
+    if (!billNo.trim()) return setErr(t("enterSupplierBillNo"));
     if (!rows.length) return;
     setTried(true);
     const noBatch = rows.find((r) => needsBatch(r) && !r.line.batchNo.trim());
@@ -116,7 +116,7 @@ function PurchasePage() {
     if (mismatch && !confirm(t("totalMismatch"))) return;
     setBusy(true);
     try {
-      if (editing && !can("editBills")) throw new Error(t("ownerOnly"));
+      if (editing && !can("editBills")) throw new Error("ownerOnly");
       await savePurchase(ctx, supplier, billNo, date, dueDate, shop.state, rows.map((r) => r.line), editing ?? undefined);
       router.push("/purchases/");
     } catch (e) {

@@ -100,6 +100,7 @@ function DeviceCard() {
   const [openingCash, setOpeningCash] = useState(0);
   const [saved, setSaved] = useState(false);
   const devices = useLiveQuery(() => db.devices.toArray(), []);
+  const refused = useLiveQuery(() => getSetting("syncRefused"), []);
   useEffect(() => {
     getSetting("devicePrefix", "A").then(setPrefix);
     getSetting("openingCash", "0").then((v) => setOpeningCash(Number(v)));
@@ -113,7 +114,8 @@ function DeviceCard() {
           {sync.pending > 0 && <> · {sync.pending} {t("pending")}</>}
         </div>
       </div>
-      {sync.error && <p className="mt-2 text-sm text-red-600">{t("syncError")}: {sync.error}</p>}
+      {sync.error && <p className="mt-2 text-sm text-red-600">{t("syncError")}: {t(sync.error)}</p>}
+      {refused && <p className="mt-2 text-xs text-amber-700">{t("syncRefused")}: {new Date(refused.slice(0, 24)).toLocaleString("en-IN")}</p>}
       <div className="mt-2 text-xs text-slate-500">
         {(devices ?? []).filter((d) => !d.deleted).map((d) => `${d.prefix} = ${d.name}`).join(" · ")}
       </div>
@@ -189,13 +191,13 @@ function MembersCard() {
       .select("user_id, role, display_name, email, discount_limit_pct")
       .eq("shop_id", ctx.shopId)
       .then(({ data, error }) => {
-        if (error) setMsg(error.message);
+        if (error) setMsg(t(error.message));
         else setList(data ?? []);
       });
-  }, [online, ctx.shopId, tick]);
+  }, [online, ctx.shopId, tick, t]);
   const update = async (userId: string, patch: Record<string, unknown>) => {
     const { error } = await supa().from("shop_members").update(patch).eq("shop_id", ctx.shopId).eq("user_id", userId);
-    setMsg(error ? error.message : "✓");
+    setMsg(error ? t(error.message) : t("saved"));
     load();
   };
   return (
@@ -230,7 +232,7 @@ function MembersCard() {
                     onClick={async () => {
                       if (!confirm(`${t("delete")} ${m.display_name}?`)) return;
                       const { error } = await supa().from("shop_members").delete().eq("shop_id", ctx.shopId).eq("user_id", m.user_id);
-                      setMsg(error ? error.message : "✓");
+                      setMsg(error ? t(error.message) : t("memberRemoved"));
                       load();
                     }}
                   >
@@ -254,7 +256,7 @@ function MembersCard() {
           disabled={!online}
           onClick={async () => {
             const { error } = await supa().rpc("add_shop_member", { p_shop: ctx.shopId, p_email: f.email, p_role: f.role, p_name: f.name, p_discount: f.discount });
-            setMsg(error ? error.message : "✓");
+            setMsg(error ? t(error.message) : t("memberAdded"));
             if (!error) setF({ email: "", name: "", role: "staff", discount: 5 });
             load();
           }}
@@ -291,7 +293,7 @@ function ImportCard() {
       .filter((s) => wb.Sheets[s])
       .map((s) => ({ sheet: s, rows: XLSX.utils.sheet_to_json<Record<string, unknown>>(wb.Sheets[s], { defval: "" }).filter((r) => String(r.Name ?? "").trim()) }));
     setPreview(out);
-    setMsg(out.map((o) => `${o.sheet}: ${o.rows.length}`).join(" · ") || "No matching sheets (Products, Farmers, Suppliers)");
+    setMsg(out.length ? out.map((o) => `${o.sheet}: ${o.rows.length} ${t("rowsFound")}`).join(" · ") : t("noSheets"));
   };
 
   const str = (v: unknown) => (v instanceof Date ? v.toISOString().slice(0, 10) : String(v ?? "").trim());
@@ -306,7 +308,7 @@ function ImportCard() {
         try {
           if (p.sheet === "Products") {
             const cat = (str(col(r, "Category")).toLowerCase() || "other") as Category;
-            if (!["seed", "fertilizer", "pesticide", "bio", "other"].includes(cat)) throw new Error("Category");
+            if (!["seed", "fertilizer", "pesticide", "bio", "other"].includes(cat)) throw new Error("errCategory");
             const prod = stamp(ctx.shopId, ctx.user, {
               name: str(r.Name), nameLocal: str(r.LocalName), category: cat, company: str(r.Company), technical: str(r.TechnicalName),
               code: str(r.Code), hsn: str(r.HSN), gstRate: num(r.GST), mrp: num(r.MRP), saleRate: num(r.SaleRate) || num(r.MRP),
@@ -326,7 +328,7 @@ function ImportCard() {
           }
           n++;
         } catch (e) {
-          errors.push(`${p.sheet} row ${i + 2}: ${(e as Error).message}`);
+          errors.push(`${p.sheet} ${t("row")} ${i + 2}: ${t((e as Error).message)}`);
         }
       }
     }
@@ -369,7 +371,7 @@ function BackupCard() {
     a.download = `krishi-shop-backup-${new Date().toISOString().slice(0, 10)}.json`;
     a.click();
     await setSetting("lastBackup", nowIso());
-    setMsg("✓");
+    setMsg(t("backupDone"));
   };
   const exportXlsx = async () => {
     const wb = XLSX.utils.book_new();
@@ -439,7 +441,7 @@ function DemoCard() {
   const empty = useLiveQuery(async () => (await db.products.count()) === 0 && (await db.sales.count()) === 0, []);
   const [msg, setMsg] = useState("");
   const [busy, setBusy] = useState(false);
-  if (!empty) return null;
+  if (!empty && !msg) return null;
   return (
     <Card title={t("demoData")}>
       <p className="mb-3 text-sm text-slate-600">{t("demoHint")}</p>
@@ -449,7 +451,7 @@ function DemoCard() {
           setBusy(true);
           try {
             await seedDemo(ctx);
-            setMsg("✓");
+            setMsg(t("demoLoaded"));
           } catch (e) {
             setMsg(t((e as Error).message));
           } finally {

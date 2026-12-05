@@ -38,7 +38,7 @@ export function ReturnModal({
   const save = async () => {
     for (let i = 0; i < items.length; i++) {
       const max = items[i].qty - (done.get(items[i].batchId) ?? 0);
-      if (qty[i] > max) return setErr(`${items[i].name}: max ${max}`);
+      if (qty[i] > max) return setErr(t("errReturnMax").replace("{name}", items[i].name).replace("{n}", String(max)));
     }
     if (!lines.length) return;
     try {

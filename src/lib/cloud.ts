@@ -65,7 +65,7 @@ export async function myMemberships(): Promise<Membership[]> {
 
 export async function createCloudShop(id: string, name: string): Promise<void> {
   const { data: u } = await supa().auth.getUser();
-  if (!u.user) throw new Error("Not signed in");
+  if (!u.user) throw new Error("errNotSignedIn");
   const { error } = await supa().from("shops").insert({ id, name, owner_id: u.user.id });
   if (error) throw error;
 }

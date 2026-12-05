@@ -74,7 +74,7 @@ export function Shell({ children }: { children: ReactNode }) {
           <div className="flex-1" />
           <button
             onClick={runSync}
-            title={sync.error ? `${t("syncError")}: ${sync.error}` : `${t("lastSync")}: ${sync.lastSync ? new Date(sync.lastSync).toLocaleTimeString("en-IN") : "—"}`}
+            title={sync.error ? `${t("syncError")}: ${t(sync.error)}` : `${t("lastSync")}: ${sync.lastSync ? new Date(sync.lastSync).toLocaleTimeString("en-IN") : "—"}`}
             className={cx(
               "rounded-full px-2 py-1 text-xs font-medium",
               sync.state === "error" ? "bg-red-100 text-red-800" : !online ? "bg-amber-100 text-amber-800" : sync.pending > 0 || sync.state === "syncing" ? "bg-sky-100 text-sky-800" : "bg-emerald-100 text-emerald-800",

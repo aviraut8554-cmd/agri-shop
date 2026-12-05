@@ -96,7 +96,7 @@ function BillingPage() {
     const usable = batches.filter((b) => b.qty > 0 && (!b.expiry || b.expiry >= td));
     const b = usable[0] ?? batches[0];
     if (!b) {
-      setErr(`${p.name}: ${t("stockShort")}`);
+      setErr(t("errNoStock").replace("{name}", p.name));
       return;
     }
     const existing = rows.find((r) => r.line.productId === p.id && r.line.batchId === b.id);
@@ -147,25 +147,25 @@ function BillingPage() {
     return w;
   };
 
-  const blocking = rows.some((r) => {
-    const b = r.batches.find((x) => x.id === r.line.batchId);
-    return (b?.expiry && b.expiry < td) || (r.product.mrp > 0 && r.line.rate > r.product.mrp) || r.line.qty <= 0 || r.line.discountPct > user.discountLimitPct;
-  });
   const overLimit = !!party && party.creditLimit > 0 && partyBal + credit > party.creditLimit;
 
   const save = async () => {
     setErr("");
     if (rows.length === 0) return;
-    if (blocking) {
-      const bad = rows.find((r) => r.line.discountPct > user.discountLimitPct);
-      return setErr(bad ? `${bad.line.name}: ${t("discount")} > ${user.discountLimitPct}%` : `${t("expiredBatch")} / ${t("aboveMrp")} / ${t("qty")} 0`);
+    for (const r of rows) {
+      const b = r.batches.find((x) => x.id === r.line.batchId);
+      const name = r.line.name;
+      if (r.line.qty <= 0) return setErr(t("errQtyZero").replace("{name}", name));
+      if (b?.expiry && b.expiry < td) return setErr(t("errExpiredBatchLine").replace("{name}", name));
+      if (r.product.mrp > 0 && r.line.rate > r.product.mrp) return setErr(t("errAboveMrpLine").replace("{name}", name).replace("{mrp}", String(r.product.mrp)));
+      if (r.line.discountPct > user.discountLimitPct) return setErr(t("errDiscountLimit").replace("{name}", name).replace("{n}", String(user.discountLimitPct)));
     }
-    if (credit > 0 && !party) return setErr(t("selectFarmer"));
-    if (await isDayLocked(date)) return setErr(t("dayClosed"));
+    if (credit > 0 && !party) return setErr(t("errCreditNeedsFarmer"));
+    if (await isDayLocked(date)) return setErr(t("errDayClosed"));
     const short = rows.find((r) => warnings(r).includes(t("stockShort")));
-    if (short && user.role !== "owner") return setErr(`${short.line.name}: ${t("stockShort")}`);
+    if (short && user.role !== "owner") return setErr(t("errStockShortLine").replace("{name}", short.line.name));
     if (short && !confirm(`${short.line.name}: ${t("stockShort")}. ${t("continueQ")}`)) return;
-    if (overLimit && user.role !== "owner") return setErr(t("overLimit"));
+    if (overLimit && user.role !== "owner") return setErr(t("errOverLimitStaff"));
     if (overLimit && !confirm(`${t("overLimit")}. ${t("continueQ")}`)) return;
     setBusy(true);
     try {
@@ -181,7 +181,7 @@ function BillingPage() {
         season,
       };
       if (editing) {
-        if (!can("editBills")) throw new Error(t("ownerOnly"));
+        if (!can("editBills")) throw new Error("ownerOnly");
         await updateSale(ctx, editing, input);
         router.push(`/sales/?id=${editing.id}`);
       } else {

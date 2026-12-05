@@ -118,7 +118,7 @@ export function AppProvider({ children }: { children: ReactNode }) {
       const r = await syncNow(member.shopId);
       const list = await myMemberships();
       const fresh = list.find((x) => x.shopId === member.shopId);
-      if (!fresh) throw new Error("You are no longer a member of this shop.");
+      if (!fresh) throw new Error("errNotMember");
       if (JSON.stringify(fresh) !== JSON.stringify(member)) {
         await setCachedMember(fresh);
         setMember(fresh);
@@ -318,9 +318,9 @@ function AuthScreen({ lang, setLang, onDone }: { lang: Lang; setLang: (l: Lang) 
         <button
           className="text-sm text-emerald-800 underline"
           onClick={async () => {
-            if (!f.email.includes("@")) return setMsg(t("email"));
+            if (!f.email.includes("@")) return setMsg(t("enterEmail"));
             const { error } = await supa().auth.resetPasswordForEmail(f.email.trim(), { redirectTo: window.location.origin });
-            setMsg(error ? error.message : t("checkEmail"));
+            setMsg(error ? t(error.message) : t("checkEmail"));
           }}
         >
           {t("forgotPassword")}
@@ -366,7 +366,7 @@ function ShopPicker({ lang, onOpen, onLogout }: { lang: Lang; onOpen: (m: Member
         await setSetting(SHOP_ID_KEY, shopId);
       } else {
         const name = demo ? "Demo Krishi Kendra" : f.name.trim();
-        if (!name) throw new Error(t("name"));
+        if (!name) throw new Error("enterShopName");
         if (localShop && !linked && !confirm(t("unsyncedOtherShop").replace("{n}", localShop.name))) {
           setBusy(false);
           return;
@@ -382,7 +382,7 @@ function ShopPicker({ lang, onOpen, onLogout }: { lang: Lang; onOpen: (m: Member
         }
       }
       const m = (await myMemberships()).find((x) => x.shopId === shopId);
-      if (!m) throw new Error("Shop created, but could not open it. Please refresh.");
+      if (!m) throw new Error("errShopOpen");
       onOpen(m);
     } catch (e) {
       setErr(t((e as Error).message));
@@ -394,7 +394,7 @@ function ShopPicker({ lang, onOpen, onLogout }: { lang: Lang; onOpen: (m: Member
     <div className="mx-auto flex min-h-screen max-w-md flex-col justify-center gap-4 p-4">
       <h1 className="text-2xl font-bold">{t("chooseShop")}</h1>
       {!list && <p className="text-slate-500">…</p>}
-      {list?.err && <p className="text-sm text-red-600">{list.err} — {t("needInternet")}</p>}
+      {list?.err && <p className="text-sm text-red-600">{t(list.err)} ({t("needInternet")})</p>}
       {shops.map((m) => (
         <button key={m.shopId} onClick={() => onOpen(m)} className="rounded-xl border border-slate-200 bg-white p-4 text-left shadow-sm hover:border-emerald-500">
           <div className="font-semibold">{m.shopName}</div>

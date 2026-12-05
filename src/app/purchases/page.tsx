@@ -76,7 +76,8 @@ function PendingCreditNotes({ rets }: { rets: Return[] }) {
           <Button
             variant="secondary"
             onClick={async () => {
-              const no = prompt(t("creditNote") + " no.") ?? "";
+              const no = prompt(t("creditNoteNoPrompt"));
+              if (no === null) return;
               await db.returns.update(r.id, { creditNoteReceived: 1, creditNoteNo: no, updatedAt: nowIso() });
               await audit(ctx.shopId, ctx.user, "returns", r.id, "update", "credit note " + no);
             }}
