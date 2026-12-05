@@ -3,6 +3,7 @@
 import { createClient, type SupabaseClient } from "@supabase/supabase-js";
 import { SYNC_TABLES, db, getSetting, markRemote, nowIso, setSetting, stamp } from "./db";
 import type { Role } from "./types";
+import { noteUsedNumber } from "./ops";
 
 // Public values (the publishable key is meant to be in the browser).
 const URL = process.env.NEXT_PUBLIC_SUPABASE_URL || "https://ifkxdgfciesiwkycicmy.supabase.co";
@@ -101,7 +102,17 @@ async function push(shopId: string): Promise<number> {
         };
       });
       const { error } = await supa().from("records").upsert(payload, { onConflict: "shop_id,table_name,id" });
-      if (error) throw error;
+      if (error) {
+        // A permission rule refused something (e.g. staff changing a price):
+        // send row by row, and put the cloud version back for refused rows.
+        if (!isRefusal(error)) throw error;
+        for (const row of payload) {
+          const { error: e1 } = await supa().from("records").upsert([row], { onConflict: "shop_id,table_name,id" });
+          if (!e1) continue;
+          if (!isRefusal(e1)) throw e1;
+          await revertRow(shopId, t, row.id, e1.message);
+        }
+      }
       // Clear the dirty flag only if the record did not change meanwhile.
       await db.transaction("rw", db.table(t), async () => {
         markRemote();
@@ -114,6 +125,21 @@ async function push(shopId: string): Promise<number> {
     }
   }
   return sent;
+}
+
+function isRefusal(e: { code?: string }) {
+  return e.code === "P0001" || e.code === "42501";
+}
+
+/** Replace a refused local change with the cloud copy (or park it if there is none). */
+async function revertRow(shopId: string, table: string, id: string, message: string) {
+  const { data } = await supa().from("records").select("data").eq("shop_id", shopId).eq("table_name", table).eq("id", id).maybeSingle();
+  await db.transaction("rw", db.table(table), async () => {
+    markRemote();
+    if (data?.data) await db.table(table).put({ ...(data.data as Row), _dirty: 0 });
+    else await db.table(table).update(id, { _dirty: 0 });
+  });
+  await setSetting("syncRefused", `${new Date().toISOString()} ${table}: ${message}`);
 }
 
 async function pull(shopId: string): Promise<number> {
@@ -142,6 +168,8 @@ async function pull(shopId: string): Promise<number> {
       byTable.set(r.table_name, list);
       if (r.server_updated_at > maxSeen) maxSeen = r.server_updated_at;
     }
+    for (const r of byTable.get("sales") ?? []) await noteUsedNumber(String(r.billNo ?? ""));
+    for (const r of byTable.get("returns") ?? []) if (r.creditNoteNo) await noteUsedNumber(String(r.creditNoteNo));
     for (const [t, rows] of byTable) {
       await db.transaction("rw", db.table(t), async () => {
         markRemote();

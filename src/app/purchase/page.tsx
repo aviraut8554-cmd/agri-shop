@@ -1,14 +1,15 @@
 "use client";
 
-import { useMemo, useState } from "react";
-import { useRouter } from "next/navigation";
+import { useEffect, useMemo, useState } from "react";
+import { useRouter, useSearchParams } from "next/navigation";
+import { Suspended } from "@/components/Suspended";
 import { useApp } from "@/components/AppProvider";
 import { PartySearch, ProductSearch } from "@/components/pickers";
 import { Button, Card, Field, Input, NumInput, PageTitle, Select } from "@/components/ui";
 import { addDays, calcPurchaseLine, money, totals } from "@/lib/calc";
 import { db, today } from "@/lib/db";
 import { savePurchase, type PurchaseLineInput } from "@/lib/ops";
-import type { Party, Product } from "@/lib/types";
+import type { Party, Product, Purchase } from "@/lib/types";
 
 interface Row {
   key: string;
@@ -16,9 +17,19 @@ interface Row {
   line: PurchaseLineInput;
 }
 
-export default function PurchasePage() {
-  const { t, ctx, shop } = useApp();
+export default function Page() {
+  return (
+    <Suspended>
+      <PurchasePage />
+    </Suspended>
+  );
+}
+
+function PurchasePage() {
+  const { t, ctx, shop, can } = useApp();
   const router = useRouter();
+  const editId = useSearchParams().get("edit");
+  const [editing, setEditing] = useState<Purchase | null>(null);
   const [supplier, setSupplier] = useState<Party | null>(null);
   const [billNo, setBillNo] = useState("");
   const [date, setDate] = useState(today());
@@ -27,6 +38,29 @@ export default function PurchasePage() {
   const [paperTotal, setPaperTotal] = useState(0);
   const [err, setErr] = useState("");
   const [busy, setBusy] = useState(false);
+
+  useEffect(() => {
+    if (!editId) return;
+    (async () => {
+      const p = await db.purchases.get(editId);
+      if (!p) return;
+      const sup = (await db.parties.get(p.supplierId)) ?? null;
+      const loaded: Row[] = [];
+      for (const li of p.items) {
+        const product = await db.products.get(li.productId);
+        if (!product) continue;
+        const b = await db.batches.get(li.batchId);
+        loaded.push({ key: crypto.randomUUID(), product, line: { ...li, mrp: b?.mrp || product.mrp, mfgDate: b?.mfgDate ?? "" } });
+      }
+      setEditing(p);
+      setSupplier(sup);
+      setBillNo(p.billNo);
+      setDate(p.date);
+      setDueDate(p.dueDate);
+      setRows(loaded);
+      setPaperTotal(p.total);
+    })();
+  }, [editId]);
 
   const pickSupplier = (s: Party | null) => {
     setSupplier(s);
@@ -68,20 +102,21 @@ export default function PurchasePage() {
     if (!rows.length) return;
     const missing = rows.find((r) => r.product.batchTracked && (!r.line.batchNo.trim() || !r.line.expiry));
     if (missing) return setErr(`${missing.line.name}: ${t("batch")} / ${t("expiry")}`);
-    if (mismatch && !confirm("Total does not match the paper bill. Save anyway?")) return;
+    if (mismatch && !confirm(t("totalMismatch"))) return;
     setBusy(true);
     try {
-      await savePurchase(ctx, supplier, billNo, date, dueDate, shop.state, rows.map((r) => r.line));
+      if (editing && !can("editBills")) throw new Error(t("ownerOnly"));
+      await savePurchase(ctx, supplier, billNo, date, dueDate, shop.state, rows.map((r) => r.line), editing ?? undefined);
       router.push("/purchases/");
     } catch (e) {
-      setErr((e as Error).message);
+      setErr(t((e as Error).message));
       setBusy(false);
     }
   };
 
   return (
     <>
-      <PageTitle>{t("purchase")}</PageTitle>
+      <PageTitle>{editing ? `${t("edit")} — ${editing.supplierName} · ${editing.billNo}` : t("purchase")}</PageTitle>
       <Card>
         <div className="grid gap-3 sm:grid-cols-4">
           <div className="sm:col-span-2">
@@ -90,7 +125,7 @@ export default function PurchasePage() {
           <Field label={t("supplierBillNo")}><Input value={billNo} onChange={(e) => setBillNo(e.target.value)} /></Field>
           <Field label={t("date")}><Input type="date" value={date} onChange={(e) => { setDate(e.target.value); if (supplier) setDueDate(addDays(e.target.value, supplier.creditDays || 0)); }} /></Field>
           <Field label={t("dueDate")}><Input type="date" value={dueDate} onChange={(e) => setDueDate(e.target.value)} /></Field>
-          <Field label={`${t("total")} (paper bill)`}><NumInput value={paperTotal} onChange={setPaperTotal} /></Field>
+          <Field label={t("paperTotal")}><NumInput value={paperTotal} onChange={setPaperTotal} /></Field>
         </div>
       </Card>
       <Card className="mt-4">

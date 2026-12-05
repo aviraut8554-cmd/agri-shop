@@ -164,9 +164,9 @@ function BillingPage() {
     if (await isDayLocked(date)) return setErr(t("dayClosed"));
     const short = rows.find((r) => warnings(r).includes(t("stockShort")));
     if (short && user.role !== "owner") return setErr(`${short.line.name}: ${t("stockShort")}`);
-    if (short && !confirm(`${short.line.name}: ${t("stockShort")}. Continue?`)) return;
+    if (short && !confirm(`${short.line.name}: ${t("stockShort")}. ${t("continueQ")}`)) return;
     if (overLimit && user.role !== "owner") return setErr(t("overLimit"));
-    if (overLimit && !confirm(`${t("overLimit")}. Continue?`)) return;
+    if (overLimit && !confirm(`${t("overLimit")}. ${t("continueQ")}`)) return;
     setBusy(true);
     try {
       const input = {
@@ -189,7 +189,7 @@ function BillingPage() {
         router.push(`/sales/?id=${sale.id}&print=1`);
       }
     } catch (e) {
-      setErr((e as Error).message);
+      setErr(t((e as Error).message));
       setBusy(false);
     }
   };
@@ -262,7 +262,7 @@ function BillingPage() {
           <div className="mt-4 grid grid-cols-4 gap-1">
             {(["cash", "upi", "credit", "mix"] as const).map((m) => (
               <button key={m} onClick={() => setPayMode(m)} className={`rounded-lg px-2 py-2 text-sm font-semibold ${payMode === m ? "bg-emerald-700 text-white" : "bg-slate-100"}`}>
-                {m === "mix" ? "Mix" : m === "credit" ? t("credit").split(" ")[0] : t(m)}
+                {m === "mix" ? t("mix") : m === "credit" ? t("creditShort") : t(m)}
               </button>
             ))}
           </div>

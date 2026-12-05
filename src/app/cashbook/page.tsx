@@ -75,7 +75,7 @@ export default function CashbookPage() {
             <div className="mb-3 grid grid-cols-2 gap-2 sm:grid-cols-4">
               <Field label={t("head")}>
                 <Select value={exp.head} onChange={(e) => setExp({ ...exp, head: e.target.value })}>
-                  {HEADS.map((h) => <option key={h}>{h}</option>)}
+                  {HEADS.map((h) => <option key={h} value={h}>{t(h)}</option>)}
                 </Select>
               </Field>
               <Field label={t("amount")}><NumInput value={exp.amount} onChange={(n) => setExp({ ...exp, amount: n })} /></Field>
@@ -91,7 +91,7 @@ export default function CashbookPage() {
           <Table>
             <tbody>
               {cb.exps.map((e) => (
-                <tr key={e.id}><td>{e.head}</td><td>{e.note}</td><td>{t(e.mode)}</td><td className="text-right">{money(e.amount)}</td></tr>
+                <tr key={e.id}><td>{t(e.head)}</td><td>{e.note}</td><td>{t(e.mode)}</td><td className="text-right">{money(e.amount)}</td></tr>
               ))}
             </tbody>
           </Table>
@@ -104,7 +104,7 @@ export default function CashbookPage() {
             <span>{t("countedCash")}: <b>{money(cb.closed!.countedCash)}</b></span>
             <span>{t("difference")}: <b className={cb.closed!.countedCash - cb.closed!.expectedCash !== 0 ? "text-red-700" : ""}>{money(cb.closed!.countedCash - cb.closed!.expectedCash)}</b></span>
             <span>{cb.closed!.note}</span>
-            {can("editBills") && <Button variant="secondary" onClick={reopen}>Reopen</Button>}
+            {can("editBills") && <Button variant="secondary" onClick={reopen}>{t("reopen")}</Button>}
           </div>
         ) : (
           <div className="grid gap-3 sm:grid-cols-4">

@@ -31,5 +31,5 @@ test("demo data fills every area consistently", async () => {
   const t = await cashBook(today());
   assert.equal(t.opening, y.closing);
   // Second load is refused.
-  await assert.rejects(seedDemo(ctx), /already has data/);
+  await assert.rejects(seedDemo(ctx), /errDemoNotEmpty/);
 });

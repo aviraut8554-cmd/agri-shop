@@ -164,15 +164,15 @@ function ProductForm({ product, onClose }: { product: Product | null; onClose: (
         <Field label={t("reorderLevel")}><NumInput value={f.reorderLevel} onChange={(n) => set("reorderLevel", n)} /></Field>
         <Field label={t("batch")}>
           <Select value={f.batchTracked} onChange={(e) => set("batchTracked", Number(e.target.value) as 0 | 1)}>
-            <option value={1}>Batch + expiry</option>
-            <option value={0}>No batch</option>
+            <option value={1}>{t("batchExpiry")}</option>
+            <option value={0}>{t("noBatch")}</option>
           </Select>
         </Field>
         {product && (
-          <Field label="Status">
+          <Field label={t("status")}>
             <Select value={f.active} onChange={(e) => set("active", Number(e.target.value) as 0 | 1)}>
-              <option value={1}>Active</option>
-              <option value={0}>Inactive</option>
+              <option value={1}>{t("active")}</option>
+              <option value={0}>{t("inactive")}</option>
             </Select>
           </Field>
         )}
@@ -188,7 +188,7 @@ function ProductForm({ product, onClose }: { product: Product | null; onClose: (
           </div>
         </div>
       )}
-      <p className="mt-3 text-xs text-slate-500">GST rates change; confirm each product&apos;s rate with your CA.</p>
+      <p className="mt-3 text-xs text-slate-500">{t("gstNote")}</p>
       {err && <p className="mt-2 text-sm text-red-600">{err}</p>}
       <div className="mt-4 flex justify-end gap-2">
         <Button variant="secondary" onClick={onClose}>{t("cancel")}</Button>

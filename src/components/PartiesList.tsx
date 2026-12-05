@@ -128,7 +128,7 @@ export function PartyForm({ type, party, onClose }: { type: PartyType; party: Pa
         )}
         <Field label={t("openingBalance")}><NumInput value={f.openingBalance} onChange={(n) => set("openingBalance", n)} disabled={!!party && !can("editBills")} /></Field>
         {type === "supplier" && (
-          <Field label="Principal certificate companies" className="sm:col-span-2"><Input value={f.companies} onChange={(e) => set("companies", e.target.value)} /></Field>
+          <Field label={t("principalCompanies")} className="sm:col-span-2"><Input value={f.companies} onChange={(e) => set("companies", e.target.value)} /></Field>
         )}
         <Field label={t("notes")} className="sm:col-span-2"><Textarea value={f.notes} onChange={(e) => set("notes", e.target.value)} /></Field>
       </div>

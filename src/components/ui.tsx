@@ -143,7 +143,7 @@ export function Empty({ children }: { children: ReactNode }) {
 export function Table({ children }: { children: ReactNode }) {
   return (
     <div className="overflow-x-auto">
-      <table className="w-full min-w-[560px] text-sm [&_td]:border-b [&_td]:border-slate-100 [&_td]:px-2 [&_td]:py-2 [&_th]:bg-slate-50 [&_th]:px-2 [&_th]:py-2 [&_th]:text-left [&_th]:font-semibold [&_th]:text-slate-600">
+      <table className="w-full min-w-[560px] text-sm [&_td]:border-b [&_td]:border-slate-100 [&_td]:px-2 [&_td]:py-2 [&_th]:bg-slate-50 [&_th]:px-2 [&_th]:py-2 [&_th:not(.text-right)]:text-left [&_th]:font-semibold [&_th]:text-slate-600">
         {children}
       </table>
     </div>

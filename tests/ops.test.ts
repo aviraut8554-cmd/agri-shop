@@ -93,7 +93,7 @@ test("full shop flow", async () => {
   assert.equal(p1.total, 5310);
   const a2 = (await batchesWithStock(A.id)).find((b) => b.batchNo === "A2")!;
   assert.equal(a2.qty, 11); assert.equal(a2.purchaseRate, 409.09);
-  await assert.rejects(savePurchase(ctx, S, "sb-1", td, "", STATE, p1.items), /already entered/);
+  await assert.rejects(savePurchase(ctx, S, "sb-1", td, "", STATE, p1.items), /errDuplicateBill/);
 
   // Purchase return 1 unit on credit: 531 off the supplier bill
   await saveReturn(ctx, "purchase", p1.id, p1.billNo, S.id, [{ ...calcPurchaseLine({ ...p1.items[0], qty: 1, freeQty: 0 }) }], "credit");
@@ -105,12 +105,12 @@ test("full shop flow", async () => {
   assert.equal(cb.closing, 3500); assert.equal(cb.creditSales, 2320 + 1350);
 
   // A bill with a return cannot be cancelled
-  await assert.rejects(cancelSale(ctx, s1, "x"), /Payments|return/);
+  await assert.rejects(cancelSale(ctx, s1, "x"), /errPaymentsLinked|errHasReturn/);
 
   // Close the day: further payments and bills on that date are blocked
   await db.dayClosings.add(stamp(ctx.shopId, ctx.user, { date: td, expectedCash: 3500, countedCash: 3500, note: "" }));
-  await assert.rejects(savePayment(ctx, F, { date: td, amount: 10, mode: "cash", reference: "", chequeDate: "", note: "" }), /closed/);
-  await assert.rejects(saveSale(ctx, { date: td, party: null, partyState: STATE, shopState: STATE, items: [await saleLine(B, 1)], paidCash: 1350, paidUpi: 0, dueDate: "", season: "" }), /closed/);
+  await assert.rejects(savePayment(ctx, F, { date: td, amount: 10, mode: "cash", reference: "", chequeDate: "", note: "" }), /errDayClosed/);
+  await assert.rejects(saveSale(ctx, { date: td, party: null, partyState: STATE, shopState: STATE, items: [await saleLine(B, 1)], paidCash: 1350, paidUpi: 0, dueDate: "", season: "" }), /errDayClosed/);
 });
 
 test("owner edits a saved bill", async () => {
@@ -132,5 +132,23 @@ test("owner edits a saved bill", async () => {
   // Payment linked: credit cannot go below it.
   await savePayment(ctx, F, { date: d, amount: 800, mode: "cash", reference: "", chequeDate: "", note: "" });
   const cur = (await db.sales.get(s.id))!;
-  await assert.rejects(updateSale(ctx, cur, { date: d, party: F, partyState: STATE, shopState: STATE, items: [line], paidCash: 1000, paidUpi: 0, dueDate: d, season: "" }), /Payments/);
+  await assert.rejects(updateSale(ctx, cur, { date: d, party: F, partyState: STATE, shopState: STATE, items: [line], paidCash: 1000, paidUpi: 0, dueDate: d, season: "" }), /errCreditBelowPaid/);
+});
+
+test("owner edits a purchase bill; cannot go below what was sold", async () => {
+  const d = "2026-02-10";
+  const X = product("Fungicide Y", 18, 300, 300);
+  await db.products.add(X);
+  const S = party("supplier", "Dist Z");
+  await db.parties.add(S);
+  const line = (qty: number) => ({ ...calcPurchaseLine({ productId: X.id, batchId: "", name: X.name, hsn: "", batchNo: "Y1", expiry: "2030-01-01", unit: "nos", qty, freeQty: 0, rate: 200, discountPct: 0, gstRate: 18, taxable: 0, tax: 0, amount: 0 }), mrp: 300 });
+  const p = await savePurchase(ctx, S, "Z-9", d, "", STATE, [line(10)]);
+  assert.equal(p.total, 2360);
+  await saveSale(ctx, { date: d, party: null, partyState: STATE, shopState: STATE, items: [await saleLine(X, 6)], paidCash: 1800, paidUpi: 0, dueDate: "", season: "" });
+  const e = await savePurchase(ctx, S, "Z-9", d, "", STATE, [line(8)], p);
+  assert.equal(e.id, p.id); assert.equal(e.total, 1888);
+  assert.equal((await stockByProduct()).get(X.id), 2);
+  assert.equal((await balances("supplier")).get(S.id), 1888);
+  await assert.rejects(savePurchase(ctx, S, "Z-9", d, "", STATE, [line(5)], e), /errNegativeStock/);
+  assert.equal((await stockByProduct()).get(X.id), 2, "failed edit changes nothing");
 });

@@ -137,11 +137,11 @@ function SalesReport({ sales, products, parties, cost, returns, from, to }: Awai
           <thead>
             <tr>
               <th></th>
-              <th className="text-right">Bills</th>
+              <th className="text-right">{t("bills")}</th>
               {showQty && <th className="text-right">{t("qty")}</th>}
               <th className="text-right">{t("taxable")}</th>
               <th className="text-right">{t("amount")}</th>
-              {can("seeCost") && <th className="text-right">Profit</th>}
+              {can("seeCost") && <th className="text-right">{t("profit")}</th>}
             </tr>
           </thead>
           <tbody>
@@ -202,7 +202,7 @@ function GstReport({ sales, purchases, parties, returns, from, to }: Awaited<Ret
   const i = sum(inn);
   const c = sum(cn);
   const d = sum(dn);
-  const saleReturns = c.taxable + c.tax;
+  const saleReturns = returns.filter((r) => r.kind === "sale").reduce((sum, r) => sum + r.total, 0);
   const exportAll = () =>
     download(
       {
@@ -217,19 +217,19 @@ function GstReport({ sales, purchases, parties, returns, from, to }: Awaited<Ret
     );
   return (
     <div className="grid gap-4">
-      <Card title="GSTR-3B summary" action={<Button variant="secondary" onClick={exportAll}>{t("exportExcel")}</Button>}>
+      <Card title={t("gstr3b")} action={<Button variant="secondary" onClick={exportAll}>{t("exportExcel")}</Button>}>
         <div className="grid gap-2 text-sm sm:grid-cols-4">
-          <div>Outward taxable (after credit notes)<div className="text-lg font-bold">{money(o.taxable - c.taxable)}</div></div>
-          <div>Output tax<div className="text-lg font-bold">{money(o.tax - c.tax)}</div></div>
-          <div>Input tax credit (after purchase returns)<div className="text-lg font-bold">{money(i.tax - d.tax)}</div></div>
-          <div>Net tax<div className="text-lg font-bold">{money(o.tax - c.tax - (i.tax - d.tax))}</div></div>
+          <div>{t("outwardTaxable")}<div className="text-lg font-bold">{money(o.taxable - c.taxable)}</div></div>
+          <div>{t("outputTax")}<div className="text-lg font-bold">{money(o.tax - c.tax)}</div></div>
+          <div>{t("itc")}<div className="text-lg font-bold">{money(i.tax - d.tax)}</div></div>
+          <div>{t("netTax")}<div className="text-lg font-bold">{money(o.tax - c.tax - (i.tax - d.tax))}</div></div>
         </div>
-        {saleReturns > 0 && <p className="mt-2 text-xs text-slate-500">Credit notes (sales returns) in period: {money(saleReturns)}, already deducted above.</p>}
+        {saleReturns > 0 && <p className="mt-2 text-xs text-slate-500">{t("cnDeducted").replace("{amt}", money(saleReturns))}</p>}
       </Card>
-      <Card title="Outward supplies by GST rate">
+      <Card title={t("outwardByRate")}>
         <RateTable rows={out} />
       </Card>
-      <Card title="HSN summary">
+      <Card title={t("hsnSummary")}>
         {hsn.length === 0 ? <Empty>{t("noData")}</Empty> : (
           <Table>
             <thead><tr><th>HSN</th><th className="text-right">GST %</th><th className="text-right">{t("qty")}</th><th className="text-right">{t("taxable")}</th><th className="text-right">{t("tax")}</th></tr></thead>
@@ -237,10 +237,10 @@ function GstReport({ sales, purchases, parties, returns, from, to }: Awaited<Ret
           </Table>
         )}
       </Card>
-      <Card title="Purchases (input tax) by GST rate">
+      <Card title={t("inwardByRate")}>
         <RateTable rows={inn} />
       </Card>
-      <p className="text-xs text-slate-500">These figures help your CA prepare returns; verify before filing.</p>
+      <p className="text-xs text-slate-500">{t("caNote")}</p>
     </div>
   );
 }

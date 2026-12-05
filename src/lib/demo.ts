@@ -10,7 +10,7 @@ import type { Category, LineItem, Party, Product } from "./types";
  * through the normal business logic, so totals, stock and khata are consistent. */
 export async function seedDemo(ctx: Ctx): Promise<void> {
   if ((await db.products.count()) > 0 || (await db.sales.count()) > 0) {
-    throw new Error("This shop already has data. Demo data can only be loaded into an empty shop.");
+    throw new Error("errDemoNotEmpty");
   }
   const td = today();
   const d = (n: number) => addDays(td, n);

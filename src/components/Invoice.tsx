@@ -4,17 +4,20 @@ import { useLiveQuery } from "dexie-react-hooks";
 import { db } from "@/lib/db";
 import { fmtDate, gstSummary, money } from "@/lib/calc";
 import { translate } from "@/lib/i18n";
-import type { Sale } from "@/lib/types";
+import type { Return, Sale } from "@/lib/types";
 import { useApp } from "./AppProvider";
 import { cx } from "./ui";
 
-export function Invoice({ sale }: { sale: Sale }) {
+/** Tax invoice for a sale, or a credit note when `ret` (a sales return) is given. */
+export function Invoice({ sale, ret }: { sale: Sale; ret?: Return }) {
   const { shop } = useApp();
   const t = (k: string) => translate(shop.billLang || "en", k);
   const licences = useLiveQuery(() => db.licences.toArray(), []);
   const party = useLiveQuery(async () => (sale.partyId ? (await db.parties.get(sale.partyId)) ?? null : null), [sale.partyId]);
+  const companies = useLiveQuery(async () => new Map((await db.products.toArray()).map((p) => [p.id, p.company])), []);
   const narrow = shop.paperSize !== "a4";
-  const gst = gstSummary(sale.items, !!sale.interState);
+  const items = ret ? ret.items : sale.items;
+  const gst = gstSummary(items, !!sale.interState);
   return (
     <div className={cx("mx-auto bg-white p-2 text-black", `bill-${shop.paperSize}`)}>
       <div className="text-center">
@@ -27,18 +30,20 @@ export function Invoice({ sale }: { sale: Sale }) {
           </div>
         )}
         <div className="mt-1 border-y border-black py-0.5 font-bold">
-          {t("invoice")} {sale.status === "cancelled" && `— ${t("cancelled").toUpperCase()}`}
+          {ret ? t("creditNote") : t("invoice")} {!ret && sale.status === "cancelled" && `— ${t("cancelled").toUpperCase()}`}
         </div>
       </div>
       <div className="mt-1 flex justify-between">
-        <span>{t("billNo")}: <b>{sale.billNo}</b></span>
-        <span>{fmtDate(sale.date)}</span>
+        <span>{ret ? t("creditNote") : t("billNo")}: <b>{ret ? ret.creditNoteNo : sale.billNo}</b></span>
+        <span>{fmtDate(ret ? ret.date : sale.date)}</span>
       </div>
+      {ret && <div>{t("against")}: {sale.billNo} ({fmtDate(sale.date)})</div>}
       <div>
-        {sale.partyName}
+        {sale.partyId ? sale.partyName : t("walkIn")}
         {party && [party.village, party.phone].filter(Boolean).length > 0 && ` · ${[party.village, party.phone].filter(Boolean).join(" · ")}`}
         {party?.gstin && ` · GSTIN ${party.gstin}`}
       </div>
+      <div className="text-[0.85em]">{t("placeOfSupply")}: {sale.partyState || shop.state}</div>
       <table className="mt-1 w-full border-collapse [&_td]:align-top [&_td]:pl-1.5 [&_td:first-child]:pl-0 [&_th]:border-b [&_th]:border-black [&_th]:pl-1.5 [&_th:first-child]:pl-0 [&_th]:text-left">
         <thead>
           <tr>
@@ -49,12 +54,12 @@ export function Invoice({ sale }: { sale: Sale }) {
           </tr>
         </thead>
         <tbody>
-          {sale.items.map((i, n) => (
+          {items.map((i, n) => (
             <tr key={n} className="border-b border-dashed border-gray-400">
               <td>
                 {i.name}
                 <div className="text-[0.85em]">
-                  {[i.hsn && `HSN ${i.hsn}`, `B:${i.batchNo}`, i.expiry && `Exp:${fmtDate(i.expiry)}`, `GST ${i.gstRate}%`, i.discountPct ? `-${i.discountPct}%` : ""].filter(Boolean).join(" ")}
+                  {[companies?.get(i.productId) && `${t("mfr")}: ${companies.get(i.productId)}`, i.hsn && `HSN ${i.hsn}`, `B:${i.batchNo}`, i.expiry && `Exp:${fmtDate(i.expiry)}`, `GST ${i.gstRate}%`, i.discountPct ? `-${i.discountPct}%` : ""].filter(Boolean).join(" ")}
                 </div>
               </td>
               <td className="text-right">{i.qty} {narrow ? "" : i.unit}</td>
@@ -82,6 +87,12 @@ export function Invoice({ sale }: { sale: Sale }) {
           ))}
         </tbody>
       </table>
+      {ret ? (
+        <div className="mt-1 border-t border-black pt-1">
+          <div className="flex justify-between text-[1.3em] font-bold"><span>{t("total")}</span><span>{money(ret.total)}</span></div>
+          <div>{ret.settle === "cash" ? t("refundCash") : t("adjustKhata")}</div>
+        </div>
+      ) : (
       <div className="mt-1 border-t border-black pt-1">
         <div className="flex justify-between"><span>{t("roundOff")}</span><span>{sale.roundOff.toFixed(2)}</span></div>
         <div className="flex justify-between text-[1.3em] font-bold"><span>{t("netTotal")}</span><span>{money(sale.total)}</span></div>
@@ -94,6 +105,7 @@ export function Invoice({ sale }: { sale: Sale }) {
           </div>
         )}
       </div>
+      )}
       {shop.billFooter && <div className="mt-2 text-center text-[0.85em]">{shop.billFooter}</div>}
     </div>
   );

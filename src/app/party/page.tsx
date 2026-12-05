@@ -109,7 +109,7 @@ function PartyView({ party }: { party: Party }) {
       </Card>
 
       {can("editBills") && (payments ?? []).filter((p) => !p.deleted).length > 0 && (
-        <Card className="no-print mt-4" title="Payments">
+        <Card className="no-print mt-4" title={t("payments")}>
           <Table>
             <tbody>
               {payments!.filter((p) => !p.deleted).map((p) => (
@@ -118,7 +118,7 @@ function PartyView({ party }: { party: Party }) {
                   <td>{p.mode.toUpperCase()} {p.reference}</td>
                   <td className="text-right">{money(p.amount)}</td>
                   <td className="text-right">
-                    <button className="text-red-600 underline" onClick={async () => { if (!confirm(`${t("delete")}?`)) return; try { await deletePayment(ctx, p); } catch (e) { alert((e as Error).message); } }}>
+                    <button className="text-red-600 underline" onClick={async () => { if (!confirm(`${t("delete")}?`)) return; try { await deletePayment(ctx, p); } catch (e) { alert(t((e as Error).message)); } }}>
                       {t("delete")}
                     </button>
                   </td>
@@ -232,7 +232,7 @@ function PaymentModal({ party, docs, onClose }: { party: Party; docs: OpenDoc[];
       await savePayment(ctx, party, { date, amount, mode, reference, chequeDate, note, docIds: chosen });
       onClose();
     } catch (e) {
-      setErr((e as Error).message);
+      setErr(t((e as Error).message));
     }
   };
   return (
@@ -251,7 +251,7 @@ function PaymentModal({ party, docs, onClose }: { party: Party; docs: OpenDoc[];
         </div>
         {docs.length > 0 && (
           <div className="max-h-56 overflow-y-auto rounded-lg border border-slate-200">
-            <div className="bg-slate-50 px-3 py-2 text-xs text-slate-600">{t("billNo")} (empty = oldest first)</div>
+            <div className="bg-slate-50 px-3 py-2 text-xs text-slate-600">{t("billNo")} ({t("oldestFirst")})</div>
             {docs.map((d) => (
               <label key={d.docId} className="flex items-center gap-2 border-t border-slate-100 px-3 py-2 text-sm">
                 <input

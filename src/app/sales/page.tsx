@@ -13,7 +13,7 @@ import { addDays, fmtDate, money } from "@/lib/calc";
 import { db, today } from "@/lib/db";
 import { cancelSale } from "@/lib/ops";
 import { elementToPdf, shareOrDownload } from "@/lib/pdf";
-import type { Sale } from "@/lib/types";
+import type { Return, Sale } from "@/lib/types";
 
 export default function Page() {
   return (
@@ -94,6 +94,7 @@ function SaleView({ id, autoPrint }: { id: string; autoPrint: boolean }) {
   const [ret, setRet] = useState(false);
   const [err, setErr] = useState("");
   const [busy, setBusy] = useState(false);
+  const [cn, setCn] = useState<Return | null>(null);
   useEffect(() => {
     if (sale && autoPrint) {
       const tm = setTimeout(() => window.print(), 400);
@@ -109,9 +110,10 @@ function SaleView({ id, autoPrint }: { id: string; autoPrint: boolean }) {
     try {
       const w = shop.paperSize === "58mm" ? 58 : shop.paperSize === "80mm" ? 80 : 0;
       const blob = await elementToPdf(el, w ? { widthMm: w, singlePage: true } : { widthMm: 210 });
-      await shareOrDownload(blob, `${sale.billNo.replace(/\//g, "-")}.pdf`, `${shop.name} · ${sale.billNo} · ${money(sale.total)}`);
+      const no = cn ? cn.creditNoteNo : sale.billNo;
+      await shareOrDownload(blob, `${no.replace(/\//g, "-")}.pdf`, `${shop.name} · ${no} · ${money(cn ? cn.total : sale.total)}`);
     } catch (e) {
-      setErr((e as Error).message);
+      setErr(t((e as Error).message));
     } finally {
       setBusy(false);
     }
@@ -141,7 +143,7 @@ function SaleView({ id, autoPrint }: { id: string; autoPrint: boolean }) {
           <Button variant="secondary" onClick={() => router.push(`/billing/?edit=${sale.id}`)}>{t("edit")}</Button>
         )}
         {sale.status === "active" && <Button variant="secondary" onClick={() => setRet(true)}>{t("saleReturn")}</Button>}
-        {sale.status === "active" && can("editBills") && (
+        {sale.status === "active" && can("editBills") && (returns ?? []).length === 0 && (
           <Button
             variant="danger"
             onClick={async () => {
@@ -149,7 +151,7 @@ function SaleView({ id, autoPrint }: { id: string; autoPrint: boolean }) {
               try {
                 await cancelSale(ctx, sale, "cancelled by owner");
               } catch (e) {
-                setErr((e as Error).message);
+                setErr(t((e as Error).message));
               }
             }}
           >
@@ -159,15 +161,22 @@ function SaleView({ id, autoPrint }: { id: string; autoPrint: boolean }) {
       </div>
       {err && <p className="no-print mb-2 text-sm text-red-600">{err}</p>}
       <div className="rounded-xl bg-white p-2 shadow-sm print:shadow-none">
+        {cn && (
+          <div className="no-print mb-2 flex items-center justify-between rounded-lg bg-amber-50 px-3 py-2 text-sm">
+            <span>{t("creditNote")} {cn.creditNoteNo}</span>
+            <button className="underline" onClick={() => setCn(null)}>← {t("invoice")}</button>
+          </div>
+        )}
         <div id="invoice-pdf" className="mx-auto w-fit bg-white">
-          <Invoice sale={sale} />
+          <Invoice sale={sale} ret={cn ?? undefined} />
         </div>
       </div>
       {(returns ?? []).length > 0 && (
         <Card className="no-print mt-4" title={t("returns")}>
           {returns!.map((r) => (
-            <div key={r.id} className="text-sm">
-              {fmtDate(r.date)} · {r.creditNoteNo} · {money(r.total)} · {r.settle === "cash" ? t("refundCash") : t("adjustKhata")}
+            <div key={r.id} className="flex flex-wrap items-center justify-between gap-2 border-b border-slate-100 py-1 text-sm">
+              <span>{fmtDate(r.date)} · {r.creditNoteNo} · {money(r.total)} · {r.settle === "cash" ? t("refundCash") : t("adjustKhata")}</span>
+              <Button variant="secondary" onClick={() => { setCn(r); window.scrollTo(0, 0); }}>{t("creditNotePrint")}</Button>
             </div>
           ))}
         </Card>

@@ -152,7 +152,7 @@ export function AppProvider({ children }: { children: ReactNode }) {
 
   // The shop record must exist locally (first device, or older cloud shops).
   useEffect(() => {
-    if (phase === "ready" && member && shop === null) {
+    if (phase === "ready" && member && member.role === "owner" && shop === null) {
       db.shops.put(defaultShop(member.shopId, member.shopName, member.displayName, lang, "Maharashtra"));
     }
   }, [phase, member, shop, lang]);
@@ -188,7 +188,7 @@ export function AppProvider({ children }: { children: ReactNode }) {
         setMember(m);
         setPhase("ready");
       } catch (e) {
-        alert((e as Error).message);
+        alert(translate(lang, (e as Error).message));
         setPhase("pick");
       }
     },
@@ -229,7 +229,7 @@ export function AppProvider({ children }: { children: ReactNode }) {
   if (phase === "pick") return <ShopPicker lang={lang} onOpen={openShop} onLogout={logout} />;
   if (phase === "opening") return <Splash text={openMsg} />;
   if (!value || !member) return <Splash />;
-  if (!member.active) return <Splash text="This shop is not active. Contact support." />;
+  if (!member.active) return <Splash text={t("shopInactive")} />;
   return <Ctx.Provider value={value}>{children}</Ctx.Provider>;
 }
 
@@ -294,7 +294,7 @@ function AuthScreen({ lang, setLang, onDone }: { lang: Lang; setLang: (l: Lang) 
         }
       }
     } catch (e) {
-      setMsg((e as Error).message);
+      setMsg(t((e as Error).message));
     } finally {
       setBusy(false);
     }
@@ -385,7 +385,7 @@ function ShopPicker({ lang, onOpen, onLogout }: { lang: Lang; onOpen: (m: Member
       if (!m) throw new Error("Shop created, but could not open it. Please refresh.");
       onOpen(m);
     } catch (e) {
-      setErr((e as Error).message);
+      setErr(t((e as Error).message));
       setBusy(false);
     }
   };

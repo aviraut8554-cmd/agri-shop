@@ -7,7 +7,7 @@ import { useApp } from "@/components/AppProvider";
 import { Badge, Card, Empty, PageTitle, Select, Stat, Table } from "@/components/ui";
 import { addDays, daysBetween, fmtDate, money } from "@/lib/calc";
 import { db, today } from "@/lib/db";
-import { balances, openDocs } from "@/lib/ops";
+import { balances, openDocsAll } from "@/lib/ops";
 import type { Party } from "@/lib/types";
 
 interface Row {
@@ -24,11 +24,12 @@ async function load(type: "farmer" | "supplier"): Promise<Row[]> {
   const td = today();
   const bal = await balances(type);
   const parties = await db.parties.where("type").equals(type).toArray();
+  const all = await openDocsAll(type);
   const rows: Row[] = [];
   for (const p of parties) {
     const b = bal.get(p.id) ?? 0;
     if (p.deleted || b <= 0.5) continue;
-    const docs = (await openDocs(p)).filter((d) => d.due > 0);
+    const docs = (all.get(p.id) ?? []).filter((d) => d.due > 0);
     const buckets: Row["buckets"] = [0, 0, 0, 0];
     let overdue = 0;
     let oldest = 0;
@@ -80,7 +81,7 @@ export default function DuesPage() {
         {tab === "supplier" ? (
           <Stat label={t("dueThisWeek")} value={money(sum((r) => r.dueWeek))} tone="amber" />
         ) : (
-          <Stat label="180+ days" value={money(sum((r) => r.buckets[3]))} tone="amber" />
+          <Stat label={t("days180")} value={money(sum((r) => r.buckets[3]))} tone="amber" />
         )}
         <Stat label="#" value={(rows ?? []).length} />
       </div>

@@ -45,7 +45,7 @@ export function ReturnModal({
       await saveReturn(ctx, kind, refId, refNo, partyId, lines, settle);
       onClose();
     } catch (e) {
-      setErr((e as Error).message);
+      setErr(t((e as Error).message));
     }
   };
   return (

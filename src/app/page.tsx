@@ -6,7 +6,7 @@ import { useApp } from "@/components/AppProvider";
 import { Badge, Button, Card, Empty, Stat, Table } from "@/components/ui";
 import { addDays, daysBetween, fmtDate, money, r2 } from "@/lib/calc";
 import { db, today } from "@/lib/db";
-import { balances, openDocs, stockByBatch } from "@/lib/ops";
+import { balances, openDocsAll, stockByBatch } from "@/lib/ops";
 
 async function load() {
   const td = today();
@@ -15,7 +15,6 @@ async function load() {
   const pays = (await db.payments.where("date").equals(td).toArray()).filter((p) => !p.deleted && p.direction === "in");
   const fb = await balances("farmer");
   const sb = await balances("supplier");
-  const purchases = (await db.purchases.where("dueDate").belowOrEqual(week).toArray()).filter((p) => p.status === "active");
   const q = await stockByBatch();
   const batches = await db.batches.toArray();
   const products = new Map((await db.products.toArray()).map((p) => [p.id, p]));
@@ -35,11 +34,8 @@ async function load() {
   const licences = (await db.licences.toArray()).filter((l) => !l.deleted && l.validTill && l.validTill <= addDays(td, 60));
   // Supplier bills due by next week (overdue included), after payments and returns.
   let dueWeek = 0;
-  const suppliers = new Set([...purchases.map((p) => p.supplierId), ...[...sb.entries()].filter(([, v]) => v > 0).map(([k]) => k)]);
-  for (const id of suppliers) {
-    const sup = await db.parties.get(id);
-    if (!sup) continue;
-    for (const d of await openDocs(sup)) if (d.due > 0 && d.dueDate <= week) dueWeek += d.due;
+  for (const docs of (await openDocsAll("supplier")).values()) {
+    for (const d of docs) if (d.due > 0 && d.dueDate <= week) dueWeek += d.due;
   }
   return {
     todaySales: r2(sales.reduce((s, x) => s + x.total, 0)),

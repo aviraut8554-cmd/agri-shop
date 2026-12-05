@@ -22,19 +22,19 @@ export interface Ctx {
 /** Stock quantity per batch id, from all stock moves. */
 export async function stockByBatch(): Promise<Map<string, number>> {
   const map = new Map<string, number>();
-  await db.stockMoves.each((m) => {
-    if (m.deleted) return;
-    map.set(m.batchId, r2((map.get(m.batchId) ?? 0) + m.qty));
-  });
+  for (const m of await db.stockMoves.toArray()) {
+    if (!m.deleted) map.set(m.batchId, (map.get(m.batchId) ?? 0) + m.qty);
+  }
+  for (const [k, v] of map) map.set(k, r2(v));
   return map;
 }
 
 export async function stockByProduct(): Promise<Map<string, number>> {
   const map = new Map<string, number>();
-  await db.stockMoves.each((m) => {
-    if (m.deleted) return;
-    map.set(m.productId, r2((map.get(m.productId) ?? 0) + m.qty));
-  });
+  for (const m of await db.stockMoves.toArray()) {
+    if (!m.deleted) map.set(m.productId, (map.get(m.productId) ?? 0) + m.qty);
+  }
+  for (const [k, v] of map) map.set(k, r2(v));
   return map;
 }
 
@@ -148,24 +148,39 @@ export async function nextBillNo(date: string, series: "inv" | "cn" = "inv"): Pr
   const year = fy(date);
   const key = series === "inv" ? `seq:${prefix}:${year}` : `seq:CN-${prefix}:${year}`;
   const head = `${series === "cn" ? "CN-" : ""}${prefix}/${year}/`;
-  let maxUsed = 0;
-  if (series === "inv") {
-    await db.sales.where("billNo").startsWith(head).each((x) => {
-      maxUsed = Math.max(maxUsed, Number(x.billNo.slice(head.length)) || 0);
-    });
-  } else {
-    await db.returns.each((x) => {
-      if (x.creditNoteNo.startsWith(head)) maxUsed = Math.max(maxUsed, Number(x.creditNoteNo.slice(head.length)) || 0);
-    });
+  let last = await getSetting(key, "");
+  if (last === "") {
+    // First number of this series on this device: look at bills already here
+    // (e.g. pulled from the cloud after a reinstall) so no number is reused.
+    let maxUsed = 0;
+    if (series === "inv") {
+      for (const x of await db.sales.toArray()) {
+        if (x.billNo.startsWith(head)) maxUsed = Math.max(maxUsed, Number(x.billNo.slice(head.length)) || 0);
+      }
+    } else {
+      for (const r of await db.returns.toArray()) {
+        if (r.creditNoteNo.startsWith(head)) maxUsed = Math.max(maxUsed, Number(r.creditNoteNo.slice(head.length)) || 0);
+      }
+    }
+    last = String(maxUsed);
   }
-  const n = Math.max(Number(await getSetting(key, "0")), maxUsed) + 1;
+  const n = Number(last) + 1;
   await setSetting(key, String(n));
   return `${head}${String(n).padStart(4, "0")}`;
 }
 
+/** Keep the local counters ahead of bill numbers that arrive from the cloud. */
+export async function noteUsedNumber(no: string): Promise<void> {
+  const m = /^(CN-)?([^/]+)\/(\d\d-\d\d)\/(\d+)$/.exec(no);
+  if (!m) return;
+  const key = m[1] ? `seq:CN-${m[2]}:${m[3]}` : `seq:${m[2]}:${m[3]}`;
+  const cur = Number(await getSetting(key, "0"));
+  if (Number(m[4]) > cur) await setSetting(key, m[4]);
+}
+
 async function assertOpen(date: string) {
   if (await isDayLocked(date)) {
-    throw new Error(`Day ${date} is closed. Reopen it in Cash Book first.`);
+    throw new Error("errDayClosed");
   }
 }
 
@@ -186,8 +201,8 @@ export interface SaleInput {
 export async function saveSale(ctx: Ctx, input: SaleInput): Promise<Sale> {
   const t = totals(input.items);
   const credit = r2(t.total - input.paidCash - input.paidUpi);
-  if (credit < 0) throw new Error("Paid amount is more than bill total");
-  if (credit > 0 && !input.party) throw new Error("Credit needs a farmer");
+  if (credit < 0) throw new Error("errPaidMore");
+  if (credit > 0 && !input.party) throw new Error("errCreditNeedsFarmer");
   await assertOpen(input.date);
   let saved!: Sale;
   await db.transaction(
@@ -228,17 +243,17 @@ export async function saveSale(ctx: Ctx, input: SaleInput): Promise<Sale> {
 /** Owner edit of a saved bill. The bill keeps its number; old stock moves are
  * voided and new ones written, so stock and khata follow the new items. */
 export async function updateSale(ctx: Ctx, old: Sale, input: SaleInput): Promise<Sale> {
-  if (old.status !== "active") throw new Error("Cancelled bills cannot be edited");
-  if ((await db.returns.where("refId").equals(old.id).count()) > 0) throw new Error("This bill has a return. It cannot be edited.");
+  if (old.status !== "active") throw new Error("errCancelledEdit");
+  if ((await db.returns.where("refId").equals(old.id).count()) > 0) throw new Error("errHasReturn");
   await assertOpen(old.date);
   await assertOpen(input.date);
   const t = totals(input.items);
   const credit = r2(t.total - input.paidCash - input.paidUpi);
-  if (credit < 0) throw new Error("Paid amount is more than bill total");
-  if (credit > 0 && !input.party) throw new Error("Credit needs a farmer");
+  if (credit < 0) throw new Error("errPaidMore");
+  if (credit > 0 && !input.party) throw new Error("errCreditNeedsFarmer");
   const paid = await allocatedTo(old.id);
-  if (paid > credit) throw new Error(`Payments of ${paid} are linked to this bill; credit cannot be less than that.`);
-  if (paid > 0 && input.party?.id !== old.partyId) throw new Error("Payments are linked to this bill; the farmer cannot be changed.");
+  if (paid > credit) throw new Error("errCreditBelowPaid");
+  if (paid > 0 && input.party?.id !== old.partyId) throw new Error("errFarmerLocked");
   const updated: Sale = {
     ...old,
     date: input.date,
@@ -274,8 +289,8 @@ export async function updateSale(ctx: Ctx, old: Sale, input: SaleInput): Promise
 
 export async function cancelSale(ctx: Ctx, sale: Sale, reason: string) {
   const paid = await allocatedTo(sale.id);
-  if (paid > 0) throw new Error("Payments are linked to this bill. Remove them first.");
-  if ((await db.returns.where("refId").equals(sale.id).count()) > 0) throw new Error("This bill has a return. It cannot be cancelled.");
+  if (paid > 0) throw new Error("errPaymentsLinked");
+  if ((await db.returns.where("refId").equals(sale.id).count()) > 0) throw new Error("errHasReturn");
   await assertOpen(sale.date);
   await db.transaction("rw", [db.sales, db.stockMoves, db.audit, db.outbox], async () => {
     await db.sales.update(sale.id, { status: "cancelled", updatedAt: nowIso() });
@@ -301,23 +316,41 @@ export async function savePurchase(
   dueDate: string,
   shopState: string,
   lines: PurchaseLineInput[],
+  existing?: Purchase,
 ): Promise<Purchase> {
   const dup = (await db.purchases.where("supplierId").equals(supplier.id).toArray()).find(
-    (p) => p.status === "active" && p.billNo.trim().toLowerCase() === billNo.trim().toLowerCase(),
+    (p) => p.id !== existing?.id && p.status === "active" && p.billNo.trim().toLowerCase() === billNo.trim().toLowerCase(),
   );
-  if (dup) throw new Error(`Bill ${billNo} from this supplier is already entered`);
+  if (dup) throw new Error("errDuplicateBill");
+  if (existing) {
+    if (existing.status !== "active") throw new Error("errCancelledEdit");
+    if ((await db.returns.where("refId").equals(existing.id).count()) > 0) throw new Error("errHasReturn");
+    const paid = await allocatedTo(existing.id);
+    if (paid > 0 && supplier.id !== existing.supplierId) throw new Error("errFarmerLocked");
+    if (paid > 0 && paid > totals(lines).total) throw new Error("errCreditBelowPaid");
+  }
   let saved!: Purchase;
   await db.transaction(
     "rw",
     [db.purchases, db.batches, db.stockMoves, db.audit, db.outbox, db.products],
     async () => {
       const items: LineItem[] = [];
-      const purchaseId = uid();
+      const purchaseId = existing?.id ?? uid();
+      const touched = new Set<string>();
+      if (existing) {
+        for (const m of await db.stockMoves.where("refId").equals(existing.id).toArray()) {
+          if (!m.deleted && m.reason === "purchase") {
+            await db.stockMoves.update(m.id, { deleted: 1, updatedAt: nowIso() });
+            touched.add(m.batchId);
+          }
+        }
+      }
       for (const l of lines) {
         const units = l.qty + (l.freeQty ?? 0);
         const costPerUnit = units > 0 ? r2(l.taxable / units) : l.rate;
         const b = await ensureBatch(ctx, l.productId, l.batchNo, l.expiry, l.mfgDate ?? "", costPerUnit, l.mrp ?? 0);
         items.push({ ...l, batchId: b.id, batchNo: b.batchNo });
+        touched.add(b.id);
         await move(ctx, b, l.qty + (l.freeQty ?? 0), "purchase", "purchase", purchaseId, date);
         if (l.mrp) await db.products.update(l.productId, { mrp: l.mrp, updatedAt: nowIso() });
       }
@@ -338,9 +371,20 @@ export async function savePurchase(
           status: "active" as const,
         }),
         id: purchaseId,
+        ...(existing ? { createdAt: existing.createdAt, createdBy: existing.createdBy } : {}),
       };
-      await db.purchases.add(p);
-      await audit(ctx.shopId, ctx.user, "purchases", p.id, "create", billNo);
+      if (existing) {
+        // Editing must not leave a batch with less stock than was already sold.
+        for (const batchId of touched) {
+          const q = (await db.stockMoves.where("batchId").equals(batchId).toArray()).reduce((sum, m) => sum + (m.deleted ? 0 : m.qty), 0);
+          if (q < -0.0001) throw new Error("errNegativeStock");
+        }
+        await db.purchases.put(p);
+        await audit(ctx.shopId, ctx.user, "purchases", p.id, "update", `edited ${billNo}: ${existing.total} -> ${p.total}`);
+      } else {
+        await db.purchases.add(p);
+        await audit(ctx.shopId, ctx.user, "purchases", p.id, "create", billNo);
+      }
       saved = p;
     },
   );
@@ -349,8 +393,8 @@ export async function savePurchase(
 
 export async function cancelPurchase(ctx: Ctx, p: Purchase, reason: string) {
   const paid = await allocatedTo(p.id);
-  if (paid > 0) throw new Error("Payments are linked to this bill. Remove them first.");
-  if ((await db.returns.where("refId").equals(p.id).count()) > 0) throw new Error("This bill has a return. It cannot be cancelled.");
+  if (paid > 0) throw new Error("errPaymentsLinked");
+  if ((await db.returns.where("refId").equals(p.id).count()) > 0) throw new Error("errHasReturn");
   await db.transaction("rw", [db.purchases, db.stockMoves, db.audit, db.outbox], async () => {
     await db.purchases.update(p.id, { status: "cancelled", updatedAt: nowIso() });
     for (const li of p.items) {
@@ -434,10 +478,50 @@ export interface OpenDoc {
  * bill; anything left over (advance, extra return, negative opening) is
  * applied to the oldest bills first. */
 export async function openDocs(party: Party): Promise<OpenDoc[]> {
+  return openDocsFrom(party, {
+    payments: await db.payments.where("partyId").equals(party.id).toArray(),
+    sales: party.type === "farmer" ? await db.sales.where("partyId").equals(party.id).toArray() : [],
+    purchases: party.type === "supplier" ? await db.purchases.where("supplierId").equals(party.id).toArray() : [],
+    returns: await db.returns.where("partyId").equals(party.id).toArray(),
+  });
+}
+
+interface PartyData {
+  payments: Payment[];
+  sales: Sale[];
+  purchases: Purchase[];
+  returns: Return[];
+}
+
+/** Bill-wise dues for every party of a type, loading each table once (Dues screen). */
+export async function openDocsAll(type: "farmer" | "supplier"): Promise<Map<string, OpenDoc[]>> {
+  const [parties, payments, sales, purchases, returns] = await Promise.all([
+    db.parties.where("type").equals(type).toArray(),
+    db.payments.toArray(),
+    type === "farmer" ? db.sales.toArray() : Promise.resolve([] as Sale[]),
+    type === "supplier" ? db.purchases.toArray() : Promise.resolve([] as Purchase[]),
+    db.returns.toArray(),
+  ]);
+  const by = new Map<string, PartyData>();
+  const get = (id: string) => {
+    let d = by.get(id);
+    if (!d) by.set(id, (d = { payments: [], sales: [], purchases: [], returns: [] }));
+    return d;
+  };
+  for (const x of payments) get(x.partyId).payments.push(x);
+  for (const x of sales) if (x.partyId) get(x.partyId).sales.push(x);
+  for (const x of purchases) get(x.supplierId).purchases.push(x);
+  for (const x of returns) get(x.partyId).returns.push(x);
+  const out = new Map<string, OpenDoc[]>();
+  for (const p of parties) out.set(p.id, openDocsFrom(p, by.get(p.id) ?? { payments: [], sales: [], purchases: [], returns: [] }));
+  return out;
+}
+
+function openDocsFrom(party: Party, data: PartyData): OpenDoc[] {
   const alloc = new Map<string, number>();
   let pool = 0;
   const reduceDir = party.type === "farmer" ? "in" : "out";
-  for (const p of await db.payments.where("partyId").equals(party.id).toArray()) {
+  for (const p of data.payments) {
     if (p.deleted || p.direction !== reduceDir) continue;
     let used = 0;
     for (const a of p.allocations) {
@@ -461,12 +545,12 @@ export async function openDocs(party: Party): Promise<OpenDoc[]> {
     });
   }
   if (party.type === "farmer") {
-    for (const s of await db.sales.where("partyId").equals(party.id).toArray()) {
+    for (const s of data.sales) {
       if (s.status !== "active" || s.credit <= 0) continue;
       docs.push({ docId: s.id, no: s.billNo, date: s.date, dueDate: s.dueDate || s.date, amount: s.credit, paid: 0, due: 0 });
     }
   } else {
-    for (const p of await db.purchases.where("supplierId").equals(party.id).toArray()) {
+    for (const p of data.purchases) {
       if (p.status !== "active") continue;
       docs.push({ docId: p.id, no: p.billNo, date: p.date, dueDate: p.dueDate || p.date, amount: p.total, paid: 0, due: 0 });
     }
@@ -477,7 +561,7 @@ export async function openDocs(party: Party): Promise<OpenDoc[]> {
     d.due = r2(d.amount - d.paid);
   }
   // Credit returns reduce their own bill first.
-  for (const r of await db.returns.where("partyId").equals(party.id).toArray()) {
+  for (const r of data.returns) {
     if (r.deleted || r.settle !== "credit") continue;
     const d = docs.find((x) => x.docId === r.refId);
     const use = d ? Math.min(Math.max(d.due, 0), r.total) : 0;
@@ -645,24 +729,23 @@ export async function deletePayment(ctx: Ctx, p: Payment) {
 
 /** Net cash movement for all records before a date (for the opening balance). */
 async function cashBefore(date: string): Promise<number> {
-  let n = Number(await getSetting("openingCash", "0"));
-  await db.sales.where("date").below(date).each((s) => {
-    if (s.status === "active") n += s.paidCash;
-  });
-  await db.payments.where("date").below(date).each((p) => {
-    if (p.deleted || p.mode !== "cash") return;
-    n += p.direction === "in" ? p.amount : -p.amount;
-  });
-  await db.expenses.where("date").below(date).each((e) => {
-    if (!e.deleted && e.mode === "cash") n -= e.amount;
-  });
-  await db.returns.where("date").below(date).each((r) => {
-    if (r.deleted || r.settle !== "cash") return;
-    n += r.kind === "sale" ? -r.total : r.total;
-  });
-  await db.dayClosings.where("date").below(date).each((c) => {
-    if (!c.deleted) n += c.countedCash - c.expectedCash;
-  });
+  // Start from the last closed day before this date (counted cash), then add
+  // the cash movements of the days after it. Without a closing, start from
+  // the opening cash in Settings.
+  const closings = (await db.dayClosings.where("date").below(date).toArray()).filter((c) => !c.deleted);
+  const last = closings.sort((a, b) => a.date.localeCompare(b.date)).pop();
+  let n = last ? last.countedCash : Number(await getSetting("openingCash", "0"));
+  const from = last ? last.date : "";
+  const range = <T,>(t: import("dexie").Table<T, string>) => t.where("date").between(from, date, false, false).toArray();
+  for (const s of await range(db.sales)) if (s.status === "active") n += s.paidCash;
+  for (const p of await range(db.payments)) {
+    if (!p.deleted && p.mode === "cash") n += p.direction === "in" ? p.amount : -p.amount;
+  }
+  for (const e of await range(db.expenses)) if (!e.deleted && e.mode === "cash") n -= e.amount;
+  for (const r of await range(db.returns)) {
+    if (!r.deleted && r.settle === "cash") n += r.kind === "sale" ? -r.total : r.total;
+  }
+  // Differences of closings in between (none when starting from the last one).
   return r2(n);
 }
 

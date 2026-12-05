@@ -167,19 +167,19 @@ function AdjustModal({ row, onClose }: { row: BRow; onClose: () => void }) {
         <div className="text-sm text-slate-600">{t("stock")}: {row.qty} {row.product.unit}</div>
         <Field label={t("reason")}>
           <Select value={reason} onChange={(e) => setReason(e.target.value as MoveReason)}>
-            <option value="damage">Damage</option>
-            <option value="leakage">Leakage</option>
-            <option value="sample">Sample / demo</option>
-            <option value="count">Physical count</option>
+            <option value="damage">{t("reasonDamage")}</option>
+            <option value="leakage">{t("reasonLeakage")}</option>
+            <option value="sample">{t("reasonSample")}</option>
+            <option value="count">{t("reasonCount")}</option>
           </Select>
         </Field>
         {reason === "count" ? (
-          <Field label={`${t("qty")} (physical count)`}><NumInput value={counted} onChange={setCounted} /></Field>
+          <Field label={t("physicalQty")}><NumInput value={counted} onChange={setCounted} /></Field>
         ) : (
           <Field label={`${t("qty")} (−)`}><NumInput value={qty} onChange={setQty} /></Field>
         )}
         <Field label={t("notes")}><Input value={note} onChange={(e) => setNote(e.target.value)} /></Field>
-        <div className="text-sm">Change: <b>{change > 0 ? "+" : ""}{change}</b></div>
+        <div className="text-sm">{t("change")}: <b>{change > 0 ? "+" : ""}{change}</b></div>
         <Button
           disabled={change === 0}
           onClick={async () => {

@@ -12,11 +12,17 @@ const server = new Map<string, Rec>();
 let clock = Date.parse("2026-12-05T00:00:00Z");
 let upserts = 0;
 
+let refuse: ((r: Omit<Rec, "server_updated_at">) => boolean) | null = null;
+
 function query() {
-  const f: { eq?: string; gt?: string; from?: number; to?: number } = {};
+  const f: { eq?: string; gt?: string; from?: number; to?: number; eqs: Record<string, string> } = { eqs: {} };
   const q = {
     select: () => q,
-    eq: (_c: string, v: string) => ((f.eq = v), q),
+    eq: (c: string, v: string) => ((f.eqs[c] = v), c === "shop_id" ? (f.eq = v) : null, q),
+    maybeSingle: async () => {
+      const r = server.get(`${f.eqs.shop_id}|${f.eqs.table_name}|${f.eqs.id}`);
+      return { data: r ? { data: r.data } : null, error: null };
+    },
     gt: (_c: string, v: string) => ((f.gt = v), q),
     order: () => q,
     range: (a: number, b: number) => ((f.from = a), (f.to = b), q),
@@ -28,6 +34,7 @@ function query() {
       res({ data: rows, error: null });
     },
     upsert: async (rows: Omit<Rec, "server_updated_at">[]) => {
+      if (refuse && rows.some(refuse)) return { error: { code: "P0001", message: "Only the owner can change product details or prices" } };
       const ts = new Date((clock += 1000)).toISOString();
       for (const r of rows) {
         server.set(`${r.shop_id}|${r.table_name}|${r.id}`, { ...r, server_updated_at: ts });
@@ -87,4 +94,18 @@ test("push, fresh device pull, no ping-pong, other device changes arrive", async
   const r3 = await syncNow("S1");
   assert.equal(r3.pushed, 1);
   assert.equal((server.get(key)!.data as { mrp: number }).mrp, 1400);
+});
+
+test("a change refused by the cloud is put back to the cloud copy", async () => {
+  const p = (await db.products.toArray())[0];
+  refuse = (r) => r.table_name === "products" && (r.data as { saleRate: number }).saleRate === 1;
+  await db.products.update(p.id, { saleRate: 1, updatedAt: new Date().toISOString() });
+  const sale = (await db.sales.toArray())[0];
+  await db.payments.add(stamp("S1", "Staff", { partyId: "", direction: "in" as const, date: td, amount: 10, mode: "cash" as const, reference: "", chequeDate: "", allocations: [], note: "" }));
+  await syncNow("S1");
+  refuse = null;
+  assert.equal((await db.products.get(p.id))!.saleRate, 1300, "price reverted to cloud value");
+  assert.equal(await pendingCount(), 0, "nothing stuck");
+  assert.ok(sale);
+  assert.ok([...server.keys()].some((k) => k.includes("|payments|")), "other changes still synced");
 });

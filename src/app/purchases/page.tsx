@@ -128,6 +128,9 @@ function PurchaseView({ p, onClose }: { p: Purchase; onClose: () => void }) {
       {err && <p className="text-sm text-red-600">{err}</p>}
       {p.status === "active" && (
         <div className="mt-3 flex justify-end gap-2">
+          {can("editBills") && (
+            <Link href={`/purchase/?edit=${p.id}`}><Button variant="secondary">{t("edit")}</Button></Link>
+          )}
           <Button variant="secondary" onClick={() => setRet(true)}>{t("purchaseReturn")}</Button>
           {can("editBills") && (
             <Button
@@ -138,7 +141,7 @@ function PurchaseView({ p, onClose }: { p: Purchase; onClose: () => void }) {
                   await cancelPurchase(ctx, p, "cancelled");
                   onClose();
                 } catch (e) {
-                  setErr((e as Error).message);
+                  setErr(t((e as Error).message));
                 }
               }}
             >

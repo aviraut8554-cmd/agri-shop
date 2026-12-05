@@ -64,8 +64,8 @@ function ShopCard() {
         </Field>
         <Field label={t("paperSize")}>
           <Select value={f.paperSize} onChange={(e) => set("paperSize", e.target.value as PaperSize)}>
-            <option value="58mm">58 mm thermal</option>
-            <option value="80mm">80 mm thermal</option>
+            <option value="58mm">{t("thermal58")}</option>
+            <option value="80mm">{t("thermal80")}</option>
             <option value="a4">A4</option>
           </Select>
         </Field>
@@ -331,19 +331,19 @@ function ImportCard() {
       }
     }
     setPreview([]);
-    setMsg(`Imported ${n}. ${errors.length ? "Errors: " + errors.slice(0, 5).join("; ") : ""}`);
+    setMsg(`${t("imported")}: ${n}. ${errors.length ? errors.slice(0, 5).join("; ") : ""}`);
   };
 
   return (
     <Card title={t("importData")}>
-      <p className="mb-3 text-sm text-slate-600">Download the template, fill it in Excel, then upload. Rows are added, not replaced.</p>
+      <p className="mb-3 text-sm text-slate-600">{t("importHint")}</p>
       <div className="flex flex-wrap gap-2">
-        <Button variant="secondary" onClick={template}>Template</Button>
+        <Button variant="secondary" onClick={template}>{t("template")}</Button>
         <label className="inline-flex min-h-[44px] cursor-pointer items-center rounded-lg border border-slate-300 bg-white px-4 text-sm font-semibold">
-          Upload .xlsx
+          {t("uploadXlsx")}
           <input type="file" accept=".xlsx,.xls,.csv" className="hidden" onChange={(e) => e.target.files?.[0] && read(e.target.files[0])} />
         </label>
-        {preview.length > 0 && <Button onClick={run}>Import</Button>}
+        {preview.length > 0 && <Button onClick={run}>{t("doImport")}</Button>}
       </div>
       {preview.map((p) => (
         <div key={p.sheet} className="mt-3 text-xs">
@@ -382,9 +382,9 @@ function BackupCard() {
     XLSX.writeFile(wb, `krishi-shop-data-${new Date().toISOString().slice(0, 10)}.xlsx`);
   };
   const restore = async (file: File) => {
-    if (!confirm("Replace ALL data on this device with this backup?")) return;
+    if (!confirm(t("restoreConfirm"))) return;
     const json = JSON.parse(await file.text());
-    if (json.app !== "krishi-shop") return setMsg("Not a Krishi Shop backup");
+    if (json.app !== "krishi-shop") return setMsg(t("notBackup"));
     await db.transaction("rw", TABLES.map((n) => db.table(n)), async () => {
       for (const n of TABLES) {
         await db.table(n).clear();
@@ -395,7 +395,7 @@ function BackupCard() {
   };
   return (
     <Card title={t("backup")}>
-      <p className="mb-3 text-sm text-slate-600">Your data is kept in the cloud when sync is working. A backup file is extra safety: take one every week and keep it on another drive.</p>
+      <p className="mb-3 text-sm text-slate-600">{t("backupHint")}</p>
       <div className="flex flex-wrap gap-2">
         <Button onClick={exportJson}>{t("backup")} (.json)</Button>
         <Button variant="secondary" onClick={exportXlsx}>{t("exportAll")} (.xlsx)</Button>
@@ -410,12 +410,13 @@ function BackupCard() {
 }
 
 function AuditCard() {
+  const { t } = useApp();
   const list = useLiveQuery(() => db.audit.orderBy("at").reverse().limit(200).toArray(), []);
   return (
-    <Card title="Change log (last 200)" className="lg:col-span-2">
+    <Card title={t("changeLog")} className="lg:col-span-2">
       <div className="max-h-96 overflow-y-auto">
         <Table>
-          <thead><tr><th>Time</th><th>User</th><th>Action</th><th>What</th><th>Detail</th></tr></thead>
+          <thead><tr><th>{t("time")}</th><th>{t("user")}</th><th>{t("action")}</th><th>{t("what")}</th><th>{t("detail")}</th></tr></thead>
           <tbody>
             {(list ?? []).map((a) => (
               <tr key={a.id}>
@@ -450,7 +451,7 @@ function DemoCard() {
             await seedDemo(ctx);
             setMsg("✓");
           } catch (e) {
-            setMsg((e as Error).message);
+            setMsg(t((e as Error).message));
           } finally {
             setBusy(false);
           }
