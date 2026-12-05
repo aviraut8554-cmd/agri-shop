@@ -1,0 +1,48 @@
+@import "tailwindcss";
+
+:root {
+  color-scheme: light;
+}
+
+body {
+  background: #f8fafc;
+  color: #0f172a;
+  font-family: system-ui, -apple-system, "Segoe UI", "Noto Sans", "Noto Sans Devanagari", Roboto, Arial, sans-serif;
+}
+
+input[type="number"]::-webkit-inner-spin-button,
+input[type="number"]::-webkit-outer-spin-button {
+  -webkit-appearance: none;
+  margin: 0;
+}
+
+/* Printing: only the bill area prints. */
+@media print {
+  .no-print {
+    display: none !important;
+  }
+  body {
+    background: #fff;
+  }
+  main {
+    padding: 0 !important;
+    max-width: none !important;
+  }
+}
+
+.bill-58mm {
+  width: 58mm;
+  font-size: 10px;
+}
+.bill-80mm {
+  width: 80mm;
+  font-size: 11px;
+}
+.bill-a4 {
+  width: 100%;
+  max-width: 190mm;
+  font-size: 12px;
+}
+@page {
+  margin: 4mm;
+}

@@ -1,0 +1,129 @@
+"use client";
+
+import { useState } from "react";
+import { useLiveQuery } from "dexie-react-hooks";
+import { useApp } from "@/components/AppProvider";
+import { Badge, Button, Card, Field, Input, NumInput, PageTitle, Select, Stat, Table } from "@/components/ui";
+import { money, r2 } from "@/lib/calc";
+import { audit, db, stamp, today } from "@/lib/db";
+import { cashBook } from "@/lib/ops";
+import type { PayMode } from "@/lib/types";
+
+const HEADS = ["Rent", "Salary", "Transport", "Electricity", "Hamali / loading", "Tea / misc", "Other"];
+
+export default function CashbookPage() {
+  const { t, ctx, can } = useApp();
+  const [date, setDate] = useState(today());
+  const cb = useLiveQuery(() => cashBook(date), [date]);
+  const [exp, setExp] = useState({ head: HEADS[0], amount: 0, mode: "cash" as PayMode, note: "" });
+  const [counted, setCounted] = useState(0);
+  const [note, setNote] = useState("");
+  if (!cb) return null;
+  const locked = !!cb.closed;
+
+  const addExpense = async () => {
+    if (exp.amount <= 0 || locked) return;
+    const e = stamp(ctx.shopId, ctx.user, { date, ...exp });
+    await db.expenses.add(e);
+    await audit(ctx.shopId, ctx.user, "expenses", e.id, "create", `${exp.head} ${exp.amount}`);
+    setExp({ ...exp, amount: 0, note: "" });
+  };
+
+  const closeDay = async () => {
+    const d = stamp(ctx.shopId, ctx.user, { date, expectedCash: cb.closing, countedCash: counted, note });
+    await db.dayClosings.add(d);
+    await audit(ctx.shopId, ctx.user, "dayClosings", d.id, "create", `${date} diff ${r2(counted - cb.closing)}`);
+  };
+
+  const reopen = async () => {
+    if (!cb.closed) return;
+    await db.dayClosings.delete(cb.closed.id);
+    await audit(ctx.shopId, ctx.user, "dayClosings", cb.closed.id, "delete", `reopen ${date}`);
+  };
+
+  return (
+    <>
+      <PageTitle action={<Input type="date" value={date} onChange={(e) => setDate(e.target.value)} className="w-44" />}>
+        {t("cashbook")} {locked && <Badge tone="green">{t("dayClosed")}</Badge>}
+      </PageTitle>
+      <div className="mb-4 grid grid-cols-2 gap-3 sm:grid-cols-4">
+        <Stat label={t("openingCash")} value={money(cb.opening)} />
+        <Stat label={t("closingCash")} value={money(cb.closing)} tone="green" />
+        <Stat label={`${t("upi")} / ${t("bank")} in`} value={money(cb.upiSales + cb.bankIn)} />
+        <Stat label={t("credit")} value={money(cb.creditSales)} tone="amber" />
+      </div>
+      <div className="grid gap-4 lg:grid-cols-2">
+        <Card title={t("cash")}>
+          <Table>
+            <tbody>
+              <Line label={t("openingCash")} v={cb.opening} />
+              <Line label={`${t("sales")} — ${t("cash")}`} v={cb.cashSales} plus />
+              <Line label={`${t("farmers")} — ${t("paid")} (${t("cash")})`} v={cb.cashIn} plus />
+              {cb.refundIn > 0 && <Line label={t("purchaseReturn")} v={cb.refundIn} plus />}
+              <Line label={`${t("suppliers")} — ${t("paid")} (${t("cash")})`} v={cb.cashOut} minus />
+              <Line label={`${t("expenses")} (${t("cash")})`} v={cb.expCash} minus />
+              {cb.refundCash > 0 && <Line label={t("refundCash")} v={cb.refundCash} minus />}
+              <tr className="font-bold"><td>{t("closingCash")}</td><td className="text-right">{money(cb.closing)}</td></tr>
+            </tbody>
+          </Table>
+          <div className="mt-3 text-sm text-slate-600">
+            {t("upi")} {t("sales")}: {money(cb.upiSales)} · {t("bank")}/{t("upi")} in: {money(cb.bankIn)} · out: {money(cb.bankOut + cb.expBank)}
+          </div>
+        </Card>
+        <Card title={t("expenses")}>
+          {!locked && (
+            <div className="mb-3 grid grid-cols-2 gap-2 sm:grid-cols-4">
+              <Field label={t("head")}>
+                <Select value={exp.head} onChange={(e) => setExp({ ...exp, head: e.target.value })}>
+                  {HEADS.map((h) => <option key={h}>{h}</option>)}
+                </Select>
+              </Field>
+              <Field label={t("amount")}><NumInput value={exp.amount} onChange={(n) => setExp({ ...exp, amount: n })} /></Field>
+              <Field label={t("mode")}>
+                <Select value={exp.mode} onChange={(e) => setExp({ ...exp, mode: e.target.value as PayMode })}>
+                  {(["cash", "upi", "bank"] as PayMode[]).map((m) => <option key={m} value={m}>{t(m)}</option>)}
+                </Select>
+              </Field>
+              <div className="flex items-end"><Button className="w-full" onClick={addExpense}>{t("add")}</Button></div>
+              <Input className="col-span-2 sm:col-span-4" placeholder={t("notes")} value={exp.note} onChange={(e) => setExp({ ...exp, note: e.target.value })} />
+            </div>
+          )}
+          <Table>
+            <tbody>
+              {cb.exps.map((e) => (
+                <tr key={e.id}><td>{e.head}</td><td>{e.note}</td><td>{t(e.mode)}</td><td className="text-right">{money(e.amount)}</td></tr>
+              ))}
+            </tbody>
+          </Table>
+        </Card>
+      </div>
+      <Card className="mt-4" title={t("closeDay")}>
+        {locked ? (
+          <div className="flex flex-wrap items-center gap-4 text-sm">
+            <span>{t("closingCash")}: <b>{money(cb.closed!.expectedCash)}</b></span>
+            <span>{t("countedCash")}: <b>{money(cb.closed!.countedCash)}</b></span>
+            <span>{t("difference")}: <b className={cb.closed!.countedCash - cb.closed!.expectedCash !== 0 ? "text-red-700" : ""}>{money(cb.closed!.countedCash - cb.closed!.expectedCash)}</b></span>
+            <span>{cb.closed!.note}</span>
+            {can("editBills") && <Button variant="secondary" onClick={reopen}>Reopen</Button>}
+          </div>
+        ) : (
+          <div className="grid gap-3 sm:grid-cols-4">
+            <Field label={t("countedCash")}><NumInput value={counted} onChange={setCounted} /></Field>
+            <Field label={t("difference")}><div className={`flex min-h-[44px] items-center font-bold ${counted - cb.closing !== 0 ? "text-red-700" : ""}`}>{money(r2(counted - cb.closing))}</div></Field>
+            <Field label={t("notes")}><Input value={note} onChange={(e) => setNote(e.target.value)} /></Field>
+            <div className="flex items-end"><Button className="w-full" onClick={closeDay}>{t("closeDay")}</Button></div>
+          </div>
+        )}
+      </Card>
+    </>
+  );
+}
+
+function Line({ label, v, plus, minus }: { label: string; v: number; plus?: boolean; minus?: boolean }) {
+  return (
+    <tr>
+      <td>{plus ? "+ " : minus ? "− " : ""}{label}</td>
+      <td className="text-right">{money(v)}</td>
+    </tr>
+  );
+}

@@ -1,0 +1,129 @@
+"use client";
+
+import { useMemo, useState } from "react";
+import Link from "next/link";
+import { useLiveQuery } from "dexie-react-hooks";
+import { useApp } from "@/components/AppProvider";
+import { Badge, Card, Empty, PageTitle, Select, Stat, Table } from "@/components/ui";
+import { addDays, daysBetween, fmtDate, money } from "@/lib/calc";
+import { db, today } from "@/lib/db";
+import { balances, openDocs } from "@/lib/ops";
+import type { Party } from "@/lib/types";
+
+interface Row {
+  party: Party;
+  balance: number;
+  overdue: number;
+  oldestDays: number;
+  buckets: [number, number, number, number]; // 0-30, 31-90, 91-180, 180+
+  nextDue: string;
+}
+
+async function load(type: "farmer" | "supplier"): Promise<Row[]> {
+  const td = today();
+  const bal = await balances(type);
+  const parties = await db.parties.where("type").equals(type).toArray();
+  const rows: Row[] = [];
+  for (const p of parties) {
+    const b = bal.get(p.id) ?? 0;
+    if (p.deleted || b <= 0.5) continue;
+    const docs = (await openDocs(p)).filter((d) => d.due > 0);
+    const buckets: Row["buckets"] = [0, 0, 0, 0];
+    let overdue = 0;
+    let oldest = 0;
+    let nextDue = "";
+    for (const d of docs) {
+      const age = daysBetween(d.date, td);
+      oldest = Math.max(oldest, age);
+      buckets[age <= 30 ? 0 : age <= 90 ? 1 : age <= 180 ? 2 : 3] += d.due;
+      if (d.dueDate < td) overdue += d.due;
+      else if (!nextDue || d.dueDate < nextDue) nextDue = d.dueDate;
+    }
+    rows.push({ party: p, balance: b, overdue, oldestDays: oldest, buckets, nextDue });
+  }
+  return rows;
+}
+
+export default function DuesPage() {
+  const { t } = useApp();
+  const [tab, setTab] = useState<"farmer" | "supplier">("farmer");
+  const [sort, setSort] = useState<"amount" | "age" | "village" | "due">("amount");
+  const rows = useLiveQuery(() => load(tab), [tab]);
+  const td = today();
+  const week = addDays(td, 7);
+  const sorted = useMemo(() => {
+    const r = [...(rows ?? [])];
+    if (sort === "amount") r.sort((a, b) => b.balance - a.balance);
+    if (sort === "age") r.sort((a, b) => b.oldestDays - a.oldestDays);
+    if (sort === "village") r.sort((a, b) => a.party.village.localeCompare(b.party.village));
+    if (sort === "due") r.sort((a, b) => (a.nextDue || "9").localeCompare(b.nextDue || "9"));
+    return r;
+  }, [rows, sort]);
+  const sum = (f: (r: Row) => number) => (rows ?? []).reduce((s, r) => s + f(r), 0);
+  return (
+    <>
+      <PageTitle>{t("dues")}</PageTitle>
+      <div className="mb-4 flex gap-2">
+        {(["farmer", "supplier"] as const).map((x) => (
+          <button key={x} onClick={() => setTab(x)} className={`rounded-lg px-4 py-2 text-sm font-semibold ${tab === x ? "bg-emerald-700 text-white" : "bg-white border border-slate-300"}`}>
+            {t(x === "farmer" ? "farmerDues" : "supplierDues")}
+          </button>
+        ))}
+      </div>
+      <div className="mb-4 grid grid-cols-2 gap-3 sm:grid-cols-4">
+        <Stat label={t("total")} value={money(sum((r) => r.balance))} />
+        <Stat label={t("overdue")} value={money(sum((r) => r.overdue))} tone="red" />
+        {tab === "supplier" ? (
+          <Stat label={t("dueThisWeek")} value={money(sum((r) => (r.nextDue && r.nextDue <= week ? r.balance - r.overdue : 0)))} tone="amber" />
+        ) : (
+          <Stat label="180+ days" value={money(sum((r) => r.buckets[3]))} tone="amber" />
+        )}
+        <Stat label="#" value={(rows ?? []).length} />
+      </div>
+      <Card
+        title={t("outstanding")}
+        action={
+          <Select value={sort} onChange={(e) => setSort(e.target.value as typeof sort)} className="w-44">
+            <option value="amount">{t("amount")}</option>
+            <option value="age">{t("ageing")}</option>
+            <option value="due">{t("dueDate")}</option>
+            {tab === "farmer" && <option value="village">{t("village")}</option>}
+          </Select>
+        }
+      >
+        {sorted.length === 0 ? (
+          <Empty>{t("noData")}</Empty>
+        ) : (
+          <Table>
+            <thead>
+              <tr>
+                <th>{t("name")}</th>
+                {tab === "farmer" && <th>{t("village")}</th>}
+                <th className="text-right">0–30</th>
+                <th className="text-right">31–90</th>
+                <th className="text-right">91–180</th>
+                <th className="text-right">180+</th>
+                <th>{t("dueDate")}</th>
+                <th className="text-right">{t("balance")}</th>
+              </tr>
+            </thead>
+            <tbody>
+              {sorted.map((r) => (
+                <tr key={r.party.id}>
+                  <td>
+                    <Link href={`/party/?id=${r.party.id}`} className="font-medium text-emerald-800 underline">{r.party.name}</Link>
+                    {r.overdue > 0 && <> <Badge tone="red">{t("overdue")} {money(r.overdue)}</Badge></>}
+                  </td>
+                  {tab === "farmer" && <td>{r.party.village}</td>}
+                  {r.buckets.map((b, i) => <td key={i} className="text-right">{b ? money(b) : ""}</td>)}
+                  <td>{fmtDate(r.nextDue)}</td>
+                  <td className="text-right font-semibold">{money(r.balance)}</td>
+                </tr>
+              ))}
+            </tbody>
+          </Table>
+        )}
+      </Card>
+    </>
+  );
+}

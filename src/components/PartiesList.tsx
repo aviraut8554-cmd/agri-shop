@@ -1,0 +1,141 @@
+"use client";
+
+import { useMemo, useState } from "react";
+import Link from "next/link";
+import { useLiveQuery } from "dexie-react-hooks";
+import { audit, db, nowIso, stamp } from "@/lib/db";
+import { balances } from "@/lib/ops";
+import { INDIAN_STATES, money } from "@/lib/calc";
+import type { Party, PartyType } from "@/lib/types";
+import { useApp } from "./AppProvider";
+import { Button, Card, Empty, Field, Input, Modal, NumInput, PageTitle, Select, Table, Textarea } from "./ui";
+
+export function PartiesList({ type }: { type: PartyType }) {
+  const { t } = useApp();
+  const [q, setQ] = useState("");
+  const [village, setVillage] = useState("");
+  const [edit, setEdit] = useState<Party | "new" | null>(null);
+  const parties = useLiveQuery(() => db.parties.where("type").equals(type).sortBy("name"), [type]);
+  const bal = useLiveQuery(() => balances(type), [type]);
+  const villages = useMemo(() => [...new Set((parties ?? []).map((p) => p.village).filter(Boolean))].sort(), [parties]);
+  const list = useMemo(() => {
+    const s = q.toLowerCase();
+    return (parties ?? []).filter(
+      (p) => !p.deleted && (!village || p.village === village) && (!s || [p.name, p.nameLocal, p.phone, p.village].some((f) => f.toLowerCase().includes(s))),
+    );
+  }, [parties, q, village]);
+  const total = list.reduce((s, p) => s + Math.max(0, bal?.get(p.id) ?? 0), 0);
+  return (
+    <>
+      <PageTitle action={<Button onClick={() => setEdit("new")}>+ {t("add")}</Button>}>{t(type === "farmer" ? "farmers" : "suppliers")}</PageTitle>
+      <Card>
+        <div className="mb-3 grid gap-2 sm:grid-cols-[1fr_200px]">
+          <Input placeholder={t("search")} value={q} onChange={(e) => setQ(e.target.value)} />
+          {type === "farmer" && (
+            <Select value={village} onChange={(e) => setVillage(e.target.value)}>
+              <option value="">{t("village")}: {t("all")}</option>
+              {villages.map((v) => <option key={v}>{v}</option>)}
+            </Select>
+          )}
+        </div>
+        <div className="mb-2 text-sm text-slate-600">
+          {list.length} · {t("balance")} <b>{money(total)}</b>
+        </div>
+        {list.length === 0 ? (
+          <Empty>{t("noData")}</Empty>
+        ) : (
+          <Table>
+            <thead>
+              <tr>
+                <th>{t("name")}</th>
+                <th>{type === "farmer" ? t("village") : t("creditDays")}</th>
+                <th>{t("phone")}</th>
+                <th className="text-right">{t("balance")}</th>
+              </tr>
+            </thead>
+            <tbody>
+              {list.map((p) => {
+                const b = bal?.get(p.id) ?? 0;
+                return (
+                  <tr key={p.id}>
+                    <td>
+                      <Link href={`/party/?id=${p.id}`} className="font-medium text-emerald-800 underline">{p.name}</Link>
+                      {p.nameLocal && <span className="text-slate-500"> · {p.nameLocal}</span>}
+                    </td>
+                    <td>{type === "farmer" ? p.village : p.creditDays}</td>
+                    <td>{p.phone && <a href={`tel:${p.phone}`}>{p.phone}</a>}</td>
+                    <td className={`text-right font-semibold ${b > 0 ? "text-red-700" : ""}`}>{money(b)}</td>
+                  </tr>
+                );
+              })}
+            </tbody>
+          </Table>
+        )}
+      </Card>
+      {edit && <PartyForm type={type} party={edit === "new" ? null : edit} onClose={() => setEdit(null)} />}
+    </>
+  );
+}
+
+export function PartyForm({ type, party, onClose }: { type: PartyType; party: Party | null; onClose: () => void }) {
+  const { t, ctx, shop, can } = useApp();
+  const [f, setF] = useState(
+    party ?? {
+      type,
+      name: "",
+      nameLocal: "",
+      village: "",
+      phone: "",
+      gstin: "",
+      state: shop.state,
+      creditLimit: 0,
+      creditDays: type === "supplier" ? 30 : 0,
+      openingBalance: 0,
+      companies: "",
+      notes: "",
+    },
+  );
+  const set = <K extends keyof typeof f>(k: K, v: (typeof f)[K]) => setF({ ...f, [k]: v });
+  const save = async () => {
+    if (!f.name.trim()) return;
+    if (party) {
+      await db.parties.update(party.id, { ...f, updatedAt: nowIso() });
+      await audit(ctx.shopId, ctx.user, "parties", party.id, "update", f.name);
+    } else {
+      const p = stamp(ctx.shopId, ctx.user, f);
+      await db.parties.add(p);
+      await audit(ctx.shopId, ctx.user, "parties", p.id, "create", f.name);
+    }
+    onClose();
+  };
+  return (
+    <Modal open onClose={onClose} title={party ? t("edit") : t("add")} wide>
+      <div className="grid gap-3 sm:grid-cols-2">
+        <Field label={t("name")}><Input autoFocus value={f.name} onChange={(e) => set("name", e.target.value)} /></Field>
+        <Field label={t("localName")}><Input value={f.nameLocal} onChange={(e) => set("nameLocal", e.target.value)} /></Field>
+        <Field label={t("phone")}><Input inputMode="tel" value={f.phone} onChange={(e) => set("phone", e.target.value)} /></Field>
+        <Field label={t("village")}><Input value={f.village} onChange={(e) => set("village", e.target.value)} /></Field>
+        <Field label={t("gstin")}><Input value={f.gstin} onChange={(e) => set("gstin", e.target.value.toUpperCase())} /></Field>
+        <Field label={t("state")}>
+          <Select value={f.state} onChange={(e) => set("state", e.target.value)}>
+            {INDIAN_STATES.map((s) => <option key={s}>{s}</option>)}
+          </Select>
+        </Field>
+        {type === "farmer" ? (
+          <Field label={`${t("creditLimit")} (0 = none)`}><NumInput value={f.creditLimit} onChange={(n) => set("creditLimit", n)} disabled={!can("prices")} /></Field>
+        ) : (
+          <Field label={t("creditDays")}><NumInput value={f.creditDays} onChange={(n) => set("creditDays", n)} /></Field>
+        )}
+        <Field label={t("openingBalance")}><NumInput value={f.openingBalance} onChange={(n) => set("openingBalance", n)} disabled={!!party && !can("editBills")} /></Field>
+        {type === "supplier" && (
+          <Field label="Principal certificate companies" className="sm:col-span-2"><Input value={f.companies} onChange={(e) => set("companies", e.target.value)} /></Field>
+        )}
+        <Field label={t("notes")} className="sm:col-span-2"><Textarea value={f.notes} onChange={(e) => set("notes", e.target.value)} /></Field>
+      </div>
+      <div className="mt-4 flex justify-end gap-2">
+        <Button variant="secondary" onClick={onClose}>{t("cancel")}</Button>
+        <Button onClick={save}>{t("save")}</Button>
+      </div>
+    </Modal>
+  );
+}

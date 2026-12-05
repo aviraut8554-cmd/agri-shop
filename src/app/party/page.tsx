@@ -1,0 +1,252 @@
+"use client";
+
+import { useState } from "react";
+import { useRouter, useSearchParams } from "next/navigation";
+import { useLiveQuery } from "dexie-react-hooks";
+import { useApp } from "@/components/AppProvider";
+import { PartyForm } from "@/components/PartiesList";
+import { Suspended } from "@/components/Suspended";
+import { Badge, Button, Card, Empty, Field, Input, Modal, NumInput, Select, Table } from "@/components/ui";
+import { fmtDate, money } from "@/lib/calc";
+import { db, today } from "@/lib/db";
+import { deletePayment, ledger, openDocs, savePayment, type LedgerRow, type OpenDoc } from "@/lib/ops";
+import type { Party, PayMode } from "@/lib/types";
+
+export default function Page() {
+  return (
+    <Suspended>
+      <PartyPage />
+    </Suspended>
+  );
+}
+
+function PartyPage() {
+  const id = useSearchParams().get("id") ?? "";
+  const { t } = useApp();
+  const party = useLiveQuery(async () => (await db.parties.get(id)) ?? null, [id]);
+  if (party === undefined) return null;
+  if (party === null) return <Empty>{t("noData")}</Empty>;
+  return <PartyView party={party} />;
+}
+
+function PartyView({ party }: { party: Party }) {
+  const { t, shop, can, ctx } = useApp();
+  const router = useRouter();
+  const [edit, setEdit] = useState(false);
+  const [pay, setPay] = useState(false);
+  const [from, setFrom] = useState("");
+  const [to, setTo] = useState(today());
+  // Re-run when any related table changes.
+  const data = useLiveQuery(async () => {
+    const [l, docs] = await Promise.all([ledger(party), openDocs(party)]);
+    return { l, docs };
+  }, [party]);
+  const payments = useLiveQuery(() => db.payments.where("partyId").equals(party.id).reverse().sortBy("date"), [party.id]);
+  if (!data) return null;
+  const { l, docs } = data;
+  const open = docs.filter((d) => d.due > 0);
+  const rows = l.rows.filter((r) => (!from || r.date >= from) && r.date <= to);
+  const openingForRange = from ? (l.rows.filter((r) => r.date < from).pop()?.balance ?? 0) : 0;
+  const isFarmer = party.type === "farmer";
+  const td = today();
+
+  return (
+    <>
+      <div className="no-print mb-4 flex flex-wrap items-center gap-2">
+        <Button variant="secondary" onClick={() => router.push(isFarmer ? "/farmers/" : "/suppliers/")}>←</Button>
+        <div>
+          <h1 className="text-xl font-bold">{party.name} {party.nameLocal && <span className="font-normal text-slate-500">· {party.nameLocal}</span>}</h1>
+          <div className="text-sm text-slate-600">{[party.village, party.phone, party.gstin].filter(Boolean).join(" · ")}</div>
+        </div>
+        <div className="flex-1" />
+        <Button variant="secondary" onClick={() => setEdit(true)}>{t("edit")}</Button>
+        {(isFarmer || can("payments")) && <Button onClick={() => setPay(true)}>{t(isFarmer ? "takePayment" : "makePayment")}</Button>}
+      </div>
+
+      <div className="no-print mb-4 grid gap-3 sm:grid-cols-3">
+        <Card><div className="text-xs uppercase text-slate-500">{t("balance")}</div><div className={`text-2xl font-bold ${l.balance > 0 ? "text-red-700" : "text-emerald-700"}`}>{money(l.balance)}</div></Card>
+        <Card><div className="text-xs uppercase text-slate-500">{t("overdue")}</div><div className="text-2xl font-bold text-amber-700">{money(open.filter((d) => d.dueDate < td).reduce((s, d) => s + d.due, 0))}</div></Card>
+        {isFarmer && <Card><div className="text-xs uppercase text-slate-500">{t("creditLimit")}</div><div className="text-2xl font-bold">{party.creditLimit ? money(party.creditLimit) : "—"}</div></Card>}
+      </div>
+
+      <Card className="no-print mb-4" title={`${t("due")} — ${t("billNo")}`}>
+        {open.length === 0 ? <Empty>{t("noData")}</Empty> : <OpenTable docs={open} />}
+      </Card>
+
+      <Card
+        title={`${t("statement")} — ${party.name}`}
+        action={
+          <div className="no-print flex flex-wrap gap-2">
+            <Input type="date" value={from} onChange={(e) => setFrom(e.target.value)} className="w-40" />
+            <Input type="date" value={to} onChange={(e) => setTo(e.target.value)} className="w-40" />
+            <Button variant="secondary" onClick={() => window.print()}>{t("print")}</Button>
+          </div>
+        }
+      >
+        <div className="mb-2 hidden text-sm print:block">
+          <b>{shop.name}</b> · {shop.phone}
+          <br />
+          {party.name} · {party.village} · {party.phone} · {from ? fmtDate(from) : "…"} – {fmtDate(to)}
+        </div>
+        <LedgerTable rows={rows} opening={openingForRange} />
+      </Card>
+
+      {can("editBills") && (payments ?? []).filter((p) => !p.deleted).length > 0 && (
+        <Card className="no-print mt-4" title="Payments">
+          <Table>
+            <tbody>
+              {payments!.filter((p) => !p.deleted).map((p) => (
+                <tr key={p.id}>
+                  <td>{fmtDate(p.date)}</td>
+                  <td>{p.mode.toUpperCase()} {p.reference}</td>
+                  <td className="text-right">{money(p.amount)}</td>
+                  <td className="text-right">
+                    <button className="text-red-600 underline" onClick={async () => confirm(`${t("delete")}?`) && deletePayment(ctx, p)}>
+                      {t("delete")}
+                    </button>
+                  </td>
+                </tr>
+              ))}
+            </tbody>
+          </Table>
+        </Card>
+      )}
+
+      {edit && <PartyForm type={party.type} party={party} onClose={() => setEdit(false)} />}
+      {pay && <PaymentModal party={party} docs={open} onClose={() => setPay(false)} />}
+    </>
+  );
+}
+
+function OpenTable({ docs }: { docs: OpenDoc[] }) {
+  const { t } = useApp();
+  const td = today();
+  return (
+    <Table>
+      <thead>
+        <tr>
+          <th>{t("billNo")}</th>
+          <th>{t("date")}</th>
+          <th>{t("dueDate")}</th>
+          <th className="text-right">{t("amount")}</th>
+          <th className="text-right">{t("paid")}</th>
+          <th className="text-right">{t("due")}</th>
+        </tr>
+      </thead>
+      <tbody>
+        {docs.map((d) => (
+          <tr key={d.docId}>
+            <td>{d.no}</td>
+            <td>{fmtDate(d.date)}</td>
+            <td>{fmtDate(d.dueDate)} {d.dueDate < td && <Badge tone="red">{t("overdue")}</Badge>}</td>
+            <td className="text-right">{money(d.amount)}</td>
+            <td className="text-right">{money(d.paid)}</td>
+            <td className="text-right font-semibold">{money(d.due)}</td>
+          </tr>
+        ))}
+      </tbody>
+    </Table>
+  );
+}
+
+function LedgerTable({ rows, opening }: { rows: LedgerRow[]; opening: number }) {
+  const { t } = useApp();
+  const kindLabel: Record<string, string> = {
+    opening: t("openingBalance"),
+    sale: t("sales"),
+    purchase: t("purchases"),
+    paid_at_bill: t("paid"),
+    payment: t("paid"),
+    return: t("returns"),
+    refund: t("refundCash"),
+  };
+  return (
+    <Table>
+      <thead>
+        <tr>
+          <th>{t("date")}</th>
+          <th></th>
+          <th>{t("reference")}</th>
+          <th className="text-right">+</th>
+          <th className="text-right">−</th>
+          <th className="text-right">{t("balance")}</th>
+        </tr>
+      </thead>
+      <tbody>
+        {opening !== 0 && (
+          <tr>
+            <td></td>
+            <td colSpan={4}>{t("openingBalance")}</td>
+            <td className="text-right">{money(opening)}</td>
+          </tr>
+        )}
+        {rows.map((r) => (
+          <tr key={r.id}>
+            <td>{fmtDate(r.date)}</td>
+            <td>{kindLabel[r.kind] ?? r.kind}</td>
+            <td>{r.ref}</td>
+            <td className="text-right">{r.debit ? money(r.debit) : ""}</td>
+            <td className="text-right">{r.credit ? money(r.credit) : ""}</td>
+            <td className="text-right font-semibold">{money(r.balance)}</td>
+          </tr>
+        ))}
+      </tbody>
+    </Table>
+  );
+}
+
+function PaymentModal({ party, docs, onClose }: { party: Party; docs: OpenDoc[]; onClose: () => void }) {
+  const { t, ctx } = useApp();
+  const [amount, setAmount] = useState(0);
+  const [mode, setMode] = useState<PayMode>("cash");
+  const [reference, setReference] = useState("");
+  const [chequeDate, setChequeDate] = useState("");
+  const [date, setDate] = useState(today());
+  const [note, setNote] = useState("");
+  const [chosen, setChosen] = useState<string[]>([]);
+  const choose = (next: string[]) => {
+    setChosen(next);
+    if (next.length) setAmount(Math.round(docs.filter((d) => next.includes(d.docId)).reduce((s, d) => s + d.due, 0) * 100) / 100);
+  };
+  const save = async () => {
+    if (amount <= 0) return;
+    await savePayment(ctx, party, { date, amount, mode, reference, chequeDate, note, docIds: chosen });
+    onClose();
+  };
+  return (
+    <Modal open onClose={onClose} title={t(party.type === "farmer" ? "takePayment" : "makePayment")}>
+      <div className="grid gap-3">
+        <div className="grid grid-cols-2 gap-3">
+          <Field label={t("amount")}><NumInput autoFocus value={amount} onChange={setAmount} /></Field>
+          <Field label={t("date")}><Input type="date" value={date} onChange={(e) => setDate(e.target.value)} /></Field>
+          <Field label={t("mode")}>
+            <Select value={mode} onChange={(e) => setMode(e.target.value as PayMode)}>
+              {(["cash", "upi", "bank", "cheque"] as PayMode[]).map((m) => <option key={m} value={m}>{t(m)}</option>)}
+            </Select>
+          </Field>
+          <Field label={t("reference")}><Input value={reference} onChange={(e) => setReference(e.target.value)} /></Field>
+          {mode === "cheque" && <Field label={`${t("cheque")} ${t("date")}`}><Input type="date" value={chequeDate} onChange={(e) => setChequeDate(e.target.value)} /></Field>}
+        </div>
+        {docs.length > 0 && (
+          <div className="max-h-56 overflow-y-auto rounded-lg border border-slate-200">
+            <div className="bg-slate-50 px-3 py-2 text-xs text-slate-600">{t("billNo")} (empty = oldest first)</div>
+            {docs.map((d) => (
+              <label key={d.docId} className="flex items-center gap-2 border-t border-slate-100 px-3 py-2 text-sm">
+                <input
+                  type="checkbox"
+                  className="h-5 w-5"
+                  checked={chosen.includes(d.docId)}
+                  onChange={(e) => choose(e.target.checked ? [...chosen, d.docId] : chosen.filter((x) => x !== d.docId))}
+                />
+                <span className="flex-1">{d.no} · {fmtDate(d.date)}</span>
+                <span className="font-semibold">{money(d.due)}</span>
+              </label>
+            ))}
+          </div>
+        )}
+        <Field label={t("notes")}><Input value={note} onChange={(e) => setNote(e.target.value)} /></Field>
+        <Button onClick={save} disabled={amount <= 0}>{t("save")} · {money(amount)}</Button>
+      </div>
+    </Modal>
+  );
+}

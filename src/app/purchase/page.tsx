@@ -1,0 +1,137 @@
+"use client";
+
+import { useMemo, useState } from "react";
+import { useRouter } from "next/navigation";
+import { useApp } from "@/components/AppProvider";
+import { PartySearch, ProductSearch } from "@/components/pickers";
+import { Button, Card, Field, Input, NumInput, PageTitle, Select } from "@/components/ui";
+import { addDays, calcPurchaseLine, money, totals } from "@/lib/calc";
+import { db, today } from "@/lib/db";
+import { savePurchase, type PurchaseLineInput } from "@/lib/ops";
+import type { Party, Product } from "@/lib/types";
+
+interface Row {
+  key: string;
+  product: Product;
+  line: PurchaseLineInput;
+}
+
+export default function PurchasePage() {
+  const { t, ctx, shop } = useApp();
+  const router = useRouter();
+  const [supplier, setSupplier] = useState<Party | null>(null);
+  const [billNo, setBillNo] = useState("");
+  const [date, setDate] = useState(today());
+  const [dueDate, setDueDate] = useState("");
+  const [rows, setRows] = useState<Row[]>([]);
+  const [paperTotal, setPaperTotal] = useState(0);
+  const [err, setErr] = useState("");
+  const [busy, setBusy] = useState(false);
+
+  const pickSupplier = (s: Party | null) => {
+    setSupplier(s);
+    if (s) setDueDate(addDays(date, s.creditDays || 0));
+  };
+
+  const addProduct = async (p: Product) => {
+    const last = (await db.batches.where("productId").equals(p.id).toArray()).sort((a, b) => b.createdAt.localeCompare(a.createdAt))[0];
+    const line = calcPurchaseLine({
+      productId: p.id,
+      batchId: "",
+      name: p.name,
+      hsn: p.hsn,
+      batchNo: "",
+      expiry: "",
+      unit: p.unit,
+      qty: 1,
+      freeQty: 0,
+      rate: last?.purchaseRate ?? 0,
+      discountPct: 0,
+      gstRate: p.gstRate,
+      taxable: 0,
+      tax: 0,
+      amount: 0,
+    });
+    setRows((rs) => [...rs, { key: crypto.randomUUID(), product: p, line: { ...line, mrp: p.mrp, mfgDate: "" } }]);
+  };
+
+  const update = (key: string, patch: Partial<PurchaseLineInput>) =>
+    setRows((rs) => rs.map((r) => (r.key === key ? { ...r, line: { ...calcPurchaseLine({ ...r.line, ...patch }), mrp: patch.mrp ?? r.line.mrp, mfgDate: patch.mfgDate ?? r.line.mfgDate } } : r)));
+
+  const tot = useMemo(() => totals(rows.map((r) => r.line)), [rows]);
+  const mismatch = paperTotal > 0 && Math.abs(paperTotal - tot.total) > 1;
+
+  const save = async () => {
+    setErr("");
+    if (!supplier) return setErr(t("selectSupplier"));
+    if (!billNo.trim()) return setErr(t("supplierBillNo"));
+    if (!rows.length) return;
+    const missing = rows.find((r) => r.product.batchTracked && (!r.line.batchNo.trim() || !r.line.expiry));
+    if (missing) return setErr(`${missing.line.name}: ${t("batch")} / ${t("expiry")}`);
+    if (mismatch && !confirm("Total does not match the paper bill. Save anyway?")) return;
+    setBusy(true);
+    try {
+      await savePurchase(ctx, supplier, billNo, date, dueDate, shop.state, rows.map((r) => r.line));
+      router.push("/purchases/");
+    } catch (e) {
+      setErr((e as Error).message);
+      setBusy(false);
+    }
+  };
+
+  return (
+    <>
+      <PageTitle>{t("purchase")}</PageTitle>
+      <Card>
+        <div className="grid gap-3 sm:grid-cols-4">
+          <div className="sm:col-span-2">
+            <PartySearch type="supplier" value={supplier} onPick={pickSupplier} />
+          </div>
+          <Field label={t("supplierBillNo")}><Input value={billNo} onChange={(e) => setBillNo(e.target.value)} /></Field>
+          <Field label={t("date")}><Input type="date" value={date} onChange={(e) => { setDate(e.target.value); if (supplier) setDueDate(addDays(e.target.value, supplier.creditDays || 0)); }} /></Field>
+          <Field label={t("dueDate")}><Input type="date" value={dueDate} onChange={(e) => setDueDate(e.target.value)} /></Field>
+          <Field label={`${t("total")} (paper bill)`}><NumInput value={paperTotal} onChange={setPaperTotal} /></Field>
+        </div>
+      </Card>
+      <Card className="mt-4">
+        <ProductSearch onPick={addProduct} />
+        <div className="mt-3 flex flex-col divide-y divide-slate-100">
+          {rows.map((r, i) => (
+            <div key={r.key} className="py-3">
+              <div className="flex justify-between text-sm">
+                <span className="font-semibold">{i + 1}. {r.line.name} <span className="font-normal text-slate-500">· {r.product.packSize}</span></span>
+                <button className="px-2 text-xl text-slate-400 hover:text-red-600" onClick={() => setRows((rs) => rs.filter((x) => x.key !== r.key))}>×</button>
+              </div>
+              <div className="mt-2 grid grid-cols-2 gap-2 sm:grid-cols-9">
+                <Field label={t("batch")}><Input value={r.line.batchNo} onChange={(e) => update(r.key, { batchNo: e.target.value })} /></Field>
+                <Field label={t("expiry")} className="sm:col-span-2"><Input type="date" value={r.line.expiry} onChange={(e) => update(r.key, { expiry: e.target.value })} /></Field>
+                <Field label={t("qty")}><NumInput value={r.line.qty} onChange={(n) => update(r.key, { qty: n })} /></Field>
+                <Field label={t("freeQty")}><NumInput value={r.line.freeQty ?? 0} onChange={(n) => update(r.key, { freeQty: n })} /></Field>
+                <Field label={t("rate")}><NumInput value={r.line.rate} onChange={(n) => update(r.key, { rate: n })} /></Field>
+                <Field label={t("discount")}><NumInput value={r.line.discountPct} onChange={(n) => update(r.key, { discountPct: n })} /></Field>
+                <Field label={t("gst")}>
+                  <Select value={r.line.gstRate} onChange={(e) => update(r.key, { gstRate: Number(e.target.value) })}>
+                    {[0, 5, 12, 18, 28].map((g) => <option key={g} value={g}>{g}%</option>)}
+                  </Select>
+                </Field>
+                <Field label={t("mrp")}><NumInput value={r.line.mrp ?? 0} onChange={(n) => update(r.key, { mrp: n })} /></Field>
+              </div>
+              <div className="mt-1 text-right text-sm text-slate-600">{t("amount")}: <b>{money(r.line.amount)}</b></div>
+            </div>
+          ))}
+        </div>
+      </Card>
+      <Card className="mt-4">
+        <div className="flex flex-wrap items-center justify-between gap-3">
+          <div className="text-sm text-slate-600">
+            {t("taxable")} {money(tot.taxable)} · {t("tax")} {money(tot.tax)} · {t("roundOff")} {money(tot.roundOff)}
+            {mismatch && <span className="ml-2 font-semibold text-red-600">≠ {money(paperTotal)}</span>}
+          </div>
+          <div className="text-xl font-bold">{money(tot.total)}</div>
+        </div>
+        {err && <p className="mt-2 text-sm text-red-600">{err}</p>}
+        <Button className="mt-3 w-full" disabled={busy || !rows.length} onClick={save}>{t("savePurchase")}</Button>
+      </Card>
+    </>
+  );
+}

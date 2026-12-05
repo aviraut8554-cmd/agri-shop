@@ -1,0 +1,169 @@
+"use client";
+
+import { useEffect, useMemo, useState } from "react";
+import Link from "next/link";
+import { useRouter, useSearchParams } from "next/navigation";
+import { useLiveQuery } from "dexie-react-hooks";
+import { useApp } from "@/components/AppProvider";
+import { Invoice } from "@/components/Invoice";
+import { ReturnModal } from "@/components/ReturnModal";
+import { Suspended } from "@/components/Suspended";
+import { Badge, Button, Card, Empty, Input, PageTitle, Table } from "@/components/ui";
+import { addDays, fmtDate, money } from "@/lib/calc";
+import { db, today } from "@/lib/db";
+import { cancelSale } from "@/lib/ops";
+import type { Sale } from "@/lib/types";
+
+export default function Page() {
+  return (
+    <Suspended>
+      <SalesPage />
+    </Suspended>
+  );
+}
+
+function SalesPage() {
+  const params = useSearchParams();
+  const id = params.get("id");
+  if (id) return <SaleView id={id} autoPrint={params.get("print") === "1"} />;
+  return <SalesList />;
+}
+
+function SalesList() {
+  const { t } = useApp();
+  const [from, setFrom] = useState(addDays(today(), -7));
+  const [to, setTo] = useState(today());
+  const [q, setQ] = useState("");
+  const sales = useLiveQuery(() => db.sales.where("date").between(from, to, true, true).reverse().sortBy("date"), [from, to]);
+  const list = useMemo(() => {
+    const s = q.toLowerCase();
+    return (sales ?? []).filter((x) => !s || x.billNo.toLowerCase().includes(s) || x.partyName.toLowerCase().includes(s));
+  }, [sales, q]);
+  const sum = list.filter((s) => s.status === "active").reduce((a, s) => a + s.total, 0);
+  return (
+    <>
+      <PageTitle action={<Link href="/billing/"><Button>+ {t("billing")}</Button></Link>}>{t("sales")}</PageTitle>
+      <Card>
+        <div className="mb-3 grid gap-2 sm:grid-cols-[1fr_160px_160px]">
+          <Input placeholder={t("search")} value={q} onChange={(e) => setQ(e.target.value)} />
+          <Input type="date" value={from} onChange={(e) => setFrom(e.target.value)} />
+          <Input type="date" value={to} onChange={(e) => setTo(e.target.value)} />
+        </div>
+        <div className="mb-2 text-sm text-slate-600">
+          {list.length} · {t("total")} <b>{money(sum)}</b>
+        </div>
+        {list.length === 0 ? (
+          <Empty>{t("noData")}</Empty>
+        ) : (
+          <Table>
+            <thead>
+              <tr>
+                <th>{t("billNo")}</th>
+                <th>{t("date")}</th>
+                <th>{t("name")}</th>
+                <th className="text-right">{t("total")}</th>
+                <th className="text-right">{t("credit")}</th>
+              </tr>
+            </thead>
+            <tbody>
+              {list.map((s) => (
+                <tr key={s.id} className={s.status === "cancelled" ? "line-through opacity-50" : ""}>
+                  <td>
+                    <Link className="font-medium text-emerald-800 underline" href={`/sales/?id=${s.id}`}>{s.billNo}</Link>
+                  </td>
+                  <td>{fmtDate(s.date)}</td>
+                  <td>{s.partyName}</td>
+                  <td className="text-right">{money(s.total)}</td>
+                  <td className="text-right">{s.credit > 0 ? money(s.credit) : "—"}</td>
+                </tr>
+              ))}
+            </tbody>
+          </Table>
+        )}
+      </Card>
+    </>
+  );
+}
+
+function SaleView({ id, autoPrint }: { id: string; autoPrint: boolean }) {
+  const { t, ctx, can, shop } = useApp();
+  const router = useRouter();
+  const sale = useLiveQuery(async () => (await db.sales.get(id)) ?? null, [id]);
+  const returns = useLiveQuery(() => db.returns.where("refId").equals(id).toArray(), [id]);
+  const [ret, setRet] = useState(false);
+  const [err, setErr] = useState("");
+  useEffect(() => {
+    if (sale && autoPrint) {
+      const tm = setTimeout(() => window.print(), 400);
+      return () => clearTimeout(tm);
+    }
+  }, [sale, autoPrint]);
+  if (sale === undefined) return null;
+  if (sale === null) return <Empty>{t("noData")}</Empty>;
+  const share = async () => {
+    const text = shareText(sale, shop.name);
+    if (navigator.share) {
+      try {
+        await navigator.share({ title: sale.billNo, text });
+        return;
+      } catch {}
+    }
+    window.open(`https://wa.me/?text=${encodeURIComponent(text)}`, "_blank");
+  };
+  return (
+    <>
+      <div className="no-print mb-4 flex flex-wrap items-center gap-2">
+        <Button variant="secondary" onClick={() => router.push("/sales/")}>←</Button>
+        <h1 className="text-xl font-bold">{sale.billNo}</h1>
+        {sale.status === "cancelled" && <Badge tone="red">{t("cancelled")}</Badge>}
+        <div className="flex-1" />
+        <Button onClick={() => window.print()}>{t("print")}</Button>
+        <Button variant="secondary" onClick={share}>{t("share")}</Button>
+        <Link href="/billing/"><Button variant="secondary">+ {t("billing")}</Button></Link>
+        {sale.status === "active" && <Button variant="secondary" onClick={() => setRet(true)}>{t("saleReturn")}</Button>}
+        {sale.status === "active" && can("editBills") && (
+          <Button
+            variant="danger"
+            onClick={async () => {
+              if (!confirm(t("confirmCancel"))) return;
+              try {
+                await cancelSale(ctx, sale, "cancelled by owner");
+              } catch (e) {
+                setErr((e as Error).message);
+              }
+            }}
+          >
+            {t("cancelBill")}
+          </Button>
+        )}
+      </div>
+      {err && <p className="no-print mb-2 text-sm text-red-600">{err}</p>}
+      <div className="rounded-xl bg-white p-2 shadow-sm print:shadow-none">
+        <Invoice sale={sale} />
+      </div>
+      {(returns ?? []).length > 0 && (
+        <Card className="no-print mt-4" title={t("returns")}>
+          {returns!.map((r) => (
+            <div key={r.id} className="text-sm">
+              {fmtDate(r.date)} · {r.creditNoteNo} · {money(r.total)} · {r.settle === "cash" ? t("refundCash") : t("adjustKhata")}
+            </div>
+          ))}
+        </Card>
+      )}
+      {ret && <ReturnModal kind="sale" refId={sale.id} refNo={sale.billNo} partyId={sale.partyId} items={sale.items} onClose={() => setRet(false)} />}
+    </>
+  );
+}
+
+function shareText(s: Sale, shopName: string) {
+  const lines = s.items.map((i) => `${i.name} x ${i.qty} = ₹${i.amount.toFixed(2)}`);
+  return [
+    `${shopName}`,
+    `Bill ${s.billNo} · ${fmtDate(s.date)}`,
+    ...lines,
+    `Total: ${money(s.total)}`,
+    s.credit > 0 ? `Credit: ${money(s.credit)}${s.dueDate ? ` (due ${fmtDate(s.dueDate)})` : ""}` : "",
+  ]
+    .filter(Boolean)
+    .join("\n");
+}

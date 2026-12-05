@@ -1,0 +1,96 @@
+"use client";
+
+import Link from "next/link";
+import { usePathname } from "next/navigation";
+import { useState, type ReactNode } from "react";
+import { useApp } from "./AppProvider";
+import { cx } from "./ui";
+import type { Lang } from "@/lib/types";
+
+const NAV: { href: string; key: string; icon: string }[] = [
+  { href: "/", key: "dashboard", icon: "▦" },
+  { href: "/billing/", key: "billing", icon: "＋" },
+  { href: "/sales/", key: "sales", icon: "🧾" },
+  { href: "/purchase/", key: "purchase", icon: "⇩" },
+  { href: "/purchases/", key: "purchases", icon: "📦" },
+  { href: "/farmers/", key: "farmers", icon: "👨‍🌾" },
+  { href: "/suppliers/", key: "suppliers", icon: "🏭" },
+  { href: "/dues/", key: "dues", icon: "⏰" },
+  { href: "/products/", key: "products", icon: "🌱" },
+  { href: "/stock/", key: "stock", icon: "📊" },
+  { href: "/cashbook/", key: "cashbook", icon: "₹" },
+  { href: "/reports/", key: "reports", icon: "📈" },
+  { href: "/settings/", key: "settings", icon: "⚙" },
+];
+
+export function Shell({ children }: { children: ReactNode }) {
+  const { t, shop, user, logout, lang, setLang, online } = useApp();
+  const path = usePathname();
+  const [open, setOpen] = useState(false);
+  const active = (href: string) => (href === "/" ? path === "/" : path.startsWith(href));
+  const nav = (
+    <nav className="flex flex-col gap-0.5 p-2">
+      {NAV.map((n) => (
+        <Link
+          key={n.href}
+          href={n.href}
+          onClick={() => setOpen(false)}
+          className={cx(
+            "flex items-center gap-3 rounded-lg px-3 py-2.5 text-sm font-medium",
+            active(n.href) ? "bg-emerald-700 text-white" : "text-slate-700 hover:bg-emerald-50",
+          )}
+        >
+          <span className="w-5 text-center">{n.icon}</span>
+          {t(n.key)}
+        </Link>
+      ))}
+    </nav>
+  );
+  return (
+    <div className="flex min-h-screen bg-slate-50">
+      <aside className="no-print sticky top-0 hidden h-screen w-56 shrink-0 overflow-y-auto border-r border-slate-200 bg-white lg:block">
+        <div className="px-4 py-4">
+          <div className="truncate text-base font-bold text-emerald-800">{shop.name}</div>
+          <div className="text-xs text-slate-500">{t("appName")}</div>
+        </div>
+        {nav}
+      </aside>
+      {open && (
+        <div className="no-print fixed inset-0 z-40 bg-black/40 lg:hidden" onClick={() => setOpen(false)}>
+          <aside className="h-full w-64 overflow-y-auto bg-white" onClick={(e) => e.stopPropagation()}>
+            <div className="px-4 py-4 text-base font-bold text-emerald-800">{shop.name}</div>
+            {nav}
+          </aside>
+        </div>
+      )}
+      <div className="flex min-w-0 flex-1 flex-col">
+        <header className="no-print sticky top-0 z-30 flex items-center gap-2 border-b border-slate-200 bg-white px-3 py-2">
+          <button className="rounded-lg px-3 py-2 text-xl lg:hidden" onClick={() => setOpen(true)} aria-label="Menu">
+            ☰
+          </button>
+          <Link href="/billing/" className="rounded-lg bg-emerald-700 px-3 py-2 text-sm font-semibold text-white lg:hidden">
+            + {t("billing")}
+          </Link>
+          <div className="flex-1" />
+          <span className={cx("rounded-full px-2 py-0.5 text-xs font-medium", online ? "bg-emerald-100 text-emerald-800" : "bg-amber-100 text-amber-800")} title={t("pendingSync")}>
+            ● {online ? t("online") : t("offline")}
+          </span>
+          <select
+            value={lang}
+            onChange={(e) => setLang(e.target.value as Lang)}
+            className="rounded-md border border-slate-300 px-2 py-1.5 text-sm"
+            aria-label={t("language")}
+          >
+            <option value="en">EN</option>
+            <option value="hi">हिं</option>
+            <option value="mr">मरा</option>
+          </select>
+          <button onClick={logout} className="rounded-md px-2 py-1.5 text-sm text-slate-600 hover:bg-slate-100" title={t("logout")}>
+            {user.name} ⇄
+          </button>
+        </header>
+        <main className="mx-auto w-full max-w-6xl flex-1 p-3 sm:p-5">{children}</main>
+      </div>
+    </div>
+  );
+}
