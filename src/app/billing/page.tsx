@@ -107,10 +107,14 @@ export default function BillingPage() {
   const save = async () => {
     setErr("");
     if (rows.length === 0) return;
-    if (blocking) return setErr(t("expiredBatch") + " / " + t("aboveMrp"));
+    if (blocking) {
+      const bad = rows.find((r) => r.line.discountPct > user.discountLimitPct);
+      return setErr(bad ? `${bad.line.name}: ${t("discount")} > ${user.discountLimitPct}%` : `${t("expiredBatch")} / ${t("aboveMrp")} / ${t("qty")} 0`);
+    }
     if (credit > 0 && !party) return setErr(t("selectFarmer"));
     if (await isDayLocked(date)) return setErr(t("dayClosed"));
     const short = rows.find((r) => warnings(r).includes(t("stockShort")));
+    if (short && user.role !== "owner") return setErr(`${short.line.name}: ${t("stockShort")}`);
     if (short && !confirm(`${short.line.name}: ${t("stockShort")}. Continue?`)) return;
     if (overLimit && user.role !== "owner") return setErr(t("overLimit"));
     if (overLimit && !confirm(`${t("overLimit")}. Continue?`)) return;

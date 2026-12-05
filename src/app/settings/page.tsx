@@ -33,6 +33,7 @@ export default function SettingsPage() {
         <UsersCard />
         <ImportCard />
         <BackupCard />
+        <AuditCard />
       </div>
     </>
   );
@@ -363,6 +364,30 @@ function BackupCard() {
         </label>
       </div>
       {msg && <p className="mt-2 text-sm">{msg}</p>}
+    </Card>
+  );
+}
+
+function AuditCard() {
+  const list = useLiveQuery(() => db.audit.orderBy("at").reverse().limit(200).toArray(), []);
+  return (
+    <Card title="Change log (last 200)" className="lg:col-span-2">
+      <div className="max-h-96 overflow-y-auto">
+        <Table>
+          <thead><tr><th>Time</th><th>User</th><th>Action</th><th>What</th><th>Detail</th></tr></thead>
+          <tbody>
+            {(list ?? []).map((a) => (
+              <tr key={a.id}>
+                <td className="whitespace-nowrap">{new Date(a.at).toLocaleString("en-IN")}</td>
+                <td>{a.user}</td>
+                <td>{a.action}</td>
+                <td>{a.table}</td>
+                <td>{a.detail}</td>
+              </tr>
+            ))}
+          </tbody>
+        </Table>
+      </div>
     </Card>
   );
 }

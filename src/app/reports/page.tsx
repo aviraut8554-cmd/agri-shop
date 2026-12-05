@@ -101,11 +101,12 @@ function aggregate(
     .sort((a, b) => (group === "day" ? a.key.localeCompare(b.key) : b.amount - a.amount));
 }
 
-function SalesReport({ sales, products, parties, cost, from, to }: Awaited<ReturnType<typeof load>> & { from: string; to: string }) {
+function SalesReport({ sales, products, parties, cost, returns, from, to }: Awaited<ReturnType<typeof load>> & { from: string; to: string }) {
   const { t, can } = useApp();
   const [group, setGroup] = useState<Group>("product");
   const rows = useMemo(() => aggregate(sales, products, parties, cost, group, t), [sales, products, parties, cost, group, t]);
   const total = rows.reduce((s, r) => s + r.amount, 0);
+  const saleReturns = returns.filter((r) => r.kind === "sale").reduce((s, r) => s + r.total, 0);
   const showQty = group === "product";
   return (
     <Card
@@ -129,7 +130,7 @@ function SalesReport({ sales, products, parties, cost, from, to }: Awaited<Retur
           </Button>
         </div>
       }
-      title={`${t("salesReport")} · ${money(total)}`}
+      title={saleReturns > 0 ? `${t("salesReport")} · ${money(total)} − ${t("returns")} ${money(saleReturns)} = ${money(total - saleReturns)}` : `${t("salesReport")} · ${money(total)}`}
     >
       {rows.length === 0 ? <Empty>{t("noData")}</Empty> : (
         <Table>
@@ -190,9 +191,18 @@ function GstReport({ sales, purchases, parties, returns, from, to }: Awaited<Ret
   const inn = rateRows(purchases);
   const sum = (rs: { taxable: number; cgst: number; sgst: number; igst: number }[]) =>
     rs.reduce((a, r) => ({ taxable: a.taxable + r.taxable, tax: a.tax + r.cgst + r.sgst + r.igst }), { taxable: 0, tax: 0 });
+  const saleMap = new Map(sales.map((x) => [x.id, x]));
+  const asDocs = (kind: "sale" | "purchase") =>
+    returns
+      .filter((r) => r.kind === kind)
+      .map((r) => ({ items: r.items, interState: saleMap.get(r.refId)?.interState ?? 0 }) as unknown as Sale);
+  const cn = rateRows(asDocs("sale"));
+  const dn = rateRows(asDocs("purchase"));
   const o = sum(out);
   const i = sum(inn);
-  const saleReturns = returns.filter((r) => r.kind === "sale").reduce((s, r) => s + r.total, 0);
+  const c = sum(cn);
+  const d = sum(dn);
+  const saleReturns = c.taxable + c.tax;
   const exportAll = () =>
     download(
       {
@@ -200,7 +210,8 @@ function GstReport({ sales, purchases, parties, returns, from, to }: Awaited<Ret
         B2C_by_rate: rateRows(b2c),
         HSN: hsn,
         Purchases: purchases.map((p) => ({ Supplier: p.supplierName, GSTIN: parties.get(p.supplierId)?.gstin, Bill: p.billNo, Date: p.date, Taxable: p.taxable, Tax: p.tax, Total: p.total })),
-        Summary_3B: [{ OutwardTaxable: r2(o.taxable), OutwardTax: r2(o.tax), ITC: r2(i.tax), NetTax: r2(o.tax - i.tax), SalesReturns: r2(saleReturns) }],
+        Credit_notes: returns.filter((r) => r.kind === "sale").map((r) => ({ No: r.creditNoteNo, Date: r.date, AgainstBill: r.refNo, Value: r.total })),
+        Summary_3B: [{ OutwardTaxable: r2(o.taxable - c.taxable), OutwardTax: r2(o.tax - c.tax), ITC: r2(i.tax - d.tax), NetTax: r2(o.tax - c.tax - (i.tax - d.tax)) }],
       },
       `gst-${from}-${to}.xlsx`,
     );
@@ -208,12 +219,12 @@ function GstReport({ sales, purchases, parties, returns, from, to }: Awaited<Ret
     <div className="grid gap-4">
       <Card title="GSTR-3B summary" action={<Button variant="secondary" onClick={exportAll}>{t("exportExcel")}</Button>}>
         <div className="grid gap-2 text-sm sm:grid-cols-4">
-          <div>Outward taxable<div className="text-lg font-bold">{money(o.taxable)}</div></div>
-          <div>Output tax<div className="text-lg font-bold">{money(o.tax)}</div></div>
-          <div>Input tax credit (purchases)<div className="text-lg font-bold">{money(i.tax)}</div></div>
-          <div>Net tax (before returns)<div className="text-lg font-bold">{money(o.tax - i.tax)}</div></div>
+          <div>Outward taxable (after credit notes)<div className="text-lg font-bold">{money(o.taxable - c.taxable)}</div></div>
+          <div>Output tax<div className="text-lg font-bold">{money(o.tax - c.tax)}</div></div>
+          <div>Input tax credit (after purchase returns)<div className="text-lg font-bold">{money(i.tax - d.tax)}</div></div>
+          <div>Net tax<div className="text-lg font-bold">{money(o.tax - c.tax - (i.tax - d.tax))}</div></div>
         </div>
-        {saleReturns > 0 && <p className="mt-2 text-xs text-slate-500">Sales returns in period: {money(saleReturns)} (adjust via credit notes with your CA).</p>}
+        {saleReturns > 0 && <p className="mt-2 text-xs text-slate-500">Credit notes (sales returns) in period: {money(saleReturns)}, already deducted above.</p>}
       </Card>
       <Card title="Outward supplies by GST rate">
         <RateTable rows={out} />

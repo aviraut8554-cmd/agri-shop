@@ -17,6 +17,7 @@ interface Row {
   oldestDays: number;
   buckets: [number, number, number, number]; // 0-30, 31-90, 91-180, 180+
   nextDue: string;
+  dueWeek: number;
 }
 
 async function load(type: "farmer" | "supplier"): Promise<Row[]> {
@@ -32,14 +33,19 @@ async function load(type: "farmer" | "supplier"): Promise<Row[]> {
     let overdue = 0;
     let oldest = 0;
     let nextDue = "";
+    let dueWeek = 0;
+    const week = addDays(td, 7);
     for (const d of docs) {
       const age = daysBetween(d.date, td);
       oldest = Math.max(oldest, age);
       buckets[age <= 30 ? 0 : age <= 90 ? 1 : age <= 180 ? 2 : 3] += d.due;
       if (d.dueDate < td) overdue += d.due;
-      else if (!nextDue || d.dueDate < nextDue) nextDue = d.dueDate;
+      else {
+        if (!nextDue || d.dueDate < nextDue) nextDue = d.dueDate;
+        if (d.dueDate <= week) dueWeek += d.due;
+      }
     }
-    rows.push({ party: p, balance: b, overdue, oldestDays: oldest, buckets, nextDue });
+    rows.push({ party: p, balance: b, overdue, oldestDays: oldest, buckets, nextDue, dueWeek });
   }
   return rows;
 }
@@ -49,8 +55,6 @@ export default function DuesPage() {
   const [tab, setTab] = useState<"farmer" | "supplier">("farmer");
   const [sort, setSort] = useState<"amount" | "age" | "village" | "due">("amount");
   const rows = useLiveQuery(() => load(tab), [tab]);
-  const td = today();
-  const week = addDays(td, 7);
   const sorted = useMemo(() => {
     const r = [...(rows ?? [])];
     if (sort === "amount") r.sort((a, b) => b.balance - a.balance);
@@ -74,7 +78,7 @@ export default function DuesPage() {
         <Stat label={t("total")} value={money(sum((r) => r.balance))} />
         <Stat label={t("overdue")} value={money(sum((r) => r.overdue))} tone="red" />
         {tab === "supplier" ? (
-          <Stat label={t("dueThisWeek")} value={money(sum((r) => (r.nextDue && r.nextDue <= week ? r.balance - r.overdue : 0)))} tone="amber" />
+          <Stat label={t("dueThisWeek")} value={money(sum((r) => r.dueWeek))} tone="amber" />
         ) : (
           <Stat label="180+ days" value={money(sum((r) => r.buckets[3]))} tone="amber" />
         )}

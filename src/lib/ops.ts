@@ -141,13 +141,21 @@ export async function adjustStock(
 
 /* ---------------- Bill numbers ---------------- */
 
-export async function nextBillNo(date: string): Promise<string> {
+/** Next number in a series. Invoices and credit notes have separate series
+ * so the invoice numbers stay consecutive (GST rule). */
+export async function nextBillNo(date: string, series: "inv" | "cn" = "inv"): Promise<string> {
   const prefix = await getSetting("devicePrefix", "A");
   const year = fy(date);
-  const key = `seq:${prefix}:${year}`;
+  const key = series === "inv" ? `seq:${prefix}:${year}` : `seq:CN-${prefix}:${year}`;
   const n = Number(await getSetting(key, "0")) + 1;
   await setSetting(key, String(n));
-  return `${prefix}/${year}/${String(n).padStart(4, "0")}`;
+  return `${series === "cn" ? "CN-" : ""}${prefix}/${year}/${String(n).padStart(4, "0")}`;
+}
+
+async function assertOpen(date: string) {
+  if (await db.dayClosings.where("date").equals(date).first()) {
+    throw new Error(`Day ${date} is closed. Reopen it in Cash Book first.`);
+  }
 }
 
 /* ---------------- Sales ---------------- */
@@ -169,6 +177,7 @@ export async function saveSale(ctx: Ctx, input: SaleInput): Promise<Sale> {
   const credit = r2(t.total - input.paidCash - input.paidUpi);
   if (credit < 0) throw new Error("Paid amount is more than bill total");
   if (credit > 0 && !input.party) throw new Error("Credit needs a farmer");
+  await assertOpen(input.date);
   let saved!: Sale;
   await db.transaction(
     "rw",
@@ -208,6 +217,8 @@ export async function saveSale(ctx: Ctx, input: SaleInput): Promise<Sale> {
 export async function cancelSale(ctx: Ctx, sale: Sale, reason: string) {
   const paid = await allocatedTo(sale.id);
   if (paid > 0) throw new Error("Payments are linked to this bill. Remove them first.");
+  if ((await db.returns.where("refId").equals(sale.id).count()) > 0) throw new Error("This bill has a return. It cannot be cancelled.");
+  await assertOpen(sale.date);
   await db.transaction("rw", [db.sales, db.stockMoves, db.audit, db.outbox], async () => {
     await db.sales.update(sale.id, { status: "cancelled", updatedAt: nowIso() });
     for (const li of sale.items) {
@@ -245,7 +256,9 @@ export async function savePurchase(
       const items: LineItem[] = [];
       const purchaseId = uid();
       for (const l of lines) {
-        const b = await ensureBatch(ctx, l.productId, l.batchNo, l.expiry, l.mfgDate ?? "", l.rate, l.mrp ?? 0);
+        const units = l.qty + (l.freeQty ?? 0);
+        const costPerUnit = units > 0 ? r2(l.taxable / units) : l.rate;
+        const b = await ensureBatch(ctx, l.productId, l.batchNo, l.expiry, l.mfgDate ?? "", costPerUnit, l.mrp ?? 0);
         items.push({ ...l, batchId: b.id, batchNo: b.batchNo });
         await move(ctx, b, l.qty + (l.freeQty ?? 0), "purchase", "purchase", purchaseId, date);
         if (l.mrp) await db.products.update(l.productId, { mrp: l.mrp, updatedAt: nowIso() });
@@ -279,6 +292,7 @@ export async function savePurchase(
 export async function cancelPurchase(ctx: Ctx, p: Purchase, reason: string) {
   const paid = await allocatedTo(p.id);
   if (paid > 0) throw new Error("Payments are linked to this bill. Remove them first.");
+  if ((await db.returns.where("refId").equals(p.id).count()) > 0) throw new Error("This bill has a return. It cannot be cancelled.");
   await db.transaction("rw", [db.purchases, db.stockMoves, db.audit, db.outbox], async () => {
     await db.purchases.update(p.id, { status: "cancelled", updatedAt: nowIso() });
     for (const li of p.items) {
@@ -299,9 +313,11 @@ export async function saveReturn(
   items: LineItem[],
   settle: "credit" | "cash",
 ): Promise<Return> {
-  const t = totals(items);
+  // Returns are not rounded to the rupee: the credit note carries the exact value.
+  const total = r2(items.reduce((s, i) => s + i.amount, 0));
+  if (settle === "cash") await assertOpen(today());
   let saved!: Return;
-  await db.transaction("rw", [db.returns, db.stockMoves, db.audit, db.outbox, db.settings], async () => {
+  await db.transaction("rw", [db.returns, db.stockMoves, db.audit, db.outbox, db.settings, db.dayClosings], async () => {
     const r = stamp(ctx.shopId, ctx.user, {
       kind,
       refId,
@@ -309,9 +325,9 @@ export async function saveReturn(
       partyId,
       date: today(),
       items,
-      total: t.total,
+      total,
       settle,
-      creditNoteNo: kind === "sale" ? await nextBillNo(today()).then((n) => "CN-" + n) : "",
+      creditNoteNo: kind === "sale" ? await nextBillNo(today(), "cn") : "",
       creditNoteReceived: 0 as 0 | 1,
     });
     await db.returns.add(r);
@@ -355,14 +371,25 @@ export interface OpenDoc {
   due: number;
 }
 
-/** Bill-wise open items for a party (credit sales or purchases + opening). */
+/** Bill-wise open items for a party (credit sales or purchases + opening).
+ * Payments reduce the bills they were allocated to; returns reduce their own
+ * bill; anything left over (advance, extra return, negative opening) is
+ * applied to the oldest bills first. */
 export async function openDocs(party: Party): Promise<OpenDoc[]> {
   const alloc = new Map<string, number>();
-  const pays = await db.payments.where("partyId").equals(party.id).toArray();
-  for (const p of pays) {
-    if (p.deleted) continue;
-    for (const a of p.allocations) alloc.set(a.docId, (alloc.get(a.docId) ?? 0) + a.amount);
+  let pool = 0;
+  const reduceDir = party.type === "farmer" ? "in" : "out";
+  for (const p of await db.payments.where("partyId").equals(party.id).toArray()) {
+    if (p.deleted || p.direction !== reduceDir) continue;
+    let used = 0;
+    for (const a of p.allocations) {
+      alloc.set(a.docId, (alloc.get(a.docId) ?? 0) + a.amount);
+      used += a.amount;
+    }
+    pool += p.amount - used;
   }
+  if (party.openingBalance < 0) pool += -party.openingBalance;
+
   const docs: OpenDoc[] = [];
   if (party.openingBalance > 0) {
     docs.push({
@@ -376,23 +403,43 @@ export async function openDocs(party: Party): Promise<OpenDoc[]> {
     });
   }
   if (party.type === "farmer") {
-    const sales = await db.sales.where("partyId").equals(party.id).toArray();
-    for (const s of sales) {
+    for (const s of await db.sales.where("partyId").equals(party.id).toArray()) {
       if (s.status !== "active" || s.credit <= 0) continue;
       docs.push({ docId: s.id, no: s.billNo, date: s.date, dueDate: s.dueDate || s.date, amount: s.credit, paid: 0, due: 0 });
     }
   } else {
-    const ps = await db.purchases.where("supplierId").equals(party.id).toArray();
-    for (const p of ps) {
+    for (const p of await db.purchases.where("supplierId").equals(party.id).toArray()) {
       if (p.status !== "active") continue;
       docs.push({ docId: p.id, no: p.billNo, date: p.date, dueDate: p.dueDate || p.date, amount: p.total, paid: 0, due: 0 });
     }
   }
+  docs.sort((a, b) => a.date.localeCompare(b.date) || (a.no === "Opening" ? -1 : 0));
   for (const d of docs) {
     d.paid = r2(alloc.get(d.docId) ?? 0);
     d.due = r2(d.amount - d.paid);
   }
-  return docs.sort((a, b) => a.date.localeCompare(b.date));
+  // Credit returns reduce their own bill first.
+  for (const r of await db.returns.where("partyId").equals(party.id).toArray()) {
+    if (r.deleted || r.settle !== "credit") continue;
+    const d = docs.find((x) => x.docId === r.refId);
+    const use = d ? Math.min(Math.max(d.due, 0), r.total) : 0;
+    if (d && use > 0) {
+      d.paid = r2(d.paid + use);
+      d.due = r2(d.due - use);
+    }
+    pool += r.total - use;
+  }
+  // Leftover credit settles the oldest bills.
+  pool = r2(pool);
+  for (const d of docs) {
+    if (pool <= 0) break;
+    if (d.due <= 0) continue;
+    const use = Math.min(d.due, pool);
+    d.paid = r2(d.paid + use);
+    d.due = r2(d.due - use);
+    pool = r2(pool - use);
+  }
+  return docs;
 }
 
 export interface LedgerRow {
@@ -448,7 +495,7 @@ export async function ledger(party: Party): Promise<{ rows: LedgerRow[]; balance
     rows.push({ date: r.date, kind: "return", ref: r.refNo, debit: 0, credit: r.total, id: r.id });
     if (r.settle === "cash") rows.push({ date: r.date, kind: "refund", ref: r.refNo, debit: r.total, credit: 0, id: r.id + ":c" });
   }
-  rows.sort((a, b) => a.date.localeCompare(b.date) || (a.kind === "opening" ? -1 : 0));
+  rows.sort((a, b) => (a.kind === "opening" ? -1 : b.kind === "opening" ? 1 : a.date.localeCompare(b.date)));
   let bal = 0;
   const out = rows.map((r) => {
     bal = r2(bal + r.debit - r.credit);
@@ -499,6 +546,7 @@ export async function savePayment(
     docIds?: string[]; // chosen bills; empty = oldest first
   },
 ): Promise<Payment> {
+  await assertOpen(input.date);
   const docs = (await openDocs(party)).filter((d) => d.due > 0);
   const chosen = input.docIds?.length ? docs.filter((d) => input.docIds!.includes(d.docId)) : docs;
   let left = r2(input.amount);
@@ -528,6 +576,7 @@ export async function savePayment(
 }
 
 export async function deletePayment(ctx: Ctx, p: Payment) {
+  await assertOpen(p.date);
   await db.transaction("rw", [db.payments, db.audit, db.outbox], async () => {
     await db.payments.update(p.id, { deleted: 1, updatedAt: nowIso() });
     await audit(ctx.shopId, ctx.user, "payments", p.id, "delete", String(p.amount));

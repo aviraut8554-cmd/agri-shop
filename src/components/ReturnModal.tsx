@@ -1,7 +1,7 @@
 "use client";
 
 import { useEffect, useState } from "react";
-import { calcPurchaseLine, calcSaleLine, money, totals } from "@/lib/calc";
+import { calcPurchaseLine, calcSaleLine, money, r2 } from "@/lib/calc";
 import { returnedQty, saveReturn } from "@/lib/ops";
 import type { LineItem } from "@/lib/types";
 import { useApp } from "./AppProvider";
@@ -34,15 +34,19 @@ export function ReturnModal({
     .map((li, i) => ({ li, q: qty[i] }))
     .filter((x) => x.q > 0)
     .map(({ li, q }) => (kind === "sale" ? calcSaleLine({ ...li, qty: q }) : calcPurchaseLine({ ...li, qty: q, freeQty: 0 })));
-  const tot = totals(lines);
+  const tot = { total: r2(lines.reduce((s, l) => s + l.amount, 0)) };
   const save = async () => {
     for (let i = 0; i < items.length; i++) {
       const max = items[i].qty - (done.get(items[i].batchId) ?? 0);
       if (qty[i] > max) return setErr(`${items[i].name}: max ${max}`);
     }
     if (!lines.length) return;
-    await saveReturn(ctx, kind, refId, refNo, partyId, lines, settle);
-    onClose();
+    try {
+      await saveReturn(ctx, kind, refId, refNo, partyId, lines, settle);
+      onClose();
+    } catch (e) {
+      setErr((e as Error).message);
+    }
   };
   return (
     <Modal open onClose={onClose} title={t(kind === "sale" ? "saleReturn" : "purchaseReturn")} wide>

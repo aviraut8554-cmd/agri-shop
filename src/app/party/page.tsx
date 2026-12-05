@@ -101,7 +101,7 @@ function PartyView({ party }: { party: Party }) {
                   <td>{p.mode.toUpperCase()} {p.reference}</td>
                   <td className="text-right">{money(p.amount)}</td>
                   <td className="text-right">
-                    <button className="text-red-600 underline" onClick={async () => confirm(`${t("delete")}?`) && deletePayment(ctx, p)}>
+                    <button className="text-red-600 underline" onClick={async () => { if (!confirm(`${t("delete")}?`)) return; try { await deletePayment(ctx, p); } catch (e) { alert((e as Error).message); } }}>
                       {t("delete")}
                     </button>
                   </td>
@@ -204,14 +204,19 @@ function PaymentModal({ party, docs, onClose }: { party: Party; docs: OpenDoc[];
   const [date, setDate] = useState(today());
   const [note, setNote] = useState("");
   const [chosen, setChosen] = useState<string[]>([]);
+  const [err, setErr] = useState("");
   const choose = (next: string[]) => {
     setChosen(next);
     if (next.length) setAmount(Math.round(docs.filter((d) => next.includes(d.docId)).reduce((s, d) => s + d.due, 0) * 100) / 100);
   };
   const save = async () => {
     if (amount <= 0) return;
-    await savePayment(ctx, party, { date, amount, mode, reference, chequeDate, note, docIds: chosen });
-    onClose();
+    try {
+      await savePayment(ctx, party, { date, amount, mode, reference, chequeDate, note, docIds: chosen });
+      onClose();
+    } catch (e) {
+      setErr((e as Error).message);
+    }
   };
   return (
     <Modal open onClose={onClose} title={t(party.type === "farmer" ? "takePayment" : "makePayment")}>
@@ -245,6 +250,7 @@ function PaymentModal({ party, docs, onClose }: { party: Party; docs: OpenDoc[];
           </div>
         )}
         <Field label={t("notes")}><Input value={note} onChange={(e) => setNote(e.target.value)} /></Field>
+        {err && <p className="text-sm text-red-600">{err}</p>}
         <Button onClick={save} disabled={amount <= 0}>{t("save")} · {money(amount)}</Button>
       </div>
     </Modal>
