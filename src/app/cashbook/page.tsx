@@ -7,6 +7,7 @@ import { Badge, Button, Card, Field, Input, NumInput, PageTitle, Select, Stat, T
 import { money, r2 } from "@/lib/calc";
 import { audit, db, nowIso, stamp, today } from "@/lib/db";
 import { cashBook } from "@/lib/ops";
+import { ExportBar } from "@/components/Export";
 import type { PayMode } from "@/lib/types";
 
 const HEADS = ["Rent", "Salary", "Transport", "Electricity", "Hamali / loading", "Tea / misc", "Other"];
@@ -43,9 +44,40 @@ export default function CashbookPage() {
 
   return (
     <>
-      <PageTitle action={<Input type="date" value={date} onChange={(e) => setDate(e.target.value)} className="w-44" />}>
+      <PageTitle
+        action={
+          <div className="flex flex-wrap gap-2">
+            <Input type="date" value={date} onChange={(e) => setDate(e.target.value)} className="w-44" />
+            <ExportBar
+              targetId="cashbook-area"
+              fileName={`cashbook-${date}`}
+              sheets={() => ({
+                Cashbook: [
+                  { Item: "Opening cash", Amount: cb.opening },
+                  { Item: "Cash sales", Amount: cb.cashSales },
+                  { Item: "UPI sales", Amount: cb.upiSales },
+                  { Item: "Credit sales", Amount: cb.creditSales },
+                  { Item: "Cash received from farmers", Amount: cb.cashIn },
+                  { Item: "Bank/UPI received", Amount: cb.bankIn },
+                  { Item: "Cash paid to suppliers", Amount: -cb.cashOut },
+                  { Item: "Bank/UPI paid", Amount: -cb.bankOut },
+                  { Item: "Expenses (cash)", Amount: -cb.expCash },
+                  { Item: "Expenses (bank)", Amount: -cb.expBank },
+                  { Item: "Cash refunds", Amount: -cb.refundCash },
+                  { Item: "Purchase return cash in", Amount: cb.refundIn },
+                  { Item: "Closing cash", Amount: cb.closing },
+                ],
+                Bills: cb.sales.map((x) => ({ Bill: x.billNo, Party: x.partyName, Total: x.total, Cash: x.paidCash, UPI: x.paidUpi, Credit: x.credit })),
+                Payments: cb.pays.map((x) => ({ Direction: x.direction, Amount: x.amount, Mode: x.mode, Reference: x.reference })),
+                Expenses: cb.exps.map((x) => ({ Head: x.head, Amount: x.amount, Mode: x.mode, Note: x.note })),
+              })}
+            />
+          </div>
+        }
+      >
         {t("cashbook")} {locked && <Badge tone="green">{t("dayClosed")}</Badge>}
       </PageTitle>
+      <div id="cashbook-area" className="bg-slate-50">
       <div className="mb-4 grid grid-cols-2 gap-3 sm:grid-cols-4">
         <Stat label={t("openingCash")} value={money(cb.opening)} />
         <Stat label={t("closingCash")} value={money(cb.closing)} tone="green" />
@@ -96,6 +128,7 @@ export default function CashbookPage() {
             </tbody>
           </Table>
         </Card>
+      </div>
       </div>
       <Card className="mt-4" title={t("closeDay")}>
         {locked ? (

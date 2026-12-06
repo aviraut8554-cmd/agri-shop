@@ -9,6 +9,7 @@ import { Button, Card, Field, Input, NumInput, PageTitle, Select } from "@/compo
 import { addDays, calcPurchaseLine, money, totals } from "@/lib/calc";
 import { db, today } from "@/lib/db";
 import { savePurchase, type PurchaseLineInput } from "@/lib/ops";
+import { markOrderReceived } from "@/lib/ops2";
 import type { Party, Product, Purchase } from "@/lib/types";
 
 interface Row {
@@ -33,7 +34,10 @@ export default function Page() {
 function PurchasePage() {
   const { t, ctx, shop, can } = useApp();
   const router = useRouter();
-  const editId = useSearchParams().get("edit");
+  const params = useSearchParams();
+  const editId = params.get("edit");
+  const poId = params.get("po");
+  const [poRef, setPoRef] = useState<string>("");
   const [editing, setEditing] = useState<Purchase | null>(null);
   const [supplier, setSupplier] = useState<Party | null>(null);
   const [billNo, setBillNo] = useState("");
@@ -67,6 +71,32 @@ function PurchasePage() {
       setPaperTotal(p.total);
     })();
   }, [editId]);
+
+  // Receive a purchase order: supplier and items come from the order.
+  useEffect(() => {
+    if (!poId) return;
+    (async () => {
+      const po = await db.purchaseOrders.get(poId);
+      if (!po || po.status !== "open") return;
+      const sup = (await db.parties.get(po.supplierId)) ?? null;
+      const loaded: Row[] = [];
+      for (const li of po.items) {
+        const product = await db.products.get(li.productId);
+        if (!product) continue;
+        const line = calcPurchaseLine({
+          productId: product.id, batchId: "", name: product.name, hsn: product.hsn, batchNo: "", expiry: "", unit: product.unit,
+          qty: li.qty, freeQty: 0, rate: li.rate, discountPct: 0, gstRate: product.gstRate, taxable: 0, tax: 0, amount: 0,
+        });
+        loaded.push({ key: crypto.randomUUID(), product, line: { ...line, mrp: product.mrp, mfgDate: "" } });
+      }
+      setPoRef(po.id);
+      if (sup) {
+        setSupplier(sup);
+        setDueDate(addDays(today(), sup.creditDays || 0));
+      }
+      setRows(loaded);
+    })();
+  }, [poId]);
 
   useEffect(() => {
     const onKey = (e: KeyboardEvent) => {
@@ -134,13 +164,23 @@ function PurchasePage() {
     setBusy(true);
     try {
       if (editing && !can("editBills")) throw new Error("ownerOnly");
-      await savePurchase(ctx, supplier, billNo, date, dueDate, shop.state, rows.map((r) => r.line), editing ?? undefined);
+      const saved = await savePurchase(ctx, supplier, billNo, date, dueDate, shop.state, rows.map((r) => r.line), editing ?? undefined);
+      if (poRef) await markOrderReceived(ctx, poRef, saved.id);
       router.push("/purchases/");
     } catch (e) {
       setErr(t((e as Error).message));
       setBusy(false);
     }
   };
+
+  if (!can("purchase")) {
+    return (
+      <>
+        <PageTitle>{t("purchase")}</PageTitle>
+        <p className="text-sm text-slate-500">{t("purchaseOffForStaff")}</p>
+      </>
+    );
+  }
 
   return (
     <>

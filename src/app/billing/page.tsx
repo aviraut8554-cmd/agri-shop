@@ -10,7 +10,8 @@ import { Badge, Button, Card, Field, Input, NumInput, PageTitle, Select } from "
 import { addDays, calcSaleLine, fmtDate, money, totals } from "@/lib/calc";
 import { db, today } from "@/lib/db";
 import { balances, batchesWithStock, isDayLocked, saveSale, updateSale } from "@/lib/ops";
-import type { Batch, LineItem, Party, Product, Sale } from "@/lib/types";
+import type { Batch, Estimate, LineItem, Party, Product, Sale } from "@/lib/types";
+import { saveEstimate, setEstimateStatus } from "@/lib/ops2";
 
 type BatchQ = Batch & { qty: number };
 interface Row {
@@ -41,7 +42,14 @@ async function batchesFor(productId: string, editing: Sale | null): Promise<Batc
 function BillingPage() {
   const { t, ctx, shop, user, can } = useApp();
   const router = useRouter();
-  const editId = useSearchParams().get("edit");
+  const params = useSearchParams();
+  const editId = params.get("edit");
+  const estimateId = params.get("estimate"); // edit an estimate
+  const fromEstimate = params.get("from"); // turn an estimate into a bill
+  const isEstimate = params.get("mode") === "estimate" || !!estimateId;
+  const [estimate, setEstimate] = useState<Estimate | null>(null);
+  const [validTill, setValidTill] = useState(addDays(today(), 15));
+  const [estNote, setEstNote] = useState("");
   const [editing, setEditing] = useState<Sale | null>(null);
   const [party, setParty] = useState<Party | null>(null);
   const [rows, setRows] = useState<Row[]>([]);
@@ -84,6 +92,39 @@ function BillingPage() {
     })();
   }, [editId]);
 
+  // Load an estimate to edit it, or to make a bill from it (current stock and batches).
+  useEffect(() => {
+    const id = estimateId || fromEstimate;
+    if (!id) return;
+    (async () => {
+      const e = await db.estimates.get(id);
+      if (!e) return;
+      setEstimate(e);
+      setParty(e.partyId ? ((await db.parties.get(e.partyId)) ?? null) : null);
+      setValidTill(e.validTill);
+      setEstNote(e.note);
+      const loaded: Row[] = [];
+      const missing: string[] = [];
+      for (const li of e.items) {
+        const product = await db.products.get(li.productId);
+        if (!product) continue;
+        const batches = await batchesFor(li.productId, null);
+        if (estimateId) {
+          loaded.push({ key: crypto.randomUUID(), product, batches, line: li });
+          continue;
+        }
+        const b = batches.find((x) => x.qty > 0 && (!x.expiry || x.expiry >= today()));
+        if (!b) {
+          missing.push(li.name);
+          continue;
+        }
+        loaded.push({ key: crypto.randomUUID(), product, batches, line: calcSaleLine({ ...li, batchId: b.id, batchNo: b.batchNo, expiry: b.expiry }) });
+      }
+      setRows(loaded);
+      if (missing.length) setErr(t("errNoStock").replace("{name}", missing.join(", ")));
+    })();
+  }, [estimateId, fromEstimate, t]);
+
   const items = rows.map((r) => r.line);
   const tot = useMemo(() => totals(items), [items]);
   const paidCash = payMode === "cash" ? tot.total : payMode === "mix" ? cash : 0;
@@ -96,17 +137,17 @@ function BillingPage() {
     const batches = await batchesFor(p.id, editing);
     const usable = batches.filter((b) => b.qty > 0 && (!b.expiry || b.expiry >= td));
     const b = usable[0] ?? batches.find((x) => !x.expiry || x.expiry >= td);
-    if (!b) {
+    if (!b && !isEstimate) {
       setErr(t("errNoStock").replace("{name}", p.name));
       return false;
     }
     const line = calcSaleLine({
       productId: p.id,
-      batchId: b.id,
+      batchId: b?.id ?? "",
       name: p.name,
       hsn: p.hsn,
-      batchNo: b.batchNo,
-      expiry: b.expiry,
+      batchNo: b?.batchNo ?? "",
+      expiry: b?.expiry ?? "",
       unit: p.unit,
       qty,
       rate: p.saleRate || p.mrp,
@@ -117,7 +158,7 @@ function BillingPage() {
       amount: 0,
     });
     setRows((rs) => {
-      const existing = rs.find((r) => r.line.productId === p.id && r.line.batchId === b.id);
+      const existing = rs.find((r) => r.line.productId === p.id && r.line.batchId === (b?.id ?? ""));
       if (existing) {
         return rs.map((r) => (r === existing ? { ...r, line: calcSaleLine({ ...r.line, qty: r.line.qty + qty }) } : r));
       }
@@ -216,7 +257,7 @@ function BillingPage() {
     const w: string[] = [];
     const b = r.batches.find((x) => x.id === r.line.batchId);
     const usedSameBatch = rows.filter((x) => x.line.batchId === r.line.batchId).reduce((s, x) => s + x.line.qty, 0);
-    if (b && usedSameBatch > b.qty) w.push(t("stockShort"));
+    if (b && usedSameBatch > b.qty && !isEstimate) w.push(t("stockShort"));
     if (b?.expiry && b.expiry < td) w.push(t("expiredBatch"));
     if (r.product.mrp > 0 && r.line.rate > r.product.mrp) w.push(t("aboveMrp"));
     return w;
@@ -224,8 +265,30 @@ function BillingPage() {
 
   const overLimit = !!party && party.creditLimit > 0 && partyBal + credit > party.creditLimit;
 
+  const saveEst = async () => {
+    setErr("");
+    if (!rows.length) return;
+    for (const r of rows) {
+      if (r.line.qty <= 0) return setErr(t("errQtyZero").replace("{name}", r.line.name));
+      if (r.product.mrp > 0 && r.line.rate > r.product.mrp) return setErr(t("errAboveMrpLine").replace("{name}", r.line.name).replace("{mrp}", String(r.product.mrp)));
+    }
+    setBusy(true);
+    try {
+      const e = await saveEstimate(
+        ctx,
+        { date, validTill, party, partyState: party?.state || shop.state, interState: (party?.state || shop.state) !== shop.state, items, note: estNote },
+        estimate ?? undefined,
+      );
+      router.push(`/estimates/?id=${e.id}`);
+    } catch (e) {
+      setErr(t((e as Error).message));
+      setBusy(false);
+    }
+  };
+
   const save = async () => {
     setErr("");
+    if (isEstimate) return saveEst();
     if (rows.length === 0) return;
     for (const r of rows) {
       const b = r.batches.find((x) => x.id === r.line.batchId);
@@ -261,6 +324,7 @@ function BillingPage() {
         router.push(`/sales/?id=${editing.id}`);
       } else {
         const sale = await saveSale(ctx, input);
+        if (fromEstimate && estimate) await setEstimateStatus(ctx, estimate.id, "converted", sale.id);
         router.push(`/sales/?id=${sale.id}&print=1`);
       }
     } catch (e) {
@@ -272,7 +336,7 @@ function BillingPage() {
   return (
     <>
       <PageTitle action={<span className="hidden text-xs text-slate-500 lg:inline">{t("billShortcuts")}</span>}>
-        {editing ? `${t("edit")} — ${editing.billNo}` : t("billing")}
+        {isEstimate ? (estimate ? `${t("edit")} — ${estimate.no}` : t("newEstimate")) : editing ? `${t("edit")} — ${editing.billNo}` : fromEstimate && estimate ? `${t("billing")} ← ${estimate.no}` : t("billing")}
       </PageTitle>
       <div className="grid gap-4 lg:grid-cols-[1fr_320px]">
         <div className="flex flex-col gap-4">
@@ -360,6 +424,12 @@ function BillingPage() {
               <span>{money(tot.total)}</span>
             </div>
           </div>
+          {isEstimate ? (
+            <div className="mt-4 grid gap-2">
+              <Field label={t("validTill")}><Input type="date" value={validTill} onChange={(e) => setValidTill(e.target.value)} /></Field>
+              <Field label={t("notes")}><Input value={estNote} onChange={(e) => setEstNote(e.target.value)} /></Field>
+            </div>
+          ) : (<>
           <div className="mt-4 grid grid-cols-4 gap-1">
             {(["cash", "upi", "credit", "mix"] as const).map((m) => (
               <button key={m} onClick={() => setPayMode(m)} className={`rounded-lg px-2 py-2 text-sm font-semibold ${payMode === m ? "bg-emerald-700 text-white" : "bg-slate-100"}`}>
@@ -384,9 +454,10 @@ function BillingPage() {
               {overLimit && <Badge tone="red">{t("overLimit")}</Badge>}
             </div>
           )}
+          </>)}
           {err && <p className="mt-3 text-sm text-red-600">{err}</p>}
           <Button id="save-bill" className="mt-4 w-full text-base" disabled={busy || rows.length === 0} onClick={save}>
-            {t("saveBill")} · {money(tot.total)} <span className="hidden text-xs font-normal opacity-80 lg:inline">(F9)</span>
+            {t(isEstimate ? "saveEstimate" : "saveBill")} · {money(tot.total)} <span className="hidden text-xs font-normal opacity-80 lg:inline">(F9)</span>
           </Button>
         </Card>
       </div>

@@ -8,6 +8,8 @@ import { Button, Card, Empty, Input, PageTitle, Select, Table } from "@/componen
 import { addDays, gstSummary, money, r2 } from "@/lib/calc";
 import { db, today } from "@/lib/db";
 import type { Party, Product, Purchase, Sale } from "@/lib/types";
+import { ExportBar } from "@/components/Export";
+import { AgeingReport, RateHistoryReport, SeasonReport, StockValueReport, TallyEinvoice } from "@/components/reports2";
 
 type Group = "day" | "product" | "company" | "category" | "farmer" | "village" | "staff";
 
@@ -30,32 +32,68 @@ async function load(from: string, to: string) {
   };
 }
 
+type Tab = "sales" | "gst" | "receivable" | "payable" | "stockValue" | "season" | "rates" | "tally";
+const TABS: { id: Tab; label: string; perm?: "allReports" | "seeCost" }[] = [
+  { id: "sales", label: "salesReport" },
+  { id: "gst", label: "gstReport", perm: "allReports" },
+  { id: "receivable", label: "receivableAgeing", perm: "allReports" },
+  { id: "payable", label: "payableAgeing", perm: "allReports" },
+  { id: "stockValue", label: "stockValueReport", perm: "seeCost" },
+  { id: "season", label: "seasonCompare", perm: "seeCost" },
+  { id: "rates", label: "rateHistory", perm: "seeCost" },
+  { id: "tally", label: "tallyEinvoice", perm: "allReports" },
+];
+
 export default function ReportsPage() {
-  const { t } = useApp();
-  const [from, setFrom] = useState(addDays(today(), -30));
-  const [to, setTo] = useState(today());
-  const [tab, setTab] = useState<"sales" | "gst">("sales");
+  const { t, can } = useApp();
+  const full = can("allReports");
+  const [fromSel, setFrom] = useState(addDays(today(), -30));
+  const [toSel, setTo] = useState(today());
+  // Billing staff see today's sales only.
+  const from = full ? fromSel : today();
+  const to = full ? toSel : today();
+  const [tabSel, setTab] = useState<Tab>("sales");
+  const tabs = TABS.filter((x) => !x.perm || can(x.perm));
+  const tab = tabs.some((x) => x.id === tabSel) ? tabSel : "sales";
+  const datesUsed = ["sales", "gst", "tally"].includes(tab);
   const data = useLiveQuery(() => load(from, to), [from, to]);
   return (
     <>
       <PageTitle
         action={
           <div className="flex flex-wrap gap-2">
-            <Input type="date" value={from} onChange={(e) => setFrom(e.target.value)} className="w-40" />
-            <Input type="date" value={to} onChange={(e) => setTo(e.target.value)} className="w-40" />
+            {full && datesUsed && (
+              <>
+                <Input type="date" value={from} onChange={(e) => setFrom(e.target.value)} className="w-40" />
+                <Input type="date" value={to} onChange={(e) => setTo(e.target.value)} className="w-40" />
+              </>
+            )}
+            <ExportBar targetId="report-area" fileName={`${tab}-${from}-${to}`} />
           </div>
         }
       >
         {t("reports")}
       </PageTitle>
-      <div className="mb-3 flex gap-2">
-        {(["sales", "gst"] as const).map((x) => (
-          <button key={x} onClick={() => setTab(x)} className={`rounded-lg px-4 py-2 text-sm font-semibold ${tab === x ? "bg-emerald-700 text-white" : "border border-slate-300 bg-white"}`}>
-            {t(x === "sales" ? "salesReport" : "gstReport")}
-          </button>
-        ))}
+      {!full && <p className="mb-3 text-sm text-slate-500">{t("staffTodayOnly")}</p>}
+      {tabs.length > 1 && (
+        <div className="mb-3 flex flex-wrap gap-2">
+          {tabs.map((x) => (
+            <button key={x.id} onClick={() => setTab(x.id)} className={`rounded-lg px-3 py-2 text-sm font-semibold ${tab === x.id ? "bg-emerald-700 text-white" : "border border-slate-300 bg-white"}`}>
+              {t(x.label)}
+            </button>
+          ))}
+        </div>
+      )}
+      <div id="report-area" className="bg-slate-50">
+        {tab === "sales" && data && <SalesReport {...data} from={from} to={to} />}
+        {tab === "gst" && data && <GstReport {...data} from={from} to={to} />}
+        {tab === "receivable" && <AgeingReport type="farmer" />}
+        {tab === "payable" && <AgeingReport type="supplier" />}
+        {tab === "stockValue" && <StockValueReport />}
+        {tab === "season" && <SeasonReport />}
+        {tab === "rates" && <RateHistoryReport />}
+        {tab === "tally" && data && <TallyEinvoice {...data} from={from} to={to} />}
       </div>
-      {data && (tab === "sales" ? <SalesReport {...data} from={from} to={to} /> : <GstReport {...data} from={from} to={to} />)}
     </>
   );
 }
@@ -100,6 +138,8 @@ function aggregate(
     .map((r) => ({ ...r, bills: r.bills.size, profit: r2(r.taxable - r.cost) }))
     .sort((a, b) => (group === "day" ? a.key.localeCompare(b.key) : b.amount - a.amount));
 }
+
+export type ReportData = Awaited<ReturnType<typeof load>>;
 
 function SalesReport({ sales, products, parties, cost, returns, from, to }: Awaited<ReturnType<typeof load>> & { from: string; to: string }) {
   const { t, can } = useApp();

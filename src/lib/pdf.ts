@@ -11,6 +11,7 @@ export async function elementToPdf(el: HTMLElement, opts: { widthMm: number; sin
     scale: 2,
     backgroundColor: "#ffffff",
     useCORS: true,
+    ignoreElements: (node) => node instanceof HTMLElement && node.hasAttribute("data-noprint"),
     windowWidth: fixedWidth ? Math.max(window.innerWidth, 900) : undefined,
     onclone: (doc) => {
       const c = el.id ? doc.getElementById(el.id) : null;

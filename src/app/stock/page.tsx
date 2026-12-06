@@ -1,6 +1,7 @@
 "use client";
 
 import { useMemo, useState } from "react";
+import Link from "next/link";
 import { useLiveQuery } from "dexie-react-hooks";
 import * as XLSX from "xlsx";
 import { useApp } from "@/components/AppProvider";
@@ -15,16 +16,19 @@ interface BRow {
   batch: Batch;
   product: Product;
   qty: number;
+  purchaseId?: string;
 }
 
 async function load() {
-  const [products, batches, q] = await Promise.all([db.products.toArray(), db.batches.toArray(), stockByBatch()]);
+  const [products, batches, q, purchases] = await Promise.all([db.products.toArray(), db.batches.toArray(), stockByBatch(), db.purchases.toArray()]);
   const pmap = new Map(products.map((p) => [p.id, p]));
+  const boughtIn = new Map<string, string>();
+  for (const pu of purchases) if (pu.status === "active") for (const i of pu.items) boughtIn.set(i.batchId, pu.id);
   const rows: BRow[] = [];
   for (const b of batches) {
     const p = pmap.get(b.productId);
     if (!p || p.deleted || b.deleted) continue;
-    rows.push({ batch: b, product: p, qty: q.get(b.id) ?? 0 });
+    rows.push({ batch: b, product: p, qty: q.get(b.id) ?? 0, purchaseId: boughtIn.get(b.id) });
   }
   return { rows, products: products.filter((p) => !p.deleted) };
 }
@@ -146,7 +150,12 @@ function BatchTable({ rows, onAdjust }: { rows: BRow[]; onAdjust: (r: BRow) => v
               </td>
               <td className="text-right">{r.qty} {r.product.unit}</td>
               {can("seeCost") && <td className="text-right">{money(r.qty * r.batch.purchaseRate)}</td>}
-              <td className="text-right"><button className="text-emerald-800 underline" onClick={() => onAdjust(r)}>{t("adjust")}</button></td>
+              <td className="whitespace-nowrap text-right">
+                {left !== null && left <= 90 && r.qty > 0 && r.purchaseId && can("purchase") && (
+                  <Link className="mr-3 text-amber-800 underline" href={`/purchases/?id=${r.purchaseId}&return=1`}>{t("returnToSupplier")}</Link>
+                )}
+                <button className="text-emerald-800 underline" onClick={() => onAdjust(r)}>{t("adjust")}</button>
+              </td>
             </tr>
           );
         })}

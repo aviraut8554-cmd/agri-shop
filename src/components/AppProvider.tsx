@@ -9,7 +9,7 @@ import type { Lang, Role, Shop, User } from "@/lib/types";
 import { INDIAN_STATES } from "@/lib/calc";
 import {
   cachedMember, clearLocalShopData, createCloudShop, myMemberships, pendingCount,
-  registerDevice, setCachedMember, supa, syncNow, type Membership,
+  registerDevice, setCachedMember, supa, syncNow, type Membership, accessInfo, amIPlatformAdmin,
 } from "@/lib/cloud";
 import { Button, Field, Input, Select } from "./ui";
 import { seedDemo } from "@/lib/demo";
@@ -29,12 +29,15 @@ interface AppCtx {
   setLang: (l: Lang) => void;
   t: (k: string) => string;
   ctx: { shopId: string; user: string };
-  can: (action: "editBills" | "settings" | "seeCost" | "payments" | "prices") => boolean;
+  can: (action: Perm) => boolean;
+  isAdmin: boolean;
   logout: () => void;
   online: boolean;
   sync: SyncState;
   runSync: () => void;
 }
+
+export type Perm = "editBills" | "settings" | "seeCost" | "payments" | "prices" | "allReports" | "purchase";
 
 const Ctx = createContext<AppCtx | null>(null);
 
@@ -45,9 +48,9 @@ export function useApp(): AppCtx {
 }
 
 const PERMS: Record<Role, string[]> = {
-  owner: ["editBills", "settings", "seeCost", "payments", "prices"],
-  accountant: ["seeCost", "payments"],
-  staff: [],
+  owner: ["editBills", "settings", "seeCost", "payments", "prices", "allReports", "purchase"],
+  accountant: ["seeCost", "payments", "allReports", "purchase"],
+  staff: ["purchase"],
 };
 
 type Phase = "loading" | "auth" | "pick" | "opening" | "ready";
@@ -62,6 +65,7 @@ export function AppProvider({ children }: { children: ReactNode }) {
   const [online, setOnline] = useState(true);
   const [sync, setSync] = useState<SyncState>({ state: "idle", pending: 0, lastSync: "", error: "" });
   const [openMsg, setOpenMsg] = useState("");
+  const [isAdmin, setIsAdmin] = useState(false);
   const t = useCallback((k: string) => translate(lang, k), [lang]);
 
   // Start-up: language, saved session, cached shop membership (works offline).
@@ -97,7 +101,10 @@ export function AppProvider({ children }: { children: ReactNode }) {
     };
   }, []);
 
-  const shop = useLiveQuery(async () => (member ? ((await db.shops.get(member.shopId)) ?? null) : null), [member]);
+  // The result carries the shop id it was read for, so a result from before the
+  // member was known is never mistaken for "this shop has no record".
+  const shopRead = useLiveQuery(async () => (member ? { forId: member.shopId, shop: (await db.shops.get(member.shopId)) ?? null } : null), [member]);
+  const shop = shopRead && member && shopRead.forId === member.shopId ? shopRead.shop : undefined;
 
   const setLang = useCallback((l: Lang) => {
     setLangState(l);
@@ -124,6 +131,9 @@ export function AppProvider({ children }: { children: ReactNode }) {
         setMember(fresh);
       }
       setSync({ state: "idle", pending: await pendingCount(), lastSync: r.at, error: "" });
+      if (fresh.role === "owner" && accessInfo(fresh).usable) {
+        import("@/lib/backup").then((b) => b.dailyCloudBackup(fresh.shopId)).catch(() => {});
+      }
     } catch (e) {
       const msg = (e as Error).message || String(e);
       const network = /fetch|network|timeout/i.test(msg);
@@ -150,10 +160,17 @@ export function AppProvider({ children }: { children: ReactNode }) {
     };
   }, [phase, runSync]);
 
+  useEffect(() => {
+    if (phase === "ready" && navigator.onLine) amIPlatformAdmin().then(setIsAdmin);
+  }, [phase]);
+
   // The shop record must exist locally (first device, or older cloud shops).
   useEffect(() => {
     if (phase === "ready" && member && member.role === "owner" && shop === null) {
-      db.shops.put(defaultShop(member.shopId, member.shopName, member.displayName, lang, "Maharashtra"));
+      // Only create it when it is really missing (never overwrite a saved profile).
+      db.shops.get(member.shopId).then((cur) => {
+        if (!cur) db.shops.add(defaultShop(member.shopId, member.shopName, member.displayName, lang, "Maharashtra")).catch(() => {});
+      });
     }
   }, [phase, member, shop, lang]);
 
@@ -216,20 +233,21 @@ export function AppProvider({ children }: { children: ReactNode }) {
       setLang,
       t,
       ctx: { shopId: shop.id, user: member.displayName },
-      can: (a) => PERMS[member.role].includes(a),
+      can: (a) => PERMS[member.role].includes(a) && !(a === "purchase" && member.role === "staff" && shop.staffCanPurchase === 0),
+      isAdmin,
       logout,
       online,
       sync,
       runSync,
     };
-  }, [shop, member, lang, setLang, t, logout, online, sync, runSync]);
+  }, [shop, member, lang, setLang, t, logout, online, sync, runSync, isAdmin]);
 
   if (phase === "loading") return <Splash />;
   if (phase === "auth" || (!session && phase === "pick")) return <AuthScreen lang={lang} setLang={setLang} onDone={() => setPhase("pick")} />;
   if (phase === "pick") return <ShopPicker lang={lang} onOpen={openShop} onLogout={logout} />;
   if (phase === "opening") return <Splash text={openMsg} />;
   if (!value || !member) return <Splash />;
-  if (!member.active) return <Splash text={t("shopInactive")} />;
+  if (!accessInfo(member).usable) return <Expired member={member} t={t} onLogout={logout} onRetry={runSync} />;
   return <Ctx.Provider value={value}>{children}</Ctx.Provider>;
 }
 
@@ -247,6 +265,25 @@ function defaultShop(id: string, name: string, owner: string, lang: Lang, state:
     }),
     id,
   };
+}
+
+function Expired({ member, t, onLogout, onRetry }: { member: Membership; t: (k: string) => string; onLogout: () => void; onRetry: () => void }) {
+  const info = accessInfo(member);
+  const download = async () => {
+    const { exportAllData } = await import("@/lib/backup");
+    await exportAllData(member.shopName);
+  };
+  return (
+    <div className="mx-auto flex min-h-screen max-w-md flex-col justify-center gap-3 p-6 text-center">
+      <h1 className="text-xl font-bold">{member.shopName}</h1>
+      <p className="text-slate-700">{member.active ? t("planEnded").replace("{date}", info.endsOn) : t("shopInactive")}</p>
+      {member.contactNote && <p className="text-sm text-slate-600">{member.contactNote}</p>}
+      <p className="text-sm text-slate-500">{t("planEndedHelp")}</p>
+      <Button onClick={onRetry}>{t("checkAgain")}</Button>
+      {member.role === "owner" && <Button variant="secondary" onClick={download}>{t("downloadAllData")}</Button>}
+      <button className="text-sm text-slate-600 underline" onClick={onLogout}>{t("signOut")}</button>
+    </div>
+  );
 }
 
 function Splash({ text = "…" }: { text?: string }) {

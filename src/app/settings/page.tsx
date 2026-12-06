@@ -1,10 +1,11 @@
 "use client";
 
 import { useCallback, useEffect, useState } from "react";
-import { supa } from "@/lib/cloud";
+import { accessInfo, setSupportAccess, supa } from "@/lib/cloud";
 import { seedDemo } from "@/lib/demo";
 import { useLiveQuery } from "dexie-react-hooks";
 import * as XLSX from "xlsx";
+import { dailyCloudBackup, downloadCloudBackup, exportAllData, listCloudBackups, restoreBackup } from "@/lib/backup";
 import { useApp } from "@/components/AppProvider";
 import { Badge, Button, Card, Field, Input, NumInput, PageTitle, Select, Table, Textarea } from "@/components/ui";
 import { INDIAN_STATES, fmtDate } from "@/lib/calc";
@@ -35,6 +36,7 @@ export default function SettingsPage() {
         <MembersCard />
         <ImportCard />
         <BackupCard />
+        <PlanCard />
         <DemoCard />
         <AuditCard />
       </div>
@@ -76,8 +78,17 @@ function ShopCard() {
             <option value="mr">मराठी</option>
           </Select>
         </Field>
+        <Field label={t("pinCode")}><Input inputMode="numeric" maxLength={6} value={f.pin ?? ""} onChange={(e) => set("pin", e.target.value.replace(/\D/g, ""))} /></Field>
+        <Field label={t("upiId")}><Input placeholder="name@bank" value={f.upiId ?? ""} onChange={(e) => set("upiId", e.target.value.trim())} /></Field>
         <Field label={t("billFooter")} className="sm:col-span-2"><Textarea value={f.billFooter} onChange={(e) => set("billFooter", e.target.value)} /></Field>
+        <Field label={t("interestPctMonth")}><NumInput value={f.interestPctMonth ?? 0} onChange={(n) => set("interestPctMonth", Math.max(0, Math.min(5, n)))} /></Field>
+        <Field label={t("interestGraceDays")}><NumInput value={f.interestGraceDays ?? 0} onChange={(n) => set("interestGraceDays", Math.max(0, Math.round(n)))} /></Field>
+        <label className="flex items-center gap-2 text-sm sm:col-span-2">
+          <input type="checkbox" className="h-5 w-5" checked={f.staffCanPurchase !== 0} onChange={(e) => set("staffCanPurchase", e.target.checked ? 1 : 0)} />
+          {t("staffCanPurchase")}
+        </label>
       </div>
+      <p className="mt-2 text-xs text-slate-500">{t("upiHint")}</p>
       <div className="mt-3 flex items-center gap-3">
         <Button
           onClick={async () => {
@@ -357,22 +368,11 @@ function ImportCard() {
   );
 }
 
-const TABLES = ["shops", "users", "products", "batches", "stockMoves", "parties", "sales", "purchases", "returns", "payments", "expenses", "dayClosings", "licences", "audit", "settings"] as const;
-
 function BackupCard() {
-  const { t } = useApp();
+  const { t, shop, member } = useApp();
   const [msg, setMsg] = useState("");
-  const exportJson = async () => {
-    const data: Record<string, unknown[]> = {};
-    for (const n of TABLES) data[n] = await db.table(n).toArray();
-    const blob = new Blob([JSON.stringify({ app: "krishi-shop", version: 1, at: nowIso(), data })], { type: "application/json" });
-    const a = document.createElement("a");
-    a.href = URL.createObjectURL(blob);
-    a.download = `krishi-shop-backup-${new Date().toISOString().slice(0, 10)}.json`;
-    a.click();
-    await setSetting("lastBackup", nowIso());
-    setMsg(t("backupDone"));
-  };
+  const [busy, setBusy] = useState(false);
+  const [cloud, setCloud] = useState<{ name: string; size: number }[] | null>(null);
   const exportXlsx = async () => {
     const wb = XLSX.utils.book_new();
     for (const n of ["products", "parties", "sales", "purchases", "payments", "expenses"] as const) {
@@ -385,27 +385,60 @@ function BackupCard() {
   };
   const restore = async (file: File) => {
     if (!confirm(t("restoreConfirm"))) return;
-    const json = JSON.parse(await file.text());
-    if (json.app !== "krishi-shop") return setMsg(t("notBackup"));
-    await db.transaction("rw", TABLES.map((n) => db.table(n)), async () => {
-      for (const n of TABLES) {
-        await db.table(n).clear();
-        if (json.data[n]?.length) await db.table(n).bulkAdd(json.data[n]);
-      }
-    });
+    if (!(await restoreBackup(await file.text()))) return setMsg(t("notBackup"));
     location.reload();
+  };
+  const loadCloud = async () => {
+    setMsg("");
+    try {
+      setCloud(await listCloudBackups(shop.id));
+    } catch (e) {
+      setMsg(t((e as Error).message));
+    }
+  };
+  const backupNow = async () => {
+    setBusy(true);
+    try {
+      await dailyCloudBackup(shop.id, true);
+      setMsg(t("cloudBackupDone"));
+      await loadCloud();
+    } catch (e) {
+      setMsg(t((e as Error).message));
+    } finally {
+      setBusy(false);
+    }
   };
   return (
     <Card title={t("backup")}>
       <p className="mb-3 text-sm text-slate-600">{t("backupHint")}</p>
       <div className="flex flex-wrap gap-2">
-        <Button onClick={exportJson}>{t("backup")} (.json)</Button>
+        <Button onClick={async () => { await exportAllData(shop.name); setMsg(t("backupDone")); }}>{t("backup")} (.json)</Button>
         <Button variant="secondary" onClick={exportXlsx}>{t("exportAll")} (.xlsx)</Button>
         <label className="inline-flex min-h-[44px] cursor-pointer items-center rounded-lg border border-slate-300 bg-white px-4 text-sm font-semibold">
           {t("restore")}
           <input type="file" accept=".json" className="hidden" onChange={(e) => e.target.files?.[0] && restore(e.target.files[0])} />
         </label>
       </div>
+      {member.role === "owner" && (
+        <div className="mt-4 border-t border-slate-200 pt-3">
+          <p className="mb-2 text-sm text-slate-600">{t("cloudBackupHint")}</p>
+          <div className="flex flex-wrap gap-2">
+            <Button variant="secondary" disabled={busy} onClick={backupNow}>{t("cloudBackupNow")}</Button>
+            <Button variant="ghost" onClick={loadCloud}>{t("cloudBackupList")}</Button>
+          </div>
+          {cloud && (
+            <ul className="mt-2 max-h-48 overflow-y-auto text-sm">
+              {cloud.length === 0 && <li className="text-slate-500">{t("noData")}</li>}
+              {cloud.map((f) => (
+                <li key={f.name} className="flex items-center justify-between border-b border-slate-100 py-1">
+                  <span>{f.name.replace(".json", "")} <span className="text-xs text-slate-500">({Math.round(f.size / 1024)} KB)</span></span>
+                  <button className="text-emerald-800 underline" onClick={() => downloadCloudBackup(shop.id, f.name)}>{t("download")}</button>
+                </li>
+              ))}
+            </ul>
+          )}
+        </div>
+      )}
       {msg && <p className="mt-2 text-sm">{msg}</p>}
     </Card>
   );
@@ -462,6 +495,43 @@ function DemoCard() {
         {t("loadDemo")}
       </Button>
       {msg && <p className="mt-2 text-sm">{msg}</p>}
+    </Card>
+  );
+}
+
+function PlanCard() {
+  const { t, member, runSync } = useApp();
+  const info = accessInfo(member);
+  const [on, setOn] = useState(member.supportAccess);
+  const [msg, setMsg] = useState("");
+  if (member.role !== "owner") return null;
+  return (
+    <Card title={t("planTitle")}>
+      <div className="grid grid-cols-2 gap-2 text-sm">
+        <div>{t("plan")}: <b>{t("plan_" + (member.plan || "trial"))}</b></div>
+        <div>{t("validTill")}: <b>{info.endsOn ? fmtDate(info.endsOn) : t("noEnd")}</b>{info.daysLeft !== null && info.daysLeft <= 15 && <Badge tone="amber">{info.daysLeft} {t("days")}</Badge>}</div>
+      </div>
+      {member.contactNote && <p className="mt-2 text-sm text-slate-600">{member.contactNote}</p>}
+      <label className="mt-3 flex items-start gap-2 text-sm">
+        <input
+          type="checkbox"
+          className="mt-0.5 h-5 w-5"
+          checked={on}
+          onChange={async (e) => {
+            const v = e.target.checked;
+            setMsg("");
+            try {
+              await setSupportAccess(member.shopId, v);
+              setOn(v);
+              runSync();
+            } catch (err) {
+              setMsg(t((err as Error).message));
+            }
+          }}
+        />
+        <span>{t("supportAccess")}<span className="block text-xs text-slate-500">{t("supportAccessHint")}</span></span>
+      </label>
+      {msg && <p className="mt-2 text-sm text-red-600">{msg}</p>}
     </Card>
   );
 }

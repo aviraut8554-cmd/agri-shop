@@ -10,6 +10,8 @@ import { Badge, Button, Card, Empty, Field, Input, Modal, NumInput, Select, Tabl
 import { fmtDate, money } from "@/lib/calc";
 import { db, today } from "@/lib/db";
 import { deletePayment, ledger, openDocs, savePayment, type LedgerRow, type OpenDoc } from "@/lib/ops";
+import { deleteAdjustment, pendingInterest, saveAdjustment } from "@/lib/ops2";
+import { ReminderButton } from "@/components/Reminder";
 import { elementToPdf, shareOrDownload } from "@/lib/pdf";
 import type { Party, PayMode } from "@/lib/types";
 
@@ -35,16 +37,19 @@ function PartyView({ party }: { party: Party }) {
   const router = useRouter();
   const [edit, setEdit] = useState(false);
   const [pay, setPay] = useState(false);
+  const [settle, setSettle] = useState(false);
   const [from, setFrom] = useState("");
   const [to, setTo] = useState(today());
   // Re-run when any related table changes.
   const data = useLiveQuery(async () => {
     const [l, docs] = await Promise.all([ledger(party), openDocs(party)]);
-    return { l, docs };
-  }, [party]);
+    const interest = await pendingInterest(shop, party, docs);
+    const adjustments = (await db.adjustments.where("partyId").equals(party.id).toArray()).filter((a) => !a.deleted).sort((a, b) => b.date.localeCompare(a.date));
+    return { l, docs, interest, adjustments };
+  }, [party, shop]);
   const payments = useLiveQuery(() => db.payments.where("partyId").equals(party.id).reverse().sortBy("date"), [party.id]);
   if (!data) return null;
-  const { l, docs } = data;
+  const { l, docs, interest, adjustments } = data;
   const open = docs.filter((d) => d.due > 0);
   const rows = l.rows.filter((r) => (!from || r.date >= from) && r.date <= to);
   const openingForRange = from ? (l.rows.filter((r) => r.date < from).pop()?.balance ?? 0) : 0;
@@ -61,6 +66,8 @@ function PartyView({ party }: { party: Party }) {
         </div>
         <div className="flex-1" />
         <Button variant="secondary" onClick={() => setEdit(true)}>{t("edit")}</Button>
+        {isFarmer && <ReminderButton party={party} due={l.balance} overdueSince={open.find((d) => d.dueDate < td)?.dueDate ?? ""} />}
+        {isFarmer && can("editBills") && l.balance > 0 && <Button variant="secondary" onClick={() => setSettle(true)}>{t("settleAccount")}</Button>}
         {(isFarmer || can("payments")) && <Button onClick={() => setPay(true)}>{t(isFarmer ? "takePayment" : "makePayment")}</Button>}
       </div>
 
@@ -69,6 +76,23 @@ function PartyView({ party }: { party: Party }) {
         <Card><div className="text-xs uppercase text-slate-500">{t("overdue")}</div><div className="text-2xl font-bold text-amber-700">{money(open.filter((d) => d.dueDate < td).reduce((s, d) => s + d.due, 0))}</div></Card>
         {isFarmer && <Card><div className="text-xs uppercase text-slate-500">{t("creditLimit")}</div><div className="text-2xl font-bold">{party.creditLimit ? money(party.creditLimit) : "—"}</div></Card>}
       </div>
+
+      {isFarmer && interest.total > 0 && (
+        <Card className="no-print mb-4" title={`${t("interestPending")} · ${money(interest.total)}`}
+          action={can("editBills") ? (
+            <Button variant="secondary" onClick={async () => {
+              if (!confirm(t("addInterestConfirm").replace("{amt}", money(interest.total)))) return;
+              await saveAdjustment(ctx, party, "interest", interest.total, td, `${shop.interestPctMonth}%/${t("month")}`, t("interest"));
+            }}>{t("addInterest")}</Button>
+          ) : undefined}
+        >
+          <Table>
+            <thead><tr><th>{t("billNo")}</th><th className="text-right">{t("due")}</th><th>{t("from")}</th><th className="text-right">{t("days")}</th><th className="text-right">{t("interest")}</th></tr></thead>
+            <tbody>{interest.lines.map((x) => <tr key={x.docId}><td>{x.no}</td><td className="text-right">{money(x.due)}</td><td>{fmtDate(x.fromDate)}</td><td className="text-right">{x.days}</td><td className="text-right">{money(x.interest)}</td></tr>)}</tbody>
+          </Table>
+          <p className="mt-2 text-xs text-slate-500">{t("interestHint").replace("{rate}", String(shop.interestPctMonth)).replace("{grace}", String(shop.interestGraceDays ?? 0))}</p>
+        </Card>
+      )}
 
       <Card className="no-print mb-4" title={`${t("due")} — ${t("billNo")}`}>
         {open.length === 0 ? <Empty>{t("noData")}</Empty> : <OpenTable docs={open} />}
@@ -129,6 +153,27 @@ function PartyView({ party }: { party: Party }) {
         </Card>
       )}
 
+      {adjustments.length > 0 && (
+        <Card className="no-print mt-4" title={t("adjustments")}>
+          <Table>
+            <tbody>
+              {adjustments.map((a) => (
+                <tr key={a.id}>
+                  <td>{fmtDate(a.date)}</td>
+                  <td>{t("adj_" + a.kind)}</td>
+                  <td>{[a.refNo, a.note].filter(Boolean).join(" · ")}</td>
+                  <td className="text-right">{money(a.amount)}</td>
+                  <td className="text-right">
+                    {can("editBills") && <button className="text-red-600 underline" onClick={async () => { if (confirm(`${t("delete")}?`)) await deleteAdjustment(ctx, a); }}>{t("delete")}</button>}
+                  </td>
+                </tr>
+              ))}
+            </tbody>
+          </Table>
+        </Card>
+      )}
+
+      {settle && <SettleModal party={party} balance={l.balance} onClose={() => setSettle(false)} />}
       {edit && <PartyForm type={party.type} party={party} onClose={() => setEdit(false)} />}
       {pay && <PaymentModal party={party} docs={open} onClose={() => setPay(false)} />}
     </>
@@ -176,6 +221,11 @@ function LedgerTable({ rows, opening }: { rows: LedgerRow[]; opening: number }) 
     payment: t("paid"),
     return: t("returns"),
     refund: t("refundCash"),
+    interest: t("adj_interest"),
+    discount: t("adj_discount"),
+    writeoff: t("adj_writeoff"),
+    scheme: t("adj_scheme"),
+    other: t("adj_other"),
   };
   return (
     <Table>
@@ -269,6 +319,54 @@ function PaymentModal({ party, docs, onClose }: { party: Party; docs: OpenDoc[];
         <Field label={t("notes")}><Input value={note} onChange={(e) => setNote(e.target.value)} /></Field>
         {err && <p className="text-sm text-red-600">{err}</p>}
         <Button onClick={save} disabled={amount <= 0}>{t("save")} · {money(amount)}</Button>
+      </div>
+    </Modal>
+  );
+}
+
+/** Close a farmer's account: take what he pays now and give the rest as discount or write it off. */
+function SettleModal({ party, balance, onClose }: { party: Party; balance: number; onClose: () => void }) {
+  const { t, ctx } = useApp();
+  const [paid, setPaid] = useState(0);
+  const [mode, setMode] = useState<PayMode>("cash");
+  const [kind, setKind] = useState<"discount" | "writeoff">("discount");
+  const [note, setNote] = useState("");
+  const [err, setErr] = useState("");
+  const rest = Math.round((balance - paid) * 100) / 100;
+  const save = async () => {
+    setErr("");
+    if (paid < 0 || paid > balance) return setErr(t("errAmount"));
+    try {
+      const d = today();
+      if (paid > 0) await savePayment(ctx, party, { date: d, amount: paid, mode, reference: "", chequeDate: "", note: t("settleAccount"), docIds: [] });
+      if (rest > 0) await saveAdjustment(ctx, party, kind, -rest, d, note || t("settleAccount"));
+      onClose();
+    } catch (e) {
+      setErr(t((e as Error).message));
+    }
+  };
+  return (
+    <Modal open onClose={onClose} title={`${t("settleAccount")} — ${party.name}`}>
+      <div className="grid gap-3">
+        <p className="text-sm">{t("balance")}: <b>{money(balance)}</b></p>
+        <div className="grid grid-cols-2 gap-3">
+          <Field label={t("amountReceived")}><NumInput autoFocus value={paid} onChange={setPaid} /></Field>
+          <Field label={t("mode")}>
+            <Select value={mode} onChange={(e) => setMode(e.target.value as PayMode)}>
+              {(["cash", "upi", "bank", "cheque"] as PayMode[]).map((m) => <option key={m} value={m}>{t(m)}</option>)}
+            </Select>
+          </Field>
+          <Field label={t("restAs")}>
+            <Select value={kind} onChange={(e) => setKind(e.target.value as "discount" | "writeoff")}>
+              <option value="discount">{t("adj_discount")}</option>
+              <option value="writeoff">{t("adj_writeoff")}</option>
+            </Select>
+          </Field>
+          <Field label={t("notes")}><Input value={note} onChange={(e) => setNote(e.target.value)} /></Field>
+        </div>
+        <p className="text-sm text-slate-600">{t("settleSummary").replace("{paid}", money(paid)).replace("{rest}", money(Math.max(rest, 0)))}</p>
+        {err && <p className="text-sm text-red-600">{err}</p>}
+        <Button onClick={save}>{t("save")}</Button>
       </div>
     </Modal>
   );

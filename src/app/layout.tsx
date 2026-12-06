@@ -1,7 +1,6 @@
 import type { Metadata, Viewport } from "next";
 import "./globals.css";
-import { AppProvider } from "@/components/AppProvider";
-import { Shell } from "@/components/Shell";
+import { Root } from "@/components/Root";
 
 export const metadata: Metadata = {
   title: "Krishi Shop",
@@ -20,9 +19,7 @@ export default function RootLayout({ children }: { children: React.ReactNode }) 
   return (
     <html lang="en" className="h-full antialiased">
       <body className="min-h-full">
-        <AppProvider>
-          <Shell>{children}</Shell>
-        </AppProvider>
+        <Root>{children}</Root>
       </body>
     </html>
   );

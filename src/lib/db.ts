@@ -18,6 +18,11 @@ import type {
   SyncFields,
   User,
   Device,
+  Adjustment,
+  Estimate,
+  PurchaseOrder,
+  Scheme,
+  PosCheck,
 } from "./types";
 
 // Local, offline-first database (IndexedDB). Every screen reads and writes
@@ -40,6 +45,11 @@ export class AgriDB extends Dexie {
   outbox!: Table<OutboxEntry, number>;
   settings!: Table<Setting, string>;
   devices!: Table<Device, string>;
+  adjustments!: Table<Adjustment, string>;
+  estimates!: Table<Estimate, string>;
+  purchaseOrders!: Table<PurchaseOrder, string>;
+  schemes!: Table<Scheme, string>;
+  posChecks!: Table<PosCheck, string>;
 
   constructor() {
     super("agri-shop");
@@ -62,6 +72,13 @@ export class AgriDB extends Dexie {
       settings: "key",
     });
     this.version(2).stores({ devices: "id, prefix" });
+    this.version(3).stores({
+      adjustments: "id, partyId, date, kind",
+      estimates: "id, no, date, partyId, status",
+      purchaseOrders: "id, no, date, supplierId, status",
+      schemes: "id, company, supplierId, to, status",
+      posChecks: "id, date, productId",
+    });
   }
 }
 
@@ -71,6 +88,7 @@ export const db = new AgriDB();
 export const SYNC_TABLES = [
   "shops", "products", "batches", "stockMoves", "parties", "sales", "purchases",
   "returns", "payments", "expenses", "dayClosings", "licences", "audit", "devices",
+  "adjustments", "estimates", "purchaseOrders", "schemes", "posChecks",
 ] as const;
 export type SyncTable = (typeof SYNC_TABLES)[number];
 

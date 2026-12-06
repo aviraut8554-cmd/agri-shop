@@ -5,7 +5,9 @@ import Link from "next/link";
 import { useLiveQuery } from "dexie-react-hooks";
 import { useApp } from "@/components/AppProvider";
 import { Badge, Card, Empty, PageTitle, Select, Stat, Table } from "@/components/ui";
-import { addDays, daysBetween, fmtDate, money } from "@/lib/calc";
+import { addDays, daysBetween, fmtDate, money, r2 } from "@/lib/calc";
+import { ExportBar } from "@/components/Export";
+import { ReminderButton } from "@/components/Reminder";
 import { db, today } from "@/lib/db";
 import { balances, openDocsAll } from "@/lib/ops";
 import type { Party } from "@/lib/types";
@@ -18,6 +20,7 @@ interface Row {
   buckets: [number, number, number, number]; // 0-30, 31-90, 91-180, 180+
   nextDue: string;
   dueWeek: number;
+  oldestDue: string;
 }
 
 async function load(type: "farmer" | "supplier"): Promise<Row[]> {
@@ -35,18 +38,22 @@ async function load(type: "farmer" | "supplier"): Promise<Row[]> {
     let oldest = 0;
     let nextDue = "";
     let dueWeek = 0;
+    let oldestDue = "";
     const week = addDays(td, 7);
     for (const d of docs) {
       const age = daysBetween(d.date, td);
       oldest = Math.max(oldest, age);
       buckets[age <= 30 ? 0 : age <= 90 ? 1 : age <= 180 ? 2 : 3] += d.due;
-      if (d.dueDate < td) overdue += d.due;
+      if (d.dueDate < td) {
+        overdue += d.due;
+        if (!oldestDue || d.dueDate < oldestDue) oldestDue = d.dueDate;
+      }
       else {
         if (!nextDue || d.dueDate < nextDue) nextDue = d.dueDate;
         if (d.dueDate <= week) dueWeek += d.due;
       }
     }
-    rows.push({ party: p, balance: b, overdue, oldestDays: oldest, buckets, nextDue, dueWeek });
+    rows.push({ party: p, balance: b, overdue, oldestDays: oldest, buckets, nextDue, dueWeek, oldestDue });
   }
   return rows;
 }
@@ -67,7 +74,17 @@ export default function DuesPage() {
   const sum = (f: (r: Row) => number) => (rows ?? []).reduce((s, r) => s + f(r), 0);
   return (
     <>
-      <PageTitle>{t("dues")}</PageTitle>
+      <PageTitle
+        action={
+          <ExportBar
+            targetId="dues-area"
+            fileName={`${tab}-dues-${today()}`}
+            sheets={() => ({ Dues: sorted.map((r) => ({ Name: r.party.name, Village: r.party.village, Phone: r.party.phone, "0-30": r2(r.buckets[0]), "31-90": r2(r.buckets[1]), "91-180": r2(r.buckets[2]), "180+": r2(r.buckets[3]), Overdue: r2(r.overdue), NextDue: r.nextDue, Balance: r2(r.balance) })) })}
+          />
+        }
+      >
+        {t("dues")}
+      </PageTitle>
       <div className="mb-4 flex gap-2">
         {(["farmer", "supplier"] as const).map((x) => (
           <button key={x} onClick={() => setTab(x)} className={`rounded-lg px-4 py-2 text-sm font-semibold ${tab === x ? "bg-emerald-700 text-white" : "bg-white border border-slate-300"}`}>
@@ -75,6 +92,7 @@ export default function DuesPage() {
           </button>
         ))}
       </div>
+      <div id="dues-area" className="bg-slate-50">
       <div className="mb-4 grid grid-cols-2 gap-3 sm:grid-cols-4">
         <Stat label={t("total")} value={money(sum((r) => r.balance))} />
         <Stat label={t("overdue")} value={money(sum((r) => r.overdue))} tone="red" />
@@ -118,6 +136,7 @@ export default function DuesPage() {
                   <td>
                     <Link href={`/party/?id=${r.party.id}`} className="font-medium text-emerald-800 underline">{r.party.name}</Link>
                     {r.overdue > 0 && <> <Badge tone="red">{t("overdue")} {money(r.overdue)}</Badge></>}
+                    {tab === "farmer" && <span className="ml-1 print:hidden" data-noprint><ReminderButton small party={r.party} due={r.balance} overdueSince={r.oldestDue} /></span>}
                   </td>
                   {tab === "farmer" && <td>{r.party.village}</td>}
                   {r.buckets.map((b, i) => <td key={i} className="text-right">{b ? money(b) : ""}</td>)}
@@ -129,6 +148,7 @@ export default function DuesPage() {
           </Table>
         )}
       </Card>
+      </div>
     </>
   );
 }

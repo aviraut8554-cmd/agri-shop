@@ -94,7 +94,10 @@ export function PartyForm({ type, party, onClose }: { type: PartyType; party: Pa
       openingBalance: 0,
       companies: "",
       notes: "",
-    },
+      address: "",
+      pin: "",
+      noInterest: 0 as 0 | 1,
+    } as Omit<Party, keyof import("@/lib/types").SyncFields>,
   );
   const set = <K extends keyof typeof f>(k: K, v: (typeof f)[K]) => setF({ ...f, [k]: v });
   const save = async () => {
@@ -116,6 +119,8 @@ export function PartyForm({ type, party, onClose }: { type: PartyType; party: Pa
         <Field label={t("localName")}><Input value={f.nameLocal} onChange={(e) => set("nameLocal", e.target.value)} /></Field>
         <Field label={t("phone")}><Input inputMode="tel" value={f.phone} onChange={(e) => set("phone", e.target.value)} /></Field>
         <Field label={t("village")}><Input value={f.village} onChange={(e) => set("village", e.target.value)} /></Field>
+        <Field label={t("address")}><Input value={f.address ?? ""} onChange={(e) => set("address", e.target.value)} /></Field>
+        <Field label={t("pinCode")}><Input inputMode="numeric" maxLength={6} value={f.pin ?? ""} onChange={(e) => set("pin", e.target.value.replace(/\D/g, ""))} /></Field>
         <Field label={t("gstin")}><Input value={f.gstin} onChange={(e) => set("gstin", e.target.value.toUpperCase())} /></Field>
         <Field label={t("state")}>
           <Select value={f.state} onChange={(e) => set("state", e.target.value)}>
@@ -130,6 +135,12 @@ export function PartyForm({ type, party, onClose }: { type: PartyType; party: Pa
         <Field label={t("openingBalance")}><NumInput value={f.openingBalance} onChange={(n) => set("openingBalance", n)} disabled={!!party && !can("editBills")} /></Field>
         {type === "supplier" && (
           <Field label={t("principalCompanies")} className="sm:col-span-2"><Input value={f.companies} onChange={(e) => set("companies", e.target.value)} /></Field>
+        )}
+        {type === "farmer" && (shop.interestPctMonth ?? 0) > 0 && (
+          <label className="flex items-center gap-2 text-sm sm:col-span-2">
+            <input type="checkbox" className="h-5 w-5" disabled={!can("prices")} checked={!!f.noInterest} onChange={(e) => set("noInterest", e.target.checked ? 1 : 0)} />
+            {t("noInterest")}
+          </label>
         )}
         <Field label={t("notes")} className="sm:col-span-2"><Textarea value={f.notes} onChange={(e) => set("notes", e.target.value)} /></Field>
       </div>

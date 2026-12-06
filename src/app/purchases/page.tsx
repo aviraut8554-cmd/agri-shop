@@ -1,6 +1,8 @@
 "use client";
 
-import { useMemo, useState } from "react";
+import { useEffect, useMemo, useState } from "react";
+import { useSearchParams } from "next/navigation";
+import { Suspended } from "@/components/Suspended";
 import Link from "next/link";
 import { useLiveQuery } from "dexie-react-hooks";
 import { useApp } from "@/components/AppProvider";
@@ -11,12 +13,27 @@ import { audit, db, nowIso, today } from "@/lib/db";
 import { allocatedTo, cancelPurchase } from "@/lib/ops";
 import type { Purchase, Return } from "@/lib/types";
 
-export default function PurchasesPage() {
+export default function Page() {
+  return (
+    <Suspended>
+      <PurchasesPage />
+    </Suspended>
+  );
+}
+
+function PurchasesPage() {
   const { t } = useApp();
+  const params = useSearchParams();
+  const openId = params.get("id");
+  const retFor = params.get("return") === "1";
   const [from, setFrom] = useState(addDays(today(), -30));
   const [to, setTo] = useState(today());
   const [q, setQ] = useState("");
   const [open, setOpen] = useState<Purchase | null>(null);
+  // Open a purchase from a link (purchase order, expiry return).
+  useEffect(() => {
+    if (openId) db.purchases.get(openId).then((p) => p && setOpen(p));
+  }, [openId]);
   const list = useLiveQuery(() => db.purchases.where("date").between(from, to, true, true).reverse().sortBy("date"), [from, to]);
   const rets = useLiveQuery(() => db.returns.where("kind").equals("purchase").toArray(), []);
   const filtered = useMemo(() => {
@@ -61,7 +78,7 @@ export default function PurchasesPage() {
           </Table>
         )}
       </Card>
-      {open && <PurchaseView p={open} onClose={() => setOpen(null)} />}
+      {open && <PurchaseView p={open} startReturn={retFor && open.id === openId} onClose={() => setOpen(null)} />}
     </>
   );
 }
@@ -90,9 +107,9 @@ function PendingCreditNotes({ rets }: { rets: Return[] }) {
   );
 }
 
-function PurchaseView({ p, onClose }: { p: Purchase; onClose: () => void }) {
+function PurchaseView({ p, onClose, startReturn }: { p: Purchase; onClose: () => void; startReturn?: boolean }) {
   const { t, ctx, can } = useApp();
-  const [ret, setRet] = useState(false);
+  const [ret, setRet] = useState(!!startReturn);
   const [err, setErr] = useState("");
   const paid = useLiveQuery(() => allocatedTo(p.id), [p.id]);
   return (

@@ -6,6 +6,7 @@ import { useRouter, useSearchParams } from "next/navigation";
 import { useLiveQuery } from "dexie-react-hooks";
 import { useApp } from "@/components/AppProvider";
 import { Suspended } from "@/components/Suspended";
+import { ExportBar } from "@/components/Export";
 import { BarChart, ORDINAL_BLUE, PartsBar, SERIES, ShareBar, shortMoney } from "@/components/charts";
 import { Card, Empty, Input, PageTitle, Table } from "@/components/ui";
 import { addDays, fmtDate, money } from "@/lib/calc";
@@ -66,7 +67,28 @@ function InsightsPage() {
 
   return (
     <>
-      <PageTitle>{t("insights")}</PageTitle>
+      <PageTitle
+        action={
+          data && (
+            <ExportBar
+              targetId="insights-area"
+              fileName={`insights-${range.from}-${range.to}`}
+              sheets={() => ({
+                KPIs: Object.entries(data.kpis).map(([k, v]) => ({ Measure: k, Value: v, Previous: data.prev[k as keyof typeof data.prev] })),
+                Trend: data.trend.map((x) => ({ Period: x.label, Sales: x.sales, Profit: x.profit, CreditGiven: x.credit, Recovered: x.recovered })),
+                Products: data.products.map((r) => ({ Product: r.label, Qty: r.qty, Sales: r.sales, Profit: r.profit })),
+                Companies: data.companies.map((r) => ({ Company: r.label, Sales: r.sales, Profit: r.profit })),
+                Farmers: data.farmers.map((r) => ({ Farmer: r.label, Bills: r.bills, Sales: r.sales, Profit: r.profit })),
+                Villages: data.villages.map((r) => ({ Village: r.label, Bills: r.bills, Sales: r.sales, Profit: r.profit })),
+                Staff: data.staff.map((r) => ({ Staff: r.label, Bills: r.bills, Sales: r.sales, Profit: r.profit })),
+                Suppliers: data.suppliers.map((r) => ({ Supplier: r.label, Bills: r.bills, Purchases: r.sales })),
+              })}
+            />
+          )
+        }
+      >
+        {t("insights")}
+      </PageTitle>
       <div className="mb-4 flex flex-wrap items-center gap-2">
         {PERIODS.map(([p, label]) => (
           <button
@@ -87,7 +109,9 @@ function InsightsPage() {
       {!data ? (
         <p className="text-slate-500">…</p>
       ) : (
-        <Body data={data} />
+        <div id="insights-area" className="bg-slate-50">
+          <Body data={data} />
+        </div>
       )}
     </>
   );

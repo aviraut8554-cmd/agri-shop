@@ -30,6 +30,11 @@ export interface Shop extends SyncFields {
   billFooter: string;
   paperSize: PaperSize;
   billLang: Lang;
+  pin?: string; // postal PIN code (e-invoice / e-way bill)
+  upiId?: string; // shown as QR on bills and in payment reminders
+  interestPctMonth?: number; // interest on overdue farmer credit, % per month (0 = off)
+  interestGraceDays?: number; // days after due date before interest starts
+  staffCanPurchase?: 0 | 1; // billing staff may enter purchases (default yes)
 }
 
 export interface User extends SyncFields {
@@ -105,6 +110,9 @@ export interface Party extends SyncFields {
   openingBalance: number; // + = they owe us (farmer) / we owe them (supplier)
   companies: string; // supplier: principal certificate companies
   notes: string;
+  address?: string;
+  pin?: string;
+  noInterest?: 0 | 1; // farmer: never charge interest
 }
 
 export interface LineItem {
@@ -238,4 +246,87 @@ export interface Setting {
 export interface Device extends SyncFields {
   name: string;
   prefix: string;
+}
+
+/** Manual change to a party balance: interest charged, discount / write-off
+ * given at settlement, or a company scheme credit note. amount > 0 raises the
+ * balance (farmer owes more / we owe supplier more); < 0 lowers it. */
+export interface Adjustment extends SyncFields {
+  partyId: string;
+  date: string;
+  amount: number;
+  kind: "interest" | "discount" | "writeoff" | "scheme" | "other";
+  refNo: string;
+  note: string;
+}
+
+export interface Estimate extends SyncFields {
+  no: string;
+  date: string;
+  validTill: string;
+  partyId: string;
+  partyName: string;
+  partyState: string;
+  items: LineItem[];
+  taxable: number;
+  tax: number;
+  interState: 0 | 1;
+  roundOff: number;
+  total: number;
+  status: "open" | "converted" | "cancelled";
+  saleId: string;
+  note: string;
+}
+
+export interface OrderLine {
+  productId: string;
+  name: string;
+  unit: string;
+  qty: number;
+  rate: number; // expected purchase rate, excl. GST
+}
+
+export interface PurchaseOrder extends SyncFields {
+  no: string;
+  date: string;
+  supplierId: string;
+  supplierName: string;
+  items: OrderLine[];
+  total: number;
+  status: "open" | "received" | "cancelled";
+  purchaseId: string;
+  note: string;
+}
+
+export interface SchemeSlab {
+  min: number; // target reached (rupees or units)
+  rate: number;
+  kind: "pct" | "perUnit" | "fixed";
+}
+
+/** A company scheme: buy above a target in a period, earn a rebate. */
+export interface Scheme extends SyncFields {
+  name: string;
+  company: string;
+  supplierId: string; // who issues the credit note
+  from: string;
+  to: string;
+  basis: "value" | "qty";
+  category: "" | Category;
+  slabs: SchemeSlab[];
+  status: "running" | "claimed" | "settled" | "lost";
+  claimDate: string;
+  claimAmount: number;
+  settledAmount: number;
+  creditNoteNo: string;
+  note: string;
+}
+
+/** Stock shown on the fertilizer PoS (iFMS) machine on a date. */
+export interface PosCheck extends SyncFields {
+  date: string;
+  productId: string;
+  posQty: number;
+  bookQty: number;
+  note: string;
 }

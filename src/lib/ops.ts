@@ -1,6 +1,7 @@
 import { audit, db, getSetting, nowIso, setSetting, stamp, today, uid } from "./db";
 import { addDays, fy, r2, totals } from "./calc";
 import type {
+  Adjustment,
   Allocation,
   Batch,
   LineItem,
@@ -483,6 +484,7 @@ export async function openDocs(party: Party): Promise<OpenDoc[]> {
     sales: party.type === "farmer" ? await db.sales.where("partyId").equals(party.id).toArray() : [],
     purchases: party.type === "supplier" ? await db.purchases.where("supplierId").equals(party.id).toArray() : [],
     returns: await db.returns.where("partyId").equals(party.id).toArray(),
+    adjustments: await db.adjustments.where("partyId").equals(party.id).toArray(),
   });
 }
 
@@ -491,29 +493,32 @@ interface PartyData {
   sales: Sale[];
   purchases: Purchase[];
   returns: Return[];
+  adjustments: Adjustment[];
 }
 
 /** Bill-wise dues for every party of a type, loading each table once (Dues screen). */
 export async function openDocsAll(type: "farmer" | "supplier"): Promise<Map<string, OpenDoc[]>> {
-  const [parties, payments, sales, purchases, returns] = await Promise.all([
+  const [parties, payments, sales, purchases, returns, adjustments] = await Promise.all([
     db.parties.where("type").equals(type).toArray(),
     db.payments.toArray(),
     type === "farmer" ? db.sales.toArray() : Promise.resolve([] as Sale[]),
     type === "supplier" ? db.purchases.toArray() : Promise.resolve([] as Purchase[]),
     db.returns.toArray(),
+    db.adjustments.toArray(),
   ]);
   const by = new Map<string, PartyData>();
   const get = (id: string) => {
     let d = by.get(id);
-    if (!d) by.set(id, (d = { payments: [], sales: [], purchases: [], returns: [] }));
+    if (!d) by.set(id, (d = { payments: [], sales: [], purchases: [], returns: [], adjustments: [] }));
     return d;
   };
   for (const x of payments) get(x.partyId).payments.push(x);
   for (const x of sales) if (x.partyId) get(x.partyId).sales.push(x);
   for (const x of purchases) get(x.supplierId).purchases.push(x);
   for (const x of returns) get(x.partyId).returns.push(x);
+  for (const x of adjustments) get(x.partyId).adjustments.push(x);
   const out = new Map<string, OpenDoc[]>();
-  for (const p of parties) out.set(p.id, openDocsFrom(p, by.get(p.id) ?? { payments: [], sales: [], purchases: [], returns: [] }));
+  for (const p of parties) out.set(p.id, openDocsFrom(p, by.get(p.id) ?? { payments: [], sales: [], purchases: [], returns: [], adjustments: [] }));
   return out;
 }
 
@@ -554,6 +559,12 @@ function openDocsFrom(party: Party, data: PartyData): OpenDoc[] {
       if (p.status !== "active") continue;
       docs.push({ docId: p.id, no: p.billNo, date: p.date, dueDate: p.dueDate || p.date, amount: p.total, paid: 0, due: 0 });
     }
+  }
+  // Interest and other charges are bills of their own; discounts and credits settle bills.
+  for (const a of data.adjustments ?? []) {
+    if (a.deleted) continue;
+    if (a.amount > 0) docs.push({ docId: a.id, no: a.refNo || a.kind, date: a.date, dueDate: a.date, amount: a.amount, paid: 0, due: 0 });
+    else pool += -a.amount;
   }
   docs.sort((a, b) => a.date.localeCompare(b.date) || (a.no === "Opening" ? -1 : 0));
   for (const d of docs) {
@@ -637,6 +648,10 @@ export async function ledger(party: Party): Promise<{ rows: LedgerRow[]; balance
     rows.push({ date: r.date, kind: "return", ref: r.refNo, debit: 0, credit: r.total, id: r.id });
     if (r.settle === "cash") rows.push({ date: r.date, kind: "refund", ref: r.refNo, debit: r.total, credit: 0, id: r.id + ":c" });
   }
+  for (const a of await db.adjustments.where("partyId").equals(party.id).toArray()) {
+    if (a.deleted) continue;
+    rows.push({ date: a.date, kind: a.kind, ref: [a.refNo, a.note].filter(Boolean).join(" · "), debit: Math.max(a.amount, 0), credit: Math.max(-a.amount, 0), id: a.id });
+  }
   rows.sort((a, b) => (a.kind === "opening" ? -1 : b.kind === "opening" ? 1 : a.date.localeCompare(b.date)));
   let bal = 0;
   const out = rows.map((r) => {
@@ -671,6 +686,9 @@ export async function balances(type: "farmer" | "supplier"): Promise<Map<string,
   await db.returns.each((r) => {
     if (r.deleted) return;
     if (r.settle === "credit") add(r.partyId, -r.total);
+  });
+  await db.adjustments.each((a) => {
+    if (!a.deleted) add(a.partyId, a.amount);
   });
   return m;
 }

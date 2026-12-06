@@ -7,10 +7,17 @@ import { translate } from "@/lib/i18n";
 import type { Return, Sale } from "@/lib/types";
 import { useApp } from "./AppProvider";
 import { cx } from "./ui";
+import { upiUri } from "@/lib/ops2";
 
 /** Tax invoice for a sale, or a credit note when `ret` (a sales return) is given. */
-export function Invoice({ sale, ret }: { sale: Sale; ret?: Return }) {
+export function Invoice({ sale, ret, estimate }: { sale: Sale; ret?: Return; estimate?: { validTill: string; note: string } }) {
   const { shop } = useApp();
+  const qrAmount = !ret && !estimate && shop.upiId && sale.status === "active" ? sale.credit : 0;
+  const qr = useLiveQuery(async () => {
+    if (!qrAmount || !shop.upiId) return "";
+    const QR = (await import("qrcode")).default;
+    return QR.toDataURL(upiUri(shop.upiId, shop.name, qrAmount, sale.billNo), { width: 160, margin: 0 });
+  }, [qrAmount, shop.upiId, sale.billNo]);
   const t = (k: string) => translate(shop.billLang || "en", k);
   const licences = useLiveQuery(() => db.licences.toArray(), []);
   const party = useLiveQuery(async () => (sale.partyId ? (await db.parties.get(sale.partyId)) ?? null : null), [sale.partyId]);
@@ -30,13 +37,14 @@ export function Invoice({ sale, ret }: { sale: Sale; ret?: Return }) {
           </div>
         )}
         <div className="mt-1 border-y border-black py-0.5 font-bold">
-          {ret ? t("creditNote") : t("invoice")} {!ret && sale.status === "cancelled" && `— ${t("cancelled").toUpperCase()}`}
+          {estimate ? t("estimate") : ret ? t("creditNote") : t("invoice")} {!ret && !estimate && sale.status === "cancelled" && `— ${t("cancelled").toUpperCase()}`}
         </div>
       </div>
       <div className="mt-1 flex justify-between">
-        <span>{ret ? t("creditNote") : t("billNo")}: <b>{ret ? ret.creditNoteNo : sale.billNo}</b></span>
+        <span>{estimate ? t("estimateNo") : ret ? t("creditNote") : t("billNo")}: <b>{ret ? ret.creditNoteNo : sale.billNo}</b></span>
         <span>{fmtDate(ret ? ret.date : sale.date)}</span>
       </div>
+      {estimate?.validTill && <div>{t("validTill")}: {fmtDate(estimate.validTill)}</div>}
       {ret && <div>{t("against")}: {sale.billNo} ({fmtDate(sale.date)})</div>}
       <div>
         {sale.partyId ? sale.partyName : t("walkIn")}
@@ -87,7 +95,14 @@ export function Invoice({ sale, ret }: { sale: Sale; ret?: Return }) {
           ))}
         </tbody>
       </table>
-      {ret ? (
+      {estimate ? (
+        <div className="mt-1 border-t border-black pt-1">
+          <div className="flex justify-between"><span>{t("roundOff")}</span><span>{sale.roundOff.toFixed(2)}</span></div>
+          <div className="flex justify-between text-[1.3em] font-bold"><span>{t("netTotal")}</span><span>{money(sale.total)}</span></div>
+          {estimate.note && <div className="mt-1">{estimate.note}</div>}
+          <div className="mt-1 text-[0.85em]">{t("estimateFooter")}</div>
+        </div>
+      ) : ret ? (
         <div className="mt-1 border-t border-black pt-1">
           <div className="flex justify-between text-[1.3em] font-bold"><span>{t("total")}</span><span>{money(ret.total)}</span></div>
           <div>{ret.settle === "cash" ? t("refundCash") : t("adjustKhata")}</div>
@@ -105,6 +120,12 @@ export function Invoice({ sale, ret }: { sale: Sale; ret?: Return }) {
           </div>
         )}
       </div>
+      )}
+      {qr && (
+        <div className="mt-2 flex items-center justify-center gap-2 text-[0.85em]">
+          <img src={qr} alt="UPI" width={80} height={80} />
+          <div>{t("scanToPay")}<div className="font-bold">{money(qrAmount)}</div><div>{shop.upiId}</div></div>
+        </div>
       )}
       {shop.billFooter && <div className="mt-2 text-center text-[0.85em]">{shop.billFooter}</div>}
     </div>

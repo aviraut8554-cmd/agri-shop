@@ -3,30 +3,36 @@
 import Link from "next/link";
 import { usePathname, useRouter } from "next/navigation";
 import { useEffect, useState, type ReactNode } from "react";
-import { useApp } from "./AppProvider";
+import { useApp, type Perm } from "./AppProvider";
 import { cx } from "./ui";
 import { Bell } from "./Bell";
+import { accessInfo } from "@/lib/cloud";
 import type { Lang } from "@/lib/types";
 
-const NAV: { href: string; key: string; icon: string }[] = [
+const NAV: { href: string; key: string; icon: string; perm?: Perm; admin?: boolean }[] = [
   { href: "/", key: "dashboard", icon: "▦" },
   { href: "/billing/", key: "billing", icon: "＋" },
   { href: "/sales/", key: "sales", icon: "🧾" },
-  { href: "/purchase/", key: "purchase", icon: "⇩" },
-  { href: "/purchases/", key: "purchases", icon: "📦" },
+  { href: "/estimates/", key: "estimates", icon: "📝" },
+  { href: "/purchase/", key: "purchase", icon: "⇩", perm: "purchase" },
+  { href: "/purchases/", key: "purchases", icon: "📦", perm: "purchase" },
+  { href: "/orders/", key: "orders", icon: "🛒", perm: "purchase" },
   { href: "/farmers/", key: "farmers", icon: "👨‍🌾" },
   { href: "/suppliers/", key: "suppliers", icon: "🏭" },
   { href: "/dues/", key: "dues", icon: "⏰" },
   { href: "/products/", key: "products", icon: "🌱" },
   { href: "/stock/", key: "stock", icon: "📊" },
+  { href: "/compliance/", key: "compliance", icon: "📋" },
+  { href: "/schemes/", key: "schemes", icon: "🎯", perm: "seeCost" },
   { href: "/cashbook/", key: "cashbook", icon: "₹" },
-  { href: "/insights/", key: "insights", icon: "💡" },
+  { href: "/insights/", key: "insights", icon: "💡", perm: "seeCost" },
   { href: "/reports/", key: "reports", icon: "📈" },
   { href: "/settings/", key: "settings", icon: "⚙" },
+  { href: "/admin/", key: "admin", icon: "🛡", admin: true },
 ];
 
 export function Shell({ children }: { children: ReactNode }) {
-  const { t, shop, user, logout, lang, setLang, online, sync, runSync } = useApp();
+  const { t, shop, user, logout, lang, setLang, online, sync, runSync, can, isAdmin, member } = useApp();
   const path = usePathname();
   const [open, setOpen] = useState(false);
   const router = useRouter();
@@ -44,7 +50,7 @@ export function Shell({ children }: { children: ReactNode }) {
   const active = (href: string) => (href === "/" ? path === "/" : path.startsWith(href));
   const nav = (
     <nav className="flex flex-col gap-0.5 p-2">
-      {NAV.map((n) => (
+      {NAV.filter((n) => (!n.perm || can(n.perm)) && (!n.admin || isAdmin)).map((n) => (
         <Link
           key={n.href}
           href={n.href}
@@ -113,6 +119,14 @@ export function Shell({ children }: { children: ReactNode }) {
             <span className="hidden sm:inline">{user.name} </span>⇄
           </button>
         </header>
+        {(() => {
+          const a = accessInfo(member);
+          return a.daysLeft !== null && a.daysLeft <= 7 && member.role === "owner" ? (
+            <div className="no-print bg-amber-100 px-4 py-2 text-center text-sm text-amber-900">
+              {t("planEndsSoon").replace("{n}", String(a.daysLeft)).replace("{date}", a.endsOn)}
+            </div>
+          ) : null;
+        })()}
         <main className="mx-auto w-full max-w-6xl flex-1 p-3 sm:p-5">{children}</main>
       </div>
     </div>

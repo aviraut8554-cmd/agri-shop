@@ -28,6 +28,30 @@ export interface Membership {
   discountLimitPct: number;
   userId: string;
   active: boolean;
+  plan: string;
+  trialEndsAt: string;
+  paidUntil: string;
+  supportAccess: boolean;
+  contactNote: string;
+}
+
+/** Last day the shop can be used ("" = no end), and whether it is usable now. */
+export function accessInfo(m: Membership): { endsOn: string; usable: boolean; daysLeft: number | null } {
+  const plan = m.plan || "trial";
+  const end = plan === "trial" ? (m.trialEndsAt || "").slice(0, 10) : m.paidUntil || "";
+  const td = new Date().toISOString().slice(0, 10);
+  const daysLeft = end ? Math.round((Date.parse(end) - Date.parse(td)) / 86400000) : null;
+  return { endsOn: end, usable: m.active !== false && (daysLeft === null || daysLeft >= 0), daysLeft };
+}
+
+export async function amIPlatformAdmin(): Promise<boolean> {
+  const { data, error } = await supa().rpc("is_platform_admin");
+  return !error && data === true;
+}
+
+export async function setSupportAccess(shopId: string, on: boolean) {
+  const { error } = await supa().from("shops").update({ support_access: on }).eq("id", shopId);
+  if (error) throw error;
 }
 
 const MEMBER_KEY = "cloudMember";
@@ -45,11 +69,11 @@ export async function myMemberships(): Promise<Membership[]> {
   if (!u.user) return [];
   const { data, error } = await supa()
     .from("shop_members")
-    .select("shop_id, role, display_name, email, discount_limit_pct, user_id, shops(name, active)")
+    .select("shop_id, role, display_name, email, discount_limit_pct, user_id, shops(name, active, plan, trial_ends_at, paid_until, support_access, contact_note)")
     .eq("user_id", u.user.id);
   if (error) throw error;
   return (data ?? []).map((r) => {
-    const shop = (Array.isArray(r.shops) ? r.shops[0] : r.shops) as { name: string; active: boolean } | null;
+    const shop = (Array.isArray(r.shops) ? r.shops[0] : r.shops) as { name: string; active: boolean; plan: string; trial_ends_at: string; paid_until: string | null; support_access: boolean; contact_note: string } | null;
     return {
       shopId: r.shop_id,
       shopName: shop?.name ?? "",
@@ -59,6 +83,11 @@ export async function myMemberships(): Promise<Membership[]> {
       discountLimitPct: Number(r.discount_limit_pct),
       userId: r.user_id,
       active: shop?.active ?? true,
+      plan: shop?.plan ?? "trial",
+      trialEndsAt: shop?.trial_ends_at ?? "",
+      paidUntil: shop?.paid_until ?? "",
+      supportAccess: !!shop?.support_access,
+      contactNote: shop?.contact_note ?? "",
     };
   });
 }
@@ -127,7 +156,9 @@ async function push(shopId: string): Promise<number> {
   return sent;
 }
 
-function isRefusal(e: { code?: string }) {
+function isRefusal(e: { code?: string; message?: string }) {
+  // An ended subscription refuses every write: keep local changes and retry later.
+  if (/subscription has ended/i.test(e.message ?? "")) return false;
   return e.code === "P0001" || e.code === "42501";
 }
 
