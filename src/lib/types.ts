@@ -35,7 +35,12 @@ export interface Shop extends SyncFields {
   interestPctMonth?: number; // interest on overdue farmer credit, % per month (0 = off)
   interestGraceDays?: number; // days after due date before interest starts
   staffCanPurchase?: 0 | 1; // billing staff may enter purchases (default yes)
+  features?: Partial<Record<Feature, 0 | 1>>; // optional parts of the app (missing = on)
 }
+
+/** Optional parts of the app the owner can switch off to keep screens simple. */
+export type Feature = "estimates" | "orders" | "schemes" | "interest" | "compliance" | "insights";
+export const FEATURES: Feature[] = ["estimates", "orders", "schemes", "interest", "compliance", "insights"];
 
 export interface User extends SyncFields {
   name: string;

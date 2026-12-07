@@ -1,10 +1,13 @@
 import type { Perm } from "./AppProvider";
+import type { Feature } from "@/lib/types";
 
 export interface NavItem {
   href: string;
   key: string; // label key
   perm?: Perm;
   admin?: boolean;
+  feature?: Feature; // hidden when the owner switches this part off
+  notStaff?: boolean; // billing staff do not see it
 }
 
 export interface Section {
@@ -26,7 +29,7 @@ export const SECTIONS: Section[] = [
     items: [
       { href: "/billing/", key: "billing" },
       { href: "/sales/", key: "tabBills" },
-      { href: "/estimates/", key: "estimates" },
+      { href: "/estimates/", key: "estimates", feature: "estimates" },
     ],
   },
   {
@@ -36,7 +39,7 @@ export const SECTIONS: Section[] = [
     items: [
       { href: "/farmers/", key: "farmers" },
       { href: "/dues/", key: "dues" },
-      { href: "/suppliers/", key: "suppliers" },
+      { href: "/suppliers/", key: "suppliers", notStaff: true },
     ],
     also: ["/party/"],
   },
@@ -49,7 +52,7 @@ export const SECTIONS: Section[] = [
       { href: "/stock/", key: "stock" },
       { href: "/purchase/", key: "purchase", perm: "purchase" },
       { href: "/purchases/", key: "purchases", perm: "purchase" },
-      { href: "/orders/", key: "orders", perm: "purchase" },
+      { href: "/orders/", key: "orders", perm: "purchase", feature: "orders" },
     ],
   },
   {
@@ -57,9 +60,9 @@ export const SECTIONS: Section[] = [
     key: "sec_accounts",
     icon: "📊",
     items: [
-      { href: "/cashbook/", key: "cashbook" },
-      { href: "/reports/", key: "reports" },
-      { href: "/insights/", key: "insights", perm: "seeCost" },
+      { href: "/cashbook/", key: "cashbook", notStaff: true },
+      { href: "/reports/", key: "reports", notStaff: true },
+      { href: "/insights/", key: "insights", perm: "seeCost", feature: "insights" },
     ],
   },
   {
@@ -67,8 +70,8 @@ export const SECTIONS: Section[] = [
     key: "sec_more",
     icon: "⚙",
     items: [
-      { href: "/compliance/", key: "compliance" },
-      { href: "/schemes/", key: "schemes", perm: "seeCost" },
+      { href: "/compliance/", key: "compliance", feature: "compliance", notStaff: true },
+      { href: "/schemes/", key: "schemes", perm: "seeCost", feature: "schemes" },
       { href: "/settings/", key: "settings" },
       { href: "/admin/", key: "admin", admin: true },
     ],

@@ -79,7 +79,7 @@ export function PartiesList({ type }: { type: PartyType }) {
 }
 
 export function PartyForm({ type, party, onClose }: { type: PartyType; party: Party | null; onClose: () => void }) {
-  const { t, ctx, shop, can } = useApp();
+  const { t, ctx, shop, can, has } = useApp();
   const [f, setF] = useState(
     party ?? {
       type,
@@ -136,7 +136,7 @@ export function PartyForm({ type, party, onClose }: { type: PartyType; party: Pa
         {type === "supplier" && (
           <Field label={t("principalCompanies")} className="sm:col-span-2"><Input value={f.companies} onChange={(e) => set("companies", e.target.value)} /></Field>
         )}
-        {type === "farmer" && (shop.interestPctMonth ?? 0) > 0 && (
+        {type === "farmer" && has("interest") && (shop.interestPctMonth ?? 0) > 0 && (
           <label className="flex items-center gap-2 text-sm sm:col-span-2">
             <input type="checkbox" className="h-5 w-5" disabled={!can("prices")} checked={!!f.noInterest} onChange={(e) => set("noInterest", e.target.checked ? 1 : 0)} />
             {t("noInterest")}

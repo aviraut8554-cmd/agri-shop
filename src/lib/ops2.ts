@@ -186,7 +186,7 @@ export interface InterestLine {
 
 /** Interest not yet charged on a farmer's overdue bills (simple interest, % per month). */
 export async function pendingInterest(shop: Shop, party: Party, docs?: OpenDoc[]): Promise<{ lines: InterestLine[]; total: number; chargedUpTo: string }> {
-  const rate = shop.interestPctMonth ?? 0;
+  const rate = shop.features?.interest === 0 ? 0 : (shop.interestPctMonth ?? 0);
   if (!rate || party.type !== "farmer" || party.noInterest) return { lines: [], total: 0, chargedUpTo: "" };
   const list = docs ?? (await openDocs(party));
   const charged = (await db.adjustments.where("partyId").equals(party.id).toArray()).filter((a) => !a.deleted && a.kind === "interest");

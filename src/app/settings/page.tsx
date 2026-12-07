@@ -11,7 +11,8 @@ import { Badge, Button, Card, Field, Input, NumInput, PageTitle, Select, Table, 
 import { INDIAN_STATES, fmtDate } from "@/lib/calc";
 import { audit, db, getSetting, nowIso, setSetting, stamp } from "@/lib/db";
 import { addOpeningStock } from "@/lib/ops";
-import type { Category, Lang, Licence, PaperSize, Role, Shop } from "@/lib/types";
+import type { Category, Lang, Licence, PaperSize, Role, Shop, Feature } from "@/lib/types";
+import { FEATURES } from "@/lib/types";
 
 export default function SettingsPage() {
   const { t, can } = useApp();
@@ -30,6 +31,7 @@ export default function SettingsPage() {
       <div className="grid gap-4 lg:grid-cols-2">
         <ShopCard />
         <div className="flex flex-col gap-4">
+          <FeaturesCard />
           <DeviceCard />
           <LicenceCard />
         </div>
@@ -45,7 +47,7 @@ export default function SettingsPage() {
 }
 
 function ShopCard() {
-  const { t, shop, ctx } = useApp();
+  const { has, t, shop, ctx } = useApp();
   const [f, setF] = useState<Shop>(shop);
   const [saved, setSaved] = useState(false);
   const set = <K extends keyof Shop>(k: K, v: Shop[K]) => {
@@ -81,8 +83,12 @@ function ShopCard() {
         <Field label={t("pinCode")}><Input inputMode="numeric" maxLength={6} value={f.pin ?? ""} onChange={(e) => set("pin", e.target.value.replace(/\D/g, ""))} /></Field>
         <Field label={t("upiId")}><Input placeholder="name@bank" value={f.upiId ?? ""} onChange={(e) => set("upiId", e.target.value.trim())} /></Field>
         <Field label={t("billFooter")} className="sm:col-span-2"><Textarea value={f.billFooter} onChange={(e) => set("billFooter", e.target.value)} /></Field>
-        <Field label={t("interestPctMonth")}><NumInput value={f.interestPctMonth ?? 0} onChange={(n) => set("interestPctMonth", Math.max(0, Math.min(5, n)))} /></Field>
-        <Field label={t("interestGraceDays")}><NumInput value={f.interestGraceDays ?? 0} onChange={(n) => set("interestGraceDays", Math.max(0, Math.round(n)))} /></Field>
+        {has("interest") && (
+          <>
+            <Field label={t("interestPctMonth")}><NumInput value={f.interestPctMonth ?? 0} onChange={(n) => set("interestPctMonth", Math.max(0, Math.min(5, n)))} /></Field>
+            <Field label={t("interestGraceDays")}><NumInput value={f.interestGraceDays ?? 0} onChange={(n) => set("interestGraceDays", Math.max(0, Math.round(n)))} /></Field>
+          </>
+        )}
         <label className="flex items-center gap-2 text-sm sm:col-span-2">
           <input type="checkbox" className="h-5 w-5" checked={f.staffCanPurchase !== 0} onChange={(e) => set("staffCanPurchase", e.target.checked ? 1 : 0)} />
           {t("staffCanPurchase")}
@@ -92,7 +98,9 @@ function ShopCard() {
       <div className="mt-3 flex items-center gap-3">
         <Button
           onClick={async () => {
-            await db.shops.put({ ...f, updatedAt: nowIso() });
+            // Keep the feature switches as they are now (they are saved by their own card).
+            const cur = await db.shops.get(f.id);
+            await db.shops.put({ ...f, features: cur?.features ?? f.features, updatedAt: nowIso() });
             await audit(ctx.shopId, ctx.user, "shops", f.id, "update", "profile");
             setSaved(true);
           }}
@@ -532,6 +540,30 @@ function PlanCard() {
         <span>{t("supportAccess")}<span className="block text-xs text-slate-500">{t("supportAccessHint")}</span></span>
       </label>
       {msg && <p className="mt-2 text-sm text-red-600">{msg}</p>}
+    </Card>
+  );
+}
+
+function FeaturesCard() {
+  const { t, shop, ctx, has } = useApp();
+  const toggle = async (f: Feature, on: boolean) => {
+    await db.shops.update(shop.id, { features: { ...(shop.features ?? {}), [f]: on ? 1 : 0 }, updatedAt: nowIso() });
+    await audit(ctx.shopId, ctx.user, "shops", shop.id, "update", `feature ${f} ${on ? "on" : "off"}`);
+  };
+  return (
+    <Card title={t("featuresTitle")}>
+      <p className="mb-3 text-sm text-slate-600">{t("featuresHint")}</p>
+      <div className="flex flex-col gap-3">
+        {FEATURES.map((f) => (
+          <label key={f} className="flex items-start gap-3 text-sm">
+            <input type="checkbox" className="mt-0.5 h-5 w-5 shrink-0" checked={has(f)} onChange={(e) => toggle(f, e.target.checked)} />
+            <span>
+              <span className="font-semibold">{t("feat_" + f)}</span>
+              <span className="block text-xs text-slate-500">{t("featHint_" + f)}</span>
+            </span>
+          </label>
+        ))}
+      </div>
     </Card>
   );
 }

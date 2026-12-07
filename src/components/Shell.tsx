@@ -11,7 +11,7 @@ import { accessInfo } from "@/lib/cloud";
 import type { Lang } from "@/lib/types";
 
 export function Shell({ children }: { children: ReactNode }) {
-  const { t, shop, user, logout, lang, setLang, online, sync, runSync, can, isAdmin, member } = useApp();
+  const { t, shop, user, logout, lang, setLang, online, sync, runSync, can, has, isAdmin, member } = useApp();
   const path = usePathname() || "/";
   const [more, setMore] = useState(false);
   const router = useRouter();
@@ -27,7 +27,8 @@ export function Shell({ children }: { children: ReactNode }) {
     return () => window.removeEventListener("keydown", onKey);
   }, [router]);
 
-  const allowed = (i: NavItem) => (!i.perm || can(i.perm)) && (!i.admin || isAdmin);
+  const allowed = (i: NavItem) =>
+    (!i.perm || can(i.perm)) && (!i.admin || isAdmin) && (!i.feature || has(i.feature)) && !(i.notStaff && member.role === "staff");
   const sections = SECTIONS.map((s) => ({ ...s, items: s.items.filter(allowed) })).filter((s) => s.items.length);
   const current = sectionOf(path);
   const tabs = sections.find((s) => s.id === current.id)?.items ?? [];

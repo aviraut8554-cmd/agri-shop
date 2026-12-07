@@ -5,7 +5,7 @@ import { useLiveQuery } from "dexie-react-hooks";
 import type { Session } from "@supabase/supabase-js";
 import { SHOP_ID_KEY, db, getSetting, setSetting, stamp } from "@/lib/db";
 import { translate } from "@/lib/i18n";
-import type { Lang, Role, Shop, User } from "@/lib/types";
+import type { Lang, Role, Shop, User, Feature } from "@/lib/types";
 import { INDIAN_STATES } from "@/lib/calc";
 import {
   cachedMember, clearLocalShopData, createCloudShop, myMemberships, pendingCount,
@@ -30,6 +30,7 @@ interface AppCtx {
   t: (k: string) => string;
   ctx: { shopId: string; user: string };
   can: (action: Perm) => boolean;
+  has: (f: Feature) => boolean;
   isAdmin: boolean;
   logout: () => void;
   online: boolean;
@@ -234,6 +235,7 @@ export function AppProvider({ children }: { children: ReactNode }) {
       t,
       ctx: { shopId: shop.id, user: member.displayName },
       can: (a) => PERMS[member.role].includes(a) && !(a === "purchase" && member.role === "staff" && shop.staffCanPurchase === 0),
+      has: (f) => shop.features?.[f] !== 0,
       isAdmin,
       logout,
       online,
@@ -262,6 +264,8 @@ function defaultShop(id: string, name: string, owner: string, lang: Lang, state:
       billFooter: "Goods once sold will be taken back only as per rules. Use as per label.",
       paperSize: "80mm" as const,
       billLang: lang,
+      // A new shop starts simple; the owner switches more on in Settings.
+      features: { estimates: 0, orders: 0, schemes: 0, interest: 0, insights: 1, compliance: 1 },
     }),
     id,
   };

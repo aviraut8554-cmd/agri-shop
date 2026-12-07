@@ -4,6 +4,8 @@ import { useMemo, useState } from "react";
 import Link from "next/link";
 import { useLiveQuery } from "dexie-react-hooks";
 import { useApp } from "@/components/AppProvider";
+import { useSearchParams } from "next/navigation";
+import { Suspended } from "@/components/Suspended";
 import { Badge, Card, Empty, PageTitle, Select, Stat, Table } from "@/components/ui";
 import { addDays, daysBetween, fmtDate, money, r2 } from "@/lib/calc";
 import { ExportBar } from "@/components/Export";
@@ -58,9 +60,20 @@ async function load(type: "farmer" | "supplier"): Promise<Row[]> {
   return rows;
 }
 
-export default function DuesPage() {
-  const { t } = useApp();
-  const [tab, setTab] = useState<"farmer" | "supplier">("farmer");
+export default function Page() {
+  return (
+    <Suspended>
+      <DuesPage />
+    </Suspended>
+  );
+}
+
+function DuesPage() {
+  const { t, member } = useApp();
+  const fromLink = useSearchParams().get("tab") === "supplier" ? "supplier" : "farmer";
+  const [tabSel, setTab] = useState<"farmer" | "supplier">(fromLink);
+  // Billing staff work with farmers only.
+  const tab = member.role === "staff" ? "farmer" : tabSel;
   const [sort, setSort] = useState<"amount" | "age" | "village" | "due">("amount");
   const rows = useLiveQuery(() => load(tab), [tab]);
   const sorted = useMemo(() => {
@@ -85,7 +98,7 @@ export default function DuesPage() {
       >
         {t("dues")}
       </PageTitle>
-      <div className="mb-4 flex gap-2">
+      <div className={`mb-4 flex gap-2 ${member.role === "staff" ? "hidden" : ""}`}>
         {(["farmer", "supplier"] as const).map((x) => (
           <button key={x} onClick={() => setTab(x)} className={`rounded-lg px-4 py-2 text-sm font-semibold ${tab === x ? "bg-emerald-700 text-white" : "bg-white border border-slate-300"}`}>
             {t(x === "farmer" ? "farmerDues" : "supplierDues")}
