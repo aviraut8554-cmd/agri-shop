@@ -157,8 +157,8 @@ export async function computeAlerts(t: T, opts: { owner: boolean; syncPending: n
   const hadSales = (await db.sales.where("date").equals(yesterday).count()) > 0;
   const closed = (await db.dayClosings.where("date").equals(yesterday).toArray()).some((c) => !c.deleted);
   if (hadSales && !closed) push({ id: `close:${yesterday}`, level: "amber", group: "shop", title: t("alDayNotClosed"), detail: fmtDate(yesterday), href: "/cashbook/" });
-  if (opts.syncError) push({ id: "sync:err", level: "red", group: "shop", title: t("syncError"), detail: t(opts.syncError), href: "/settings/" });
-  else if (opts.syncPending > 0 && !navigator.onLine) push({ id: "sync:pending", level: "blue", group: "shop", title: fill(t("alUnsynced"), { n: opts.syncPending }), detail: t("alUnsyncedDetail"), href: "/settings/" });
+  if (opts.syncError) push({ id: "sync:err", level: "red", group: "shop", title: t("syncError"), detail: t(opts.syncError), href: "/settings/?tab=bill" });
+  else if (opts.syncPending > 0 && !navigator.onLine) push({ id: "sync:pending", level: "blue", group: "shop", title: fill(t("alUnsynced"), { n: opts.syncPending }), detail: t("alUnsyncedDetail"), href: "/settings/?tab=bill" });
 
   const order: Record<AlertLevel, number> = { red: 0, amber: 1, blue: 2 };
   return out.sort((a, b) => order[a.level] - order[b.level]);

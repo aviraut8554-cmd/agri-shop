@@ -7,6 +7,8 @@ import { useLiveQuery } from "dexie-react-hooks";
 import * as XLSX from "xlsx";
 import { dailyCloudBackup, downloadCloudBackup, exportAllData, listCloudBackups, restoreBackup } from "@/lib/backup";
 import { useApp } from "@/components/AppProvider";
+import { Suspended } from "@/components/Suspended";
+import { useRouter, useSearchParams } from "next/navigation";
 import { Badge, Button, Card, Field, Input, NumInput, PageTitle, Select, Table, Textarea } from "@/components/ui";
 import { INDIAN_STATES, fmtDate } from "@/lib/calc";
 import { audit, db, getSetting, nowIso, setSetting, stamp } from "@/lib/db";
@@ -14,8 +16,30 @@ import { addOpeningStock } from "@/lib/ops";
 import type { Category, Lang, Licence, PaperSize, Role, Shop, Feature } from "@/lib/types";
 import { FEATURES } from "@/lib/types";
 
-export default function SettingsPage() {
+type SettingsTab = "shop" | "bill" | "money" | "staff" | "features" | "data" | "plan";
+const TABS: { id: SettingsTab; key: string; icon: string }[] = [
+  { id: "shop", key: "set_shop", icon: "🏪" },
+  { id: "bill", key: "set_bill", icon: "🖨" },
+  { id: "money", key: "set_money", icon: "₹" },
+  { id: "staff", key: "set_staff", icon: "👥" },
+  { id: "features", key: "set_features", icon: "🧩" },
+  { id: "data", key: "set_data", icon: "💾" },
+  { id: "plan", key: "set_plan", icon: "⭐" },
+];
+
+export default function Page() {
+  return (
+    <Suspended>
+      <SettingsPage />
+    </Suspended>
+  );
+}
+
+function SettingsPage() {
   const { t, can } = useApp();
+  const router = useRouter();
+  const q = useSearchParams().get("tab") as SettingsTab | null;
+  const tab: SettingsTab = TABS.some((x) => x.id === q) ? (q as SettingsTab) : "shop";
   if (!can("settings")) {
     return (
       <>
@@ -28,25 +52,64 @@ export default function SettingsPage() {
   return (
     <>
       <PageTitle>{t("settings")}</PageTitle>
-      <div className="grid gap-4 lg:grid-cols-2">
-        <ShopCard />
-        <div className="flex flex-col gap-4">
-          <FeaturesCard />
-          <DeviceCard />
-          <LicenceCard />
-        </div>
-        <MembersCard />
-        <ImportCard />
-        <BackupCard />
-        <PlanCard />
-        <DemoCard />
-        <AuditCard />
+      <div className="mb-4 flex gap-2 overflow-x-auto pb-1">
+        {TABS.map((x) => (
+          <button
+            key={x.id}
+            onClick={() => router.replace(`/settings/?tab=${x.id}`)}
+            className={`flex shrink-0 items-center gap-1.5 rounded-full px-4 py-2 text-sm font-semibold ${tab === x.id ? "bg-emerald-700 text-white" : "border border-slate-300 bg-white text-slate-700"}`}
+          >
+            <span>{x.icon}</span>
+            {t(x.key)}
+          </button>
+        ))}
+      </div>
+      <div className="grid gap-4 lg:grid-cols-2 [&>*]:min-w-0">
+        {tab === "shop" && (
+          <>
+            <ShopCard group="shop" />
+            <LicenceCard />
+          </>
+        )}
+        {tab === "bill" && (
+          <>
+            <ShopCard group="bill" />
+            <DeviceCard />
+          </>
+        )}
+        {tab === "money" && <ShopCard group="money" />}
+        {tab === "staff" && (
+          <>
+            <MembersCard />
+            <ShopCard group="staff" />
+          </>
+        )}
+        {tab === "features" && <FeaturesCard />}
+        {tab === "data" && (
+          <>
+            <BackupCard />
+            <ImportCard />
+            <DemoCard />
+            <AuditCard />
+          </>
+        )}
+        {tab === "plan" && <PlanCard />}
       </div>
     </>
   );
 }
 
-function ShopCard() {
+type Group = "shop" | "bill" | "money" | "staff";
+const GROUP_FIELDS: Record<Group, (keyof Shop)[]> = {
+  shop: ["name", "phone", "address", "pin", "gstin", "state"],
+  bill: ["paperSize", "billLang", "billFooter"],
+  money: ["upiId", "interestPctMonth", "interestGraceDays"],
+  staff: ["staffCanPurchase"],
+};
+const GROUP_TITLE: Record<Group, string> = { shop: "shopProfile", bill: "billSettings", money: "moneySettings", staff: "staffSettings" };
+
+/** One part of the shop profile. Saving writes only this part's fields. */
+function ShopCard({ group }: { group: Group }) {
   const { has, t, shop, ctx } = useApp();
   const [f, setF] = useState<Shop>(shop);
   const [saved, setSaved] = useState(false);
@@ -54,60 +117,72 @@ function ShopCard() {
     setF({ ...f, [k]: v });
     setSaved(false);
   };
+  const save = async () => {
+    const patch = Object.fromEntries(GROUP_FIELDS[group].map((k) => [k, f[k]])) as Partial<Shop>;
+    await db.shops.update(f.id, { ...patch, updatedAt: nowIso() });
+    await audit(ctx.shopId, ctx.user, "shops", f.id, "update", `settings ${group}`);
+    setSaved(true);
+  };
   return (
-    <Card title={t("shopProfile")}>
+    <Card title={t(GROUP_TITLE[group])}>
       <div className="grid gap-3 sm:grid-cols-2">
-        <Field label={t("name")}><Input value={f.name} onChange={(e) => set("name", e.target.value)} /></Field>
-        <Field label={t("phone")}><Input value={f.phone} onChange={(e) => set("phone", e.target.value)} /></Field>
-        <Field label={t("address")} className="sm:col-span-2"><Input value={f.address} onChange={(e) => set("address", e.target.value)} /></Field>
-        <Field label={t("gstin")}><Input value={f.gstin} onChange={(e) => set("gstin", e.target.value.toUpperCase())} /></Field>
-        <Field label={t("state")}>
-          <Select value={f.state} onChange={(e) => set("state", e.target.value)}>
-            {INDIAN_STATES.map((s) => <option key={s}>{s}</option>)}
-          </Select>
-        </Field>
-        <Field label={t("paperSize")}>
-          <Select value={f.paperSize} onChange={(e) => set("paperSize", e.target.value as PaperSize)}>
-            <option value="58mm">{t("thermal58")}</option>
-            <option value="80mm">{t("thermal80")}</option>
-            <option value="a4">A4</option>
-          </Select>
-        </Field>
-        <Field label={`${t("language")} (bill)`}>
-          <Select value={f.billLang} onChange={(e) => set("billLang", e.target.value as Lang)}>
-            <option value="en">English</option>
-            <option value="hi">हिंदी</option>
-            <option value="mr">मराठी</option>
-          </Select>
-        </Field>
-        <Field label={t("pinCode")}><Input inputMode="numeric" maxLength={6} value={f.pin ?? ""} onChange={(e) => set("pin", e.target.value.replace(/\D/g, ""))} /></Field>
-        <Field label={t("upiId")}><Input placeholder="name@bank" value={f.upiId ?? ""} onChange={(e) => set("upiId", e.target.value.trim())} /></Field>
-        <Field label={t("billFooter")} className="sm:col-span-2"><Textarea value={f.billFooter} onChange={(e) => set("billFooter", e.target.value)} /></Field>
-        {has("interest") && (
+        {group === "shop" && (
           <>
-            <Field label={t("interestPctMonth")}><NumInput value={f.interestPctMonth ?? 0} onChange={(n) => set("interestPctMonth", Math.max(0, Math.min(5, n)))} /></Field>
-            <Field label={t("interestGraceDays")}><NumInput value={f.interestGraceDays ?? 0} onChange={(n) => set("interestGraceDays", Math.max(0, Math.round(n)))} /></Field>
+            <Field label={t("name")}><Input value={f.name} onChange={(e) => set("name", e.target.value)} /></Field>
+            <Field label={t("phone")}><Input inputMode="tel" value={f.phone} onChange={(e) => set("phone", e.target.value)} /></Field>
+            <Field label={t("address")} className="sm:col-span-2"><Input value={f.address} onChange={(e) => set("address", e.target.value)} /></Field>
+            <Field label={t("pinCode")}><Input inputMode="numeric" maxLength={6} value={f.pin ?? ""} onChange={(e) => set("pin", e.target.value.replace(/\D/g, ""))} /></Field>
+            <Field label={t("gstin")}><Input value={f.gstin} onChange={(e) => set("gstin", e.target.value.toUpperCase())} /></Field>
+            <Field label={t("state")}>
+              <Select value={f.state} onChange={(e) => set("state", e.target.value)}>
+                {INDIAN_STATES.map((s) => <option key={s}>{s}</option>)}
+              </Select>
+            </Field>
           </>
         )}
-        <label className="flex items-center gap-2 text-sm sm:col-span-2">
-          <input type="checkbox" className="h-5 w-5" checked={f.staffCanPurchase !== 0} onChange={(e) => set("staffCanPurchase", e.target.checked ? 1 : 0)} />
-          {t("staffCanPurchase")}
-        </label>
+        {group === "bill" && (
+          <>
+            <Field label={t("paperSize")}>
+              <Select value={f.paperSize} onChange={(e) => set("paperSize", e.target.value as PaperSize)}>
+                <option value="58mm">{t("thermal58")}</option>
+                <option value="80mm">{t("thermal80")}</option>
+                <option value="a4">A4</option>
+              </Select>
+            </Field>
+            <Field label={t("billLanguage")}>
+              <Select value={f.billLang} onChange={(e) => set("billLang", e.target.value as Lang)}>
+                <option value="en">English</option>
+                <option value="hi">हिंदी</option>
+                <option value="mr">मराठी</option>
+              </Select>
+            </Field>
+            <Field label={t("billFooter")} className="sm:col-span-2"><Textarea value={f.billFooter} onChange={(e) => set("billFooter", e.target.value)} /></Field>
+          </>
+        )}
+        {group === "money" && (
+          <>
+            <Field label={t("upiId")} className="sm:col-span-2"><Input placeholder="name@bank" value={f.upiId ?? ""} onChange={(e) => set("upiId", e.target.value.trim())} /></Field>
+            <p className="text-xs text-slate-500 sm:col-span-2">{t("upiHint")}</p>
+            {has("interest") ? (
+              <>
+                <Field label={t("interestPctMonth")}><NumInput value={f.interestPctMonth ?? 0} onChange={(n) => set("interestPctMonth", Math.max(0, Math.min(5, n)))} /></Field>
+                <Field label={t("interestGraceDays")}><NumInput value={f.interestGraceDays ?? 0} onChange={(n) => set("interestGraceDays", Math.max(0, Math.round(n)))} /></Field>
+              </>
+            ) : (
+              <p className="text-sm text-slate-500 sm:col-span-2">{t("interestOffHint")}</p>
+            )}
+          </>
+        )}
+        {group === "staff" && (
+          <label className="flex items-center gap-2 text-sm sm:col-span-2">
+            <input type="checkbox" className="h-5 w-5" checked={f.staffCanPurchase !== 0} onChange={(e) => set("staffCanPurchase", e.target.checked ? 1 : 0)} />
+            {t("staffCanPurchase")}
+          </label>
+        )}
       </div>
-      <p className="mt-2 text-xs text-slate-500">{t("upiHint")}</p>
       <div className="mt-3 flex items-center gap-3">
-        <Button
-          onClick={async () => {
-            // Keep the feature switches as they are now (they are saved by their own card).
-            const cur = await db.shops.get(f.id);
-            await db.shops.put({ ...f, features: cur?.features ?? f.features, updatedAt: nowIso() });
-            await audit(ctx.shopId, ctx.user, "shops", f.id, "update", "profile");
-            setSaved(true);
-          }}
-        >
-          {t("save")}
-        </Button>
-        {saved && <Badge tone="green">✓</Badge>}
+        <Button onClick={save}>{t("save")}</Button>
+        {saved && <Badge tone="green">✓ {t("saved")}</Badge>}
       </div>
     </Card>
   );

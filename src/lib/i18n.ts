@@ -3,6 +3,18 @@ import type { Lang } from "./types";
 type Dict = Record<string, string>;
 
 const en: Dict = {
+  set_shop: "Shop",
+  set_bill: "Bill & printer",
+  set_money: "Udhaar & UPI",
+  set_staff: "Staff",
+  set_features: "Features",
+  set_data: "Data & backup",
+  set_plan: "Plan",
+  billSettings: "Bill settings",
+  moneySettings: "UPI and udhaar",
+  staffSettings: "Staff permissions",
+  billLanguage: "Bill language",
+  interestOffHint: "Interest on udhaar is switched off. Switch it on in the Features tab if you charge interest.",
   tdTitle: "Today",
   tdTasks: "Things to do today",
   tdAllGood: "Nothing pending. All good!",
@@ -710,6 +722,18 @@ const en: Dict = {
 };
 
 const hi: Dict = {
+  set_shop: "दुकान",
+  set_bill: "बिल व प्रिंटर",
+  set_money: "उधार व UPI",
+  set_staff: "स्टाफ",
+  set_features: "फ़ीचर",
+  set_data: "डेटा व बैकअप",
+  set_plan: "प्लान",
+  billSettings: "बिल सेटिंग",
+  moneySettings: "UPI और उधार",
+  staffSettings: "स्टाफ की अनुमति",
+  billLanguage: "बिल की भाषा",
+  interestOffHint: "उधार पर ब्याज बंद है। ब्याज लेते हैं तो फ़ीचर टैब में चालू करें।",
   tdTitle: "आज",
   tdTasks: "आज के काम",
   tdAllGood: "कुछ बाकी नहीं। सब ठीक है!",
@@ -1417,6 +1441,18 @@ const hi: Dict = {
 };
 
 const mr: Dict = {
+  set_shop: "दुकान",
+  set_bill: "बिल व प्रिंटर",
+  set_money: "उधारी व UPI",
+  set_staff: "स्टाफ",
+  set_features: "सुविधा",
+  set_data: "डेटा व बॅकअप",
+  set_plan: "प्लान",
+  billSettings: "बिल सेटिंग",
+  moneySettings: "UPI आणि उधारी",
+  staffSettings: "स्टाफ परवानगी",
+  billLanguage: "बिलाची भाषा",
+  interestOffHint: "उधारीवर व्याज बंद आहे. व्याज घेत असल्यास सुविधा टॅबमध्ये चालू करा.",
   tdTitle: "आज",
   tdTasks: "आजची कामे",
   tdAllGood: "काही बाकी नाही. सर्व ठीक आहे!",
