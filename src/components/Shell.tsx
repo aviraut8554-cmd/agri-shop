@@ -3,38 +3,17 @@
 import Link from "next/link";
 import { usePathname, useRouter } from "next/navigation";
 import { useEffect, useState, type ReactNode } from "react";
-import { useApp, type Perm } from "./AppProvider";
+import { useApp } from "./AppProvider";
 import { cx } from "./ui";
 import { Bell } from "./Bell";
+import { SECTIONS, matches, sectionOf, type NavItem } from "./nav";
 import { accessInfo } from "@/lib/cloud";
 import type { Lang } from "@/lib/types";
 
-const NAV: { href: string; key: string; icon: string; perm?: Perm; admin?: boolean }[] = [
-  { href: "/", key: "dashboard", icon: "▦" },
-  { href: "/billing/", key: "billing", icon: "＋" },
-  { href: "/sales/", key: "sales", icon: "🧾" },
-  { href: "/estimates/", key: "estimates", icon: "📝" },
-  { href: "/purchase/", key: "purchase", icon: "⇩", perm: "purchase" },
-  { href: "/purchases/", key: "purchases", icon: "📦", perm: "purchase" },
-  { href: "/orders/", key: "orders", icon: "🛒", perm: "purchase" },
-  { href: "/farmers/", key: "farmers", icon: "👨‍🌾" },
-  { href: "/suppliers/", key: "suppliers", icon: "🏭" },
-  { href: "/dues/", key: "dues", icon: "⏰" },
-  { href: "/products/", key: "products", icon: "🌱" },
-  { href: "/stock/", key: "stock", icon: "📊" },
-  { href: "/compliance/", key: "compliance", icon: "📋" },
-  { href: "/schemes/", key: "schemes", icon: "🎯", perm: "seeCost" },
-  { href: "/cashbook/", key: "cashbook", icon: "₹" },
-  { href: "/insights/", key: "insights", icon: "💡", perm: "seeCost" },
-  { href: "/reports/", key: "reports", icon: "📈" },
-  { href: "/settings/", key: "settings", icon: "⚙" },
-  { href: "/admin/", key: "admin", icon: "🛡", admin: true },
-];
-
 export function Shell({ children }: { children: ReactNode }) {
   const { t, shop, user, logout, lang, setLang, online, sync, runSync, can, isAdmin, member } = useApp();
-  const path = usePathname();
-  const [open, setOpen] = useState(false);
+  const path = usePathname() || "/";
+  const [more, setMore] = useState(false);
   const router = useRouter();
   // F2 anywhere: start a new bill.
   useEffect(() => {
@@ -47,50 +26,50 @@ export function Shell({ children }: { children: ReactNode }) {
     window.addEventListener("keydown", onKey);
     return () => window.removeEventListener("keydown", onKey);
   }, [router]);
-  const active = (href: string) => (href === "/" ? path === "/" : path.startsWith(href));
-  const nav = (
-    <nav className="flex flex-col gap-0.5 p-2">
-      {NAV.filter((n) => (!n.perm || can(n.perm)) && (!n.admin || isAdmin)).map((n) => (
-        <Link
-          key={n.href}
-          href={n.href}
-          onClick={() => setOpen(false)}
-          className={cx(
-            "flex items-center gap-3 rounded-lg px-3 py-2.5 text-sm font-medium",
-            active(n.href) ? "bg-emerald-700 text-white" : "text-slate-700 hover:bg-emerald-50",
-          )}
-        >
-          <span className="w-5 text-center">{n.icon}</span>
-          {t(n.key)}
-        </Link>
-      ))}
-    </nav>
-  );
+
+  const allowed = (i: NavItem) => (!i.perm || can(i.perm)) && (!i.admin || isAdmin);
+  const sections = SECTIONS.map((s) => ({ ...s, items: s.items.filter(allowed) })).filter((s) => s.items.length);
+  const current = sectionOf(path);
+  const tabs = sections.find((s) => s.id === current.id)?.items ?? [];
+  const activeTab = tabs.filter((i) => matches(path, i.href)).sort((a, b) => b.href.length - a.href.length)[0];
+
+  // Phone bottom bar: Today · Bill · Khata · Stock · More (accounts and more open a sheet).
+  const bottom = [
+    { id: "today", href: "/", icon: "🏠", label: t("sec_today") },
+    { id: "sales", href: "/billing/", icon: "🧾", label: t("bill") },
+    { id: "khata", href: "/farmers/", icon: "👨‍🌾", label: t("sec_khata") },
+    { id: "stock", href: "/products/", icon: "📦", label: t("sec_stock") },
+  ];
+  const moreSections = sections.filter((s) => s.id === "accounts" || s.id === "more");
+
   return (
     <div className="flex min-h-screen bg-slate-50">
-      <aside className="no-print sticky top-0 hidden h-screen w-56 shrink-0 overflow-y-auto border-r border-slate-200 bg-white lg:block">
+      <aside className="no-print sticky top-0 hidden h-screen w-52 shrink-0 overflow-y-auto border-r border-slate-200 bg-white lg:block">
         <div className="px-4 py-4">
           <div className="truncate text-base font-bold text-emerald-800">{shop.name}</div>
           <div className="text-xs text-slate-500">{t("appName")}</div>
         </div>
-        {nav}
+        <nav className="flex flex-col gap-1 p-2">
+          {sections.map((s) => (
+            <Link
+              key={s.id}
+              href={s.items[0].href}
+              className={cx(
+                "flex items-center gap-3 rounded-lg px-3 py-3 text-[15px] font-semibold",
+                current.id === s.id ? "bg-emerald-700 text-white" : "text-slate-700 hover:bg-emerald-50",
+              )}
+            >
+              <span className="w-6 text-center text-lg">{s.icon}</span>
+              {t(s.key)}
+            </Link>
+          ))}
+        </nav>
+        <div className="px-4 pt-4 text-xs text-slate-400">F2 = {t("billing")}</div>
       </aside>
-      {open && (
-        <div className="no-print fixed inset-0 z-40 bg-black/40 lg:hidden" onClick={() => setOpen(false)}>
-          <aside className="h-full w-64 overflow-y-auto bg-white" onClick={(e) => e.stopPropagation()}>
-            <div className="px-4 py-4 text-base font-bold text-emerald-800">{shop.name}</div>
-            {nav}
-          </aside>
-        </div>
-      )}
+
       <div className="flex min-w-0 flex-1 flex-col">
-        <header className="no-print sticky top-0 z-30 flex items-center gap-1.5 border-b sm:gap-2 border-slate-200 bg-white px-3 py-2">
-          <button className="rounded-lg px-2 py-2 text-xl lg:hidden" onClick={() => setOpen(true)} aria-label="Menu">
-            ☰
-          </button>
-          <Link href="/billing/" className="whitespace-nowrap rounded-lg bg-emerald-700 px-3 py-2 text-sm font-semibold text-white lg:hidden">
-            + <span className="hidden sm:inline">{t("billing")}</span><span className="sm:hidden">{t("bill")}</span>
-          </Link>
+        <header className="no-print sticky top-0 z-30 flex items-center gap-1.5 border-b border-slate-200 bg-white px-3 py-2 sm:gap-2">
+          <div className="truncate text-base font-bold text-emerald-800 lg:hidden">{shop.name}</div>
           <div className="flex-1" />
           <button
             onClick={runSync}
@@ -105,12 +84,7 @@ export function Shell({ children }: { children: ReactNode }) {
             {sync.pending > 0 && <span> {sync.pending}<span className="hidden sm:inline"> {t("pending")}</span></span>}
           </button>
           <Bell />
-          <select
-            value={lang}
-            onChange={(e) => setLang(e.target.value as Lang)}
-            className="rounded-md border border-slate-300 px-2 py-1.5 text-sm"
-            aria-label={t("language")}
-          >
+          <select value={lang} onChange={(e) => setLang(e.target.value as Lang)} className="rounded-md border border-slate-300 px-2 py-1.5 text-sm" aria-label={t("language")}>
             <option value="en">EN</option>
             <option value="hi">हिं</option>
             <option value="mr">मरा</option>
@@ -119,6 +93,28 @@ export function Shell({ children }: { children: ReactNode }) {
             <span className="hidden sm:inline">{user.name} </span>⇄
           </button>
         </header>
+
+        {tabs.length > 1 && (
+          <div className="no-print sticky top-[53px] z-20 border-b border-slate-200 bg-white">
+            <div className="mx-auto flex max-w-6xl gap-1 overflow-x-auto px-3 sm:px-5" role="tablist">
+              {tabs.map((i) => (
+                <Link
+                  key={i.href}
+                  href={i.href}
+                  role="tab"
+                  aria-selected={activeTab?.href === i.href}
+                  className={cx(
+                    "whitespace-nowrap border-b-[3px] px-3 py-3 text-sm font-semibold",
+                    activeTab?.href === i.href ? "border-emerald-700 text-emerald-800" : "border-transparent text-slate-600 hover:text-slate-900",
+                  )}
+                >
+                  {t(i.key)}
+                </Link>
+              ))}
+            </div>
+          </div>
+        )}
+
         {(() => {
           const a = accessInfo(member);
           return a.daysLeft !== null && a.daysLeft <= 7 && member.role === "owner" ? (
@@ -127,8 +123,56 @@ export function Shell({ children }: { children: ReactNode }) {
             </div>
           ) : null;
         })()}
-        <main className="mx-auto w-full max-w-6xl flex-1 p-3 sm:p-5">{children}</main>
+        <main className="mx-auto w-full max-w-6xl flex-1 p-3 pb-24 sm:p-5 sm:pb-24 lg:pb-5">{children}</main>
       </div>
+
+      {/* Phone and tablet: fixed bottom bar. */}
+      <nav className="no-print fixed inset-x-0 bottom-0 z-40 grid grid-cols-5 border-t border-slate-200 bg-white pb-[env(safe-area-inset-bottom)] lg:hidden">
+        {bottom.map((b) => {
+          const on = current.id === b.id && !more;
+          return (
+            <Link key={b.id} href={b.href} onClick={() => setMore(false)} className={cx("flex flex-col items-center gap-0.5 py-2 text-[11px] font-semibold", on ? "text-emerald-700" : "text-slate-600")}>
+              {b.id === "sales" ? (
+                <span className="-mt-5 flex h-12 w-12 items-center justify-center rounded-full bg-emerald-700 text-2xl text-white shadow-lg">＋</span>
+              ) : (
+                <span className={cx("text-xl", on && "scale-110")}>{b.icon}</span>
+              )}
+              {b.label}
+            </Link>
+          );
+        })}
+        <button
+          onClick={() => setMore((m) => !m)}
+          className={cx("flex flex-col items-center gap-0.5 py-2 text-[11px] font-semibold", more || current.id === "accounts" || current.id === "more" ? "text-emerald-700" : "text-slate-600")}
+        >
+          <span className="text-xl">☰</span>
+          {t("sec_more")}
+        </button>
+      </nav>
+
+      {more && (
+        <div className="no-print fixed inset-0 z-30 bg-black/40 lg:hidden" onClick={() => setMore(false)}>
+          <div className="absolute inset-x-0 bottom-[60px] max-h-[75vh] overflow-y-auto rounded-t-2xl bg-white p-4 pb-6" onClick={(e) => e.stopPropagation()}>
+            {[...moreSections, ...sections.filter((s) => s.id !== "accounts" && s.id !== "more" && s.id !== "today")].map((s) => (
+              <div key={s.id} className="mb-4">
+                <div className="mb-2 text-xs font-semibold uppercase tracking-wide text-slate-500">{s.icon} {t(s.key)}</div>
+                <div className="grid grid-cols-2 gap-2 sm:grid-cols-3">
+                  {s.items.map((i) => (
+                    <Link
+                      key={i.href}
+                      href={i.href}
+                      onClick={() => setMore(false)}
+                      className={cx("rounded-xl border px-3 py-3 text-sm font-semibold", matches(path, i.href) ? "border-emerald-600 bg-emerald-50 text-emerald-800" : "border-slate-200 text-slate-700")}
+                    >
+                      {t(i.key)}
+                    </Link>
+                  ))}
+                </div>
+              </div>
+            ))}
+          </div>
+        </div>
+      )}
     </div>
   );
 }

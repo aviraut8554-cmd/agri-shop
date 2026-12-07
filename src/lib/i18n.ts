@@ -3,6 +3,13 @@ import type { Lang } from "./types";
 type Dict = Record<string, string>;
 
 const en: Dict = {
+  sec_today: "Today",
+  sec_sales: "Sales",
+  sec_khata: "Khata",
+  sec_stock: "Stock",
+  sec_accounts: "Accounts",
+  sec_more: "More",
+  tabBills: "Bills",
   receivableAgeing: "Farmer dues ageing",
   payableAgeing: "Supplier payables ageing",
   seasonCompare: "Season comparison",
@@ -668,6 +675,13 @@ const en: Dict = {
 };
 
 const hi: Dict = {
+  sec_today: "आज",
+  sec_sales: "बिक्री",
+  sec_khata: "खाता",
+  sec_stock: "माल",
+  sec_accounts: "हिसाब",
+  sec_more: "और",
+  tabBills: "बिल",
   receivableAgeing: "किसान बकाया उम्र",
   payableAgeing: "सप्लायर देनदारी उम्र",
   seasonCompare: "सीज़न तुलना",
@@ -1333,6 +1347,13 @@ const hi: Dict = {
 };
 
 const mr: Dict = {
+  sec_today: "आज",
+  sec_sales: "विक्री",
+  sec_khata: "खाते",
+  sec_stock: "माल",
+  sec_accounts: "हिशोब",
+  sec_more: "अधिक",
+  tabBills: "बिले",
   receivableAgeing: "शेतकरी थकबाकी वय",
   payableAgeing: "पुरवठादार देणी वय",
   seasonCompare: "हंगाम तुलना",
