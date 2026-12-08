@@ -3,6 +3,12 @@ import type { Lang } from "./types";
 type Dict = Record<string, string>;
 
 const en: Dict = {
+  syncChecking: "Checking with the cloud…",
+  syncAllSaved: "All saved, in the cloud too",
+  syncLocalOnly: "Saved on this device · {n} not in cloud yet",
+  syncSending: "Sending to cloud…",
+  syncFailing: "Not reaching the cloud — tap to retry",
+  syncStale: "{n} entries have not reached the cloud since {date}. Connect the internet and keep the app open. If this device is lost or broken before that, these entries will be lost.",
   set_shop: "Shop",
   set_bill: "Bill & printer",
   set_money: "Udhaar & UPI",
@@ -384,8 +390,8 @@ const en: Dict = {
   "alLicenceRenew": "{kind} licence: renew within {days} days",
   "alNoHsn": "{n} products have no HSN code",
   "alDayNotClosed": "Yesterday's day is not closed",
-  "alUnsynced": "{n} changes not synced",
-  "alUnsyncedDetail": "They will sync when the internet is back",
+  "alUnsynced": "{n} entries saved on this device only",
+  "alUnsyncedDetail": "They go to the cloud when the internet is back. Until then they are not on other devices.",
   "noAlerts": "All clear. Nothing needs attention.",
   "hideToday": "Hide till tomorrow",
   "hideAll": "Hide all till tomorrow",
@@ -722,6 +728,12 @@ const en: Dict = {
 };
 
 const hi: Dict = {
+  syncChecking: "क्लाउड से जाँच रहे हैं…",
+  syncAllSaved: "सब सेव, क्लाउड में भी",
+  syncLocalOnly: "इस डिवाइस में सेव · {n} क्लाउड में जाना बाकी",
+  syncSending: "क्लाउड में भेज रहे हैं…",
+  syncFailing: "क्लाउड तक नहीं पहुँच रहा — फिर कोशिश के लिए दबाएँ",
+  syncStale: "{date} से {n} एंट्री क्लाउड में नहीं गई। इंटरनेट चालू करके ऐप खुला रखें। उससे पहले यह डिवाइस खो गया या खराब हुआ तो ये एंट्री चली जाएँगी।",
   set_shop: "दुकान",
   set_bill: "बिल व प्रिंटर",
   set_money: "उधार व UPI",
@@ -1103,8 +1115,8 @@ const hi: Dict = {
   "alLicenceRenew": "{kind} लाइसेंस: {days} दिन में नवीनीकरण करें",
   "alNoHsn": "{n} प्रोडक्ट में HSN कोड नहीं",
   "alDayNotClosed": "कल का दिन बंद नहीं हुआ",
-  "alUnsynced": "{n} बदलाव सिंक बाकी",
-  "alUnsyncedDetail": "इंटरनेट आने पर सिंक हो जाएंगे",
+  "alUnsynced": "{n} एंट्री सिर्फ़ इस डिवाइस में सेव",
+  "alUnsyncedDetail": "इंटरनेट आने पर क्लाउड में जाएँगी। तब तक दूसरे डिवाइस पर नहीं दिखेंगी।",
   "noAlerts": "सब ठीक है। अभी कुछ ध्यान देने लायक नहीं।",
   "hideToday": "कल तक छिपाएं",
   "hideAll": "सभी कल तक छिपाएं",
@@ -1441,6 +1453,12 @@ const hi: Dict = {
 };
 
 const mr: Dict = {
+  syncChecking: "क्लाउडशी तपासत आहे…",
+  syncAllSaved: "सर्व सेव्ह, क्लाउडमध्येही",
+  syncLocalOnly: "या डिव्हाइसमध्ये सेव्ह · {n} क्लाउडमध्ये जाणे बाकी",
+  syncSending: "क्लाउडमध्ये पाठवत आहे…",
+  syncFailing: "क्लाउडपर्यंत पोहोचत नाही — पुन्हा प्रयत्नासाठी दाबा",
+  syncStale: "{date} पासून {n} नोंदी क्लाउडमध्ये गेल्या नाहीत. इंटरनेट चालू करून ॲप उघडे ठेवा. त्याआधी हे डिव्हाइस हरवले किंवा बिघडले तर या नोंदी जातील.",
   set_shop: "दुकान",
   set_bill: "बिल व प्रिंटर",
   set_money: "उधारी व UPI",
@@ -1822,8 +1840,8 @@ const mr: Dict = {
   "alLicenceRenew": "{kind} परवाना: {days} दिवसांत नूतनीकरण करा",
   "alNoHsn": "{n} प्रॉडक्टला HSN कोड नाही",
   "alDayNotClosed": "कालचा दिवस बंद झाला नाही",
-  "alUnsynced": "{n} बदल सिंक बाकी",
-  "alUnsyncedDetail": "इंटरनेट आल्यावर सिंक होतील",
+  "alUnsynced": "{n} नोंदी फक्त या डिव्हाइसमध्ये सेव्ह",
+  "alUnsyncedDetail": "इंटरनेट आल्यावर क्लाउडमध्ये जातील. तोपर्यंत इतर डिव्हाइसवर दिसणार नाहीत.",
   "noAlerts": "सर्व ठीक आहे. आत्ता काही लक्ष देण्यासारखे नाही.",
   "hideToday": "उद्यापर्यंत लपवा",
   "hideAll": "सर्व उद्यापर्यंत लपवा",

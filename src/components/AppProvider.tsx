@@ -8,7 +8,7 @@ import { translate } from "@/lib/i18n";
 import type { Lang, Role, Shop, User, Feature } from "@/lib/types";
 import { INDIAN_STATES } from "@/lib/calc";
 import {
-  cachedMember, clearLocalShopData, createCloudShop, myMemberships, pendingCount,
+  cachedMember, clearLocalShopData, createCloudShop, myMemberships, pendingCount, oldestPending,
   registerDevice, setCachedMember, supa, syncNow, type Membership, accessInfo, amIPlatformAdmin,
 } from "@/lib/cloud";
 import { Button, Field, Input, Select } from "./ui";
@@ -16,7 +16,9 @@ import { seedDemo } from "@/lib/demo";
 
 export interface SyncState {
   state: "idle" | "syncing" | "error" | "offline";
-  pending: number;
+  pending: number; // -1 = not counted yet
+  oldestPending?: string; // when the oldest unsent change was made
+  stale?: boolean; // something has waited more than a day to reach the cloud
   lastSync: string;
   error: string;
 }
@@ -36,6 +38,12 @@ interface AppCtx {
   online: boolean;
   sync: SyncState;
   runSync: () => void;
+}
+
+const isStale = (o: string) => !!o && Date.now() - Date.parse(o) > 24 * 3600 * 1000;
+async function pendingAge() {
+  const o = await oldestPending();
+  return { oldestPending: o, stale: isStale(o) };
 }
 
 export type Perm = "editBills" | "settings" | "seeCost" | "payments" | "prices" | "allReports" | "purchase";
@@ -64,7 +72,7 @@ export function AppProvider({ children }: { children: ReactNode }) {
   const [member, setMember] = useState<Membership | null>(null);
   const [lang, setLangState] = useState<Lang>("en");
   const [online, setOnline] = useState(true);
-  const [sync, setSync] = useState<SyncState>({ state: "idle", pending: 0, lastSync: "", error: "" });
+  const [sync, setSync] = useState<SyncState>({ state: "idle", pending: -1, lastSync: "", error: "" });
   const [openMsg, setOpenMsg] = useState("");
   const [isAdmin, setIsAdmin] = useState(false);
   const t = useCallback((k: string) => translate(lang, k), [lang]);
@@ -117,11 +125,13 @@ export function AppProvider({ children }: { children: ReactNode }) {
     if (!member || syncBusy) return;
     if (!navigator.onLine) {
       const pending = await pendingCount();
-      setSync((s) => ({ ...s, state: "offline", pending }));
+      setSync((s) => ({ ...s, state: "offline", pending, oldestPending: "" }));
+      oldestPending().then((o) => setSync((s) => ({ ...s, oldestPending: o, stale: isStale(o) })));
       return;
     }
     syncBusy = true;
     setSync((s) => ({ ...s, state: "syncing" }));
+    pendingCount().then((n) => setSync((s) => (s.state === "syncing" ? { ...s, pending: n } : s)));
     try {
       const r = await syncNow(member.shopId);
       const list = await myMemberships();
@@ -131,14 +141,14 @@ export function AppProvider({ children }: { children: ReactNode }) {
         await setCachedMember(fresh);
         setMember(fresh);
       }
-      setSync({ state: "idle", pending: await pendingCount(), lastSync: r.at, error: "" });
+      setSync({ state: "idle", pending: await pendingCount(), ...(await pendingAge()), lastSync: r.at, error: "" });
       if (fresh.role === "owner" && accessInfo(fresh).usable) {
         import("@/lib/backup").then((b) => b.dailyCloudBackup(fresh.shopId)).catch(() => {});
       }
     } catch (e) {
       const msg = (e as Error).message || String(e);
       const network = /fetch|network|timeout/i.test(msg);
-      setSync({ state: network ? "offline" : "error", pending: await pendingCount(), lastSync: await getSetting("lastSync"), error: network ? "" : msg });
+      setSync({ state: network ? "offline" : "error", pending: await pendingCount(), ...(await pendingAge()), lastSync: await getSetting("lastSync"), error: network ? "" : msg });
     } finally {
       syncBusy = false;
     }

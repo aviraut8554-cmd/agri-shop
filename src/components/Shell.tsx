@@ -72,18 +72,31 @@ export function Shell({ children }: { children: ReactNode }) {
         <header className="no-print sticky top-0 z-30 flex items-center gap-1.5 border-b border-slate-200 bg-white px-3 py-2 sm:gap-2">
           <div className="truncate text-base font-bold text-emerald-800 lg:hidden">{shop.name}</div>
           <div className="flex-1" />
-          <button
-            onClick={runSync}
-            title={sync.error ? `${t("syncError")}: ${t(sync.error)}` : `${t("lastSync")}: ${sync.lastSync ? new Date(sync.lastSync).toLocaleTimeString("en-IN") : "—"}`}
-            className={cx(
-              "whitespace-nowrap rounded-full px-2 py-1 text-xs font-medium",
-              sync.state === "error" ? "bg-red-100 text-red-800" : !online ? "bg-amber-100 text-amber-800" : sync.pending > 0 || sync.state === "syncing" ? "bg-sky-100 text-sky-800" : "bg-emerald-100 text-emerald-800",
-            )}
-          >
-            {sync.state === "syncing" ? "⟳" : "●"}
-            <span className="hidden sm:inline"> {sync.state === "error" ? t("syncError") : !online ? t("offline") : t("online")}</span>
-            {sync.pending > 0 && <span> {sync.pending}<span className="hidden sm:inline"> {t("pending")}</span></span>}
-          </button>
+          {(() => {
+            // Say exactly where the data is: on this device only, or in the cloud too.
+            const last = sync.lastSync ? new Date(sync.lastSync).toLocaleString("en-IN") : "—";
+            const st =
+              sync.state === "error"
+                ? { cls: "bg-red-100 text-red-800", icon: "🔴", short: "", long: t("syncFailing") }
+                : sync.pending < 0 || (sync.state === "syncing" && sync.pending === 0)
+                  ? { cls: "bg-slate-100 text-slate-700", icon: "⟳", short: "", long: t("syncChecking") }
+                  : sync.state === "syncing"
+                  ? { cls: "bg-sky-100 text-sky-800", icon: "⟳", short: `☁ ${sync.pending}`, long: t("syncSending").replace("{n}", String(sync.pending)) }
+                  : sync.pending > 0
+                    ? { cls: "bg-amber-100 text-amber-900", icon: "📱", short: `☁ ${sync.pending}`, long: t("syncLocalOnly").replace("{n}", String(sync.pending)) }
+                    : { cls: "bg-emerald-100 text-emerald-800", icon: "✅", short: "", long: t("syncAllSaved") };
+            return (
+              <button
+                onClick={runSync}
+                title={`${st.long}${sync.error ? ` — ${t(sync.error)}` : ""} · ${t("lastSync")}: ${last}`}
+                className={cx("whitespace-nowrap rounded-full px-2.5 py-1 text-xs font-medium", st.cls)}
+              >
+                {st.icon}
+                {st.short && <span className="sm:hidden"> {st.short}</span>}
+                <span className="hidden sm:inline"> {st.long}</span>
+              </button>
+            );
+          })()}
           <Bell />
           <select value={lang} onChange={(e) => setLang(e.target.value as Lang)} className="rounded-md border border-slate-300 px-2 py-1.5 text-sm" aria-label={t("language")}>
             <option value="en">EN</option>
@@ -116,6 +129,11 @@ export function Shell({ children }: { children: ReactNode }) {
           </div>
         )}
 
+        {sync.pending > 0 && sync.stale && sync.oldestPending && (
+          <div className="no-print bg-red-100 px-4 py-2 text-center text-sm text-red-900">
+            ⚠ {t("syncStale").replace("{n}", String(sync.pending)).replace("{date}", new Date(sync.oldestPending).toLocaleDateString("en-IN"))}
+          </div>
+        )}
         {(() => {
           const a = accessInfo(member);
           return a.daysLeft !== null && a.daysLeft <= 7 && member.role === "owner" ? (

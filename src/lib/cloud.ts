@@ -106,6 +106,18 @@ type Row = Record<string, unknown> & { id: string; _dirty?: number; updatedAt?: 
 const CHUNK = 300;
 
 /** Number of local changes not yet in the cloud. */
+/** When the oldest change still waiting for the cloud was made ("" if none). */
+export async function oldestPending(): Promise<string> {
+  let oldest = "";
+  for (const t of SYNC_TABLES) {
+    await db.table(t).filter((r: Row) => r._dirty !== 0).each((r: Row) => {
+      const at = String((r as { updatedAt?: string }).updatedAt ?? "");
+      if (at && (!oldest || at < oldest)) oldest = at;
+    });
+  }
+  return oldest;
+}
+
 export async function pendingCount(): Promise<number> {
   let n = 0;
   for (const t of SYNC_TABLES) n += await db.table(t).filter((r: Row) => r._dirty !== 0).count();
