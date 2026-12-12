@@ -89,11 +89,11 @@ function DuesPage() {
     <>
       <PageTitle
         action={
-          <ExportBar
+          <div className="ph-hide"><ExportBar
             targetId="dues-area"
             fileName={`${tab}-dues-${today()}`}
             sheets={() => ({ Dues: sorted.map((r) => ({ Name: r.party.name, Village: r.party.village, Phone: r.party.phone, "0-30": r2(r.buckets[0]), "31-90": r2(r.buckets[1]), "91-180": r2(r.buckets[2]), "180+": r2(r.buckets[3]), Overdue: r2(r.overdue), NextDue: r.nextDue, Balance: r2(r.balance) })) })}
-          />
+          /></div>
         }
       >
         {t("dues")}
@@ -112,9 +112,9 @@ function DuesPage() {
         {tab === "supplier" ? (
           <Stat label={t("dueThisWeek")} value={money(sum((r) => r.dueWeek))} tone="amber" />
         ) : (
-          <Stat label={t("days180")} value={money(sum((r) => r.buckets[3]))} tone="amber" />
+          <div className="ph-hide"><Stat label={t("days180")} value={money(sum((r) => r.buckets[3]))} tone="amber" /></div>
         )}
-        <Stat label="#" value={(rows ?? []).length} />
+        <div className="ph-hide"><Stat label="#" value={(rows ?? []).length} /></div>
       </div>
       <Card
         title={t("outstanding")}
@@ -134,12 +134,12 @@ function DuesPage() {
             <thead>
               <tr>
                 <th>{t("name")}</th>
-                {tab === "farmer" && <th>{t("village")}</th>}
-                <th className="text-right">0–30</th>
-                <th className="text-right">31–90</th>
-                <th className="text-right">91–180</th>
-                <th className="text-right">180+</th>
-                <th>{t("dueDate")}</th>
+                {tab === "farmer" && <th className="ph-hide">{t("village")}</th>}
+                <th className="ph-hide text-right">0–30</th>
+                <th className="ph-hide text-right">31–90</th>
+                <th className="ph-hide text-right">91–180</th>
+                <th className="ph-hide text-right">180+</th>
+                <th className="ph-hide">{t("dueDate")}</th>
                 <th className="text-right">{t("balance")}</th>
               </tr>
             </thead>
@@ -148,12 +148,13 @@ function DuesPage() {
                 <tr key={r.party.id}>
                   <td>
                     <Link href={`/party/?id=${r.party.id}`} className="font-medium text-emerald-800 underline">{r.party.name}</Link>
+                    {tab === "farmer" && r.party.village && <span className="ph-only text-xs text-slate-500"> · {r.party.village}</span>}
                     {r.overdue > 0 && <> <Badge tone="red">{t("overdue")} {money(r.overdue)}</Badge></>}
                     {tab === "farmer" && <span className="ml-1 print:hidden" data-noprint><ReminderButton small party={r.party} due={r.balance} overdueSince={r.oldestDue} /></span>}
                   </td>
-                  {tab === "farmer" && <td>{r.party.village}</td>}
-                  {r.buckets.map((b, i) => <td key={i} className="text-right">{b ? money(b) : ""}</td>)}
-                  <td>{fmtDate(r.nextDue)}</td>
+                  {tab === "farmer" && <td className="ph-hide">{r.party.village}</td>}
+                  {r.buckets.map((b, i) => <td key={i} className="ph-hide text-right">{b ? money(b) : ""}</td>)}
+                  <td className="ph-hide">{fmtDate(r.nextDue)}</td>
                   <td className="text-right font-semibold">{money(r.balance)}</td>
                 </tr>
               ))}

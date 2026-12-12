@@ -128,11 +128,11 @@ function BatchTable({ rows, onAdjust }: { rows: BRow[]; onAdjust: (r: BRow) => v
       <thead>
         <tr>
           <th>{t("name")}</th>
-          <th>{t("company")}</th>
+          <th className="ph-hide">{t("company")}</th>
           <th>{t("batch")}</th>
           <th>{t("expiry")}</th>
           <th className="text-right">{t("qty")}</th>
-          {can("seeCost") && <th className="text-right">{t("stockValue")}</th>}
+          {can("seeCost") && <th className="ph-hide text-right">{t("stockValue")}</th>}
           <th></th>
         </tr>
       </thead>
@@ -142,14 +142,14 @@ function BatchTable({ rows, onAdjust }: { rows: BRow[]; onAdjust: (r: BRow) => v
           return (
             <tr key={r.batch.id}>
               <td>{r.product.name}</td>
-              <td>{r.product.company}</td>
+              <td className="ph-hide">{r.product.company}</td>
               <td>{r.batch.batchNo}</td>
               <td>
                 {fmtDate(r.batch.expiry)}{" "}
                 {left !== null && (left < 0 ? <Badge tone="red">{t("expired")}</Badge> : left <= 90 ? <Badge tone="amber">{left} {t("days")}</Badge> : null)}
               </td>
               <td className="text-right">{r.qty} {r.product.unit}</td>
-              {can("seeCost") && <td className="text-right">{money(r.qty * r.batch.purchaseRate)}</td>}
+              {can("seeCost") && <td className="ph-hide text-right">{money(r.qty * r.batch.purchaseRate)}</td>}
               <td className="whitespace-nowrap text-right">
                 {left !== null && left <= 90 && r.qty > 0 && r.purchaseId && can("purchase") && (
                   <Link className="mr-3 text-amber-800 underline" href={`/purchases/?id=${r.purchaseId}&return=1`}>{t("returnToSupplier")}</Link>

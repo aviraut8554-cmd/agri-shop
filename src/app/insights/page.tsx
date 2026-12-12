@@ -122,11 +122,11 @@ function pct(cur: number, prev: number) {
   return Math.round(((cur - prev) / Math.abs(prev)) * 100);
 }
 
-function Tile({ label, value, sub, change, goodWhenUp = true }: { label: string; value: string; sub?: string; change?: number | null; goodWhenUp?: boolean }) {
+function Tile({ label, value, sub, change, goodWhenUp = true, hidePhone }: { label: string; value: string; sub?: string; change?: number | null; goodWhenUp?: boolean; hidePhone?: boolean }) {
   const { t } = useApp();
   const good = change == null ? null : change === 0 ? null : (change > 0) === goodWhenUp;
   return (
-    <div className="rounded-xl border border-slate-200 bg-white p-4">
+    <div className={`${hidePhone ? "ph-hide " : ""}rounded-xl border border-slate-200 bg-white p-4`}>
       <div className="text-xs font-medium uppercase tracking-wide text-slate-500">{label}</div>
       <div className="mt-1 text-xl font-bold text-slate-900">{value}</div>
       <div className="mt-0.5 flex flex-wrap items-center gap-x-2 text-xs">
@@ -190,14 +190,15 @@ function Body({ data: d }: { data: Insights }) {
         <Tile label={t("bills")} value={String(k.bills)} change={pct(k.bills, p.bills)} sub={`${t("avgBill")} ${money(k.avgBill)}`} />
         <Tile label={t("collection")} value={money(k.collection)} change={pct(k.collection, p.collection)} sub={`${t("atCounter")} ${money(k.cashUpi)}`} />
         <Tile label={t("creditGiven")} value={money(k.credit)} change={pct(k.credit, p.credit)} goodWhenUp={false} />
-        <Tile label={t("creditRecovered")} value={money(k.recovered)} change={pct(k.recovered, p.recovered)} sub={recoveryRate != null ? `${recoveryRate}% ${t("ofCreditGiven")}` : undefined} />
-        <Tile label={t("purchases")} value={money(k.purchases)} change={pct(k.purchases, p.purchases)} goodWhenUp={false} />
-        <Tile label={t("discountGiven")} value={money(k.discount)} change={pct(k.discount, p.discount)} goodWhenUp={false} />
-        <Tile label={t("activeFarmers")} value={String(k.activeFarmers)} change={pct(k.activeFarmers, p.activeFarmers)} sub={`${t("newFarmers")} ${k.newFarmers}`} />
-        <Tile label={t("itemsPerBill")} value={String(k.itemsPerBill)} change={pct(k.itemsPerBill, p.itemsPerBill)} />
-        <Tile label={t("expenses")} value={money(k.expenses)} change={pct(k.expenses, p.expenses)} goodWhenUp={false} />
+        <Tile hidePhone label={t("creditRecovered")} value={money(k.recovered)} change={pct(k.recovered, p.recovered)} sub={recoveryRate != null ? `${recoveryRate}% ${t("ofCreditGiven")}` : undefined} />
+        <Tile hidePhone label={t("purchases")} value={money(k.purchases)} change={pct(k.purchases, p.purchases)} goodWhenUp={false} />
+        <Tile hidePhone label={t("discountGiven")} value={money(k.discount)} change={pct(k.discount, p.discount)} goodWhenUp={false} />
+        <Tile hidePhone label={t("activeFarmers")} value={String(k.activeFarmers)} change={pct(k.activeFarmers, p.activeFarmers)} sub={`${t("newFarmers")} ${k.newFarmers}`} />
+        <Tile hidePhone label={t("itemsPerBill")} value={String(k.itemsPerBill)} change={pct(k.itemsPerBill, p.itemsPerBill)} />
+        <Tile hidePhone label={t("expenses")} value={money(k.expenses)} change={pct(k.expenses, p.expenses)} goodWhenUp={false} />
       </div>
 
+      <div className="ph-hide flex flex-col gap-4">
       <div className="grid gap-4 lg:grid-cols-2 [&>*]:min-w-0">
         <Card title={`${t("netSales")} — ${t(d.trendUnit === "hour" ? "byHour" : d.trendUnit === "day" ? "byDay" : "byWeek")}`}>
           <BarChart data={d.trend.map((x) => ({ label: x.label, values: [x.sales] }))} series={[{ name: t("netSales"), color: SERIES[0] }]} format={shortMoney} />
@@ -297,6 +298,8 @@ function Body({ data: d }: { data: Insights }) {
           </Table>
         )}
       </Card>
+      </div>
+      <p className="ph-only text-xs text-slate-500">{t("insightsPhoneNote")}</p>
       <p className="text-xs text-slate-500">{t("insightsNote")}</p>
     </div>
   );

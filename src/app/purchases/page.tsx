@@ -48,8 +48,8 @@ function PurchasesPage() {
       <Card>
         <div className="mb-3 grid gap-2 sm:grid-cols-[1fr_160px_160px]">
           <Input placeholder={t("search")} value={q} onChange={(e) => setQ(e.target.value)} />
-          <Input type="date" value={from} onChange={(e) => setFrom(e.target.value)} />
-          <Input type="date" value={to} onChange={(e) => setTo(e.target.value)} />
+          <Input type="date" value={from} onChange={(e) => setFrom(e.target.value)} className="ph-hide" />
+          <Input type="date" value={to} onChange={(e) => setTo(e.target.value)} className="ph-hide" />
         </div>
         {filtered.length === 0 ? (
           <Empty>{t("noData")}</Empty>
@@ -60,7 +60,7 @@ function PurchasesPage() {
                 <th>{t("date")}</th>
                 <th>{t("suppliers")}</th>
                 <th>{t("billNo")}</th>
-                <th>{t("dueDate")}</th>
+                <th className="ph-hide">{t("dueDate")}</th>
                 <th className="text-right">{t("total")}</th>
               </tr>
             </thead>
@@ -70,7 +70,7 @@ function PurchasesPage() {
                   <td>{fmtDate(p.date)}</td>
                   <td>{p.supplierName}</td>
                   <td><button className="text-emerald-800 underline" onClick={() => setOpen(p)}>{p.billNo}</button></td>
-                  <td>{fmtDate(p.dueDate)}</td>
+                  <td className="ph-hide">{fmtDate(p.dueDate)}</td>
                   <td className="text-right">{money(p.total)}</td>
                 </tr>
               ))}

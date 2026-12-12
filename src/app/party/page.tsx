@@ -38,6 +38,7 @@ function PartyView({ party }: { party: Party }) {
   const [edit, setEdit] = useState(false);
   const [pay, setPay] = useState(false);
   const [settle, setSettle] = useState(false);
+  const [showAll, setShowAll] = useState(false);
   const [from, setFrom] = useState("");
   const [to, setTo] = useState(today());
   // Re-run when any related table changes.
@@ -71,10 +72,10 @@ function PartyView({ party }: { party: Party }) {
         {(isFarmer || can("payments")) && <Button onClick={() => setPay(true)}>{t(isFarmer ? "takePayment" : "makePayment")}</Button>}
       </div>
 
-      <div className="no-print mb-4 grid gap-3 sm:grid-cols-3">
+      <div className="no-print mb-4 grid grid-cols-2 gap-3 sm:grid-cols-3">
         <Card><div className="text-xs uppercase text-slate-500">{t("balance")}</div><div className={`text-2xl font-bold ${l.balance > 0 ? "text-red-700" : "text-emerald-700"}`}>{money(l.balance)}</div></Card>
         <Card><div className="text-xs uppercase text-slate-500">{t("overdue")}</div><div className="text-2xl font-bold text-amber-700">{money(open.filter((d) => d.dueDate < td).reduce((s, d) => s + d.due, 0))}</div></Card>
-        {isFarmer && <Card><div className="text-xs uppercase text-slate-500">{t("creditLimit")}</div><div className="text-2xl font-bold">{party.creditLimit ? money(party.creditLimit) : "—"}</div></Card>}
+        {isFarmer && party.creditLimit > 0 && <Card><div className="text-xs uppercase text-slate-500">{t("creditLimit")}</div><div className="text-2xl font-bold">{money(party.creditLimit)}</div></Card>}
       </div>
 
       {isFarmer && interest.total > 0 && (
@@ -94,10 +95,20 @@ function PartyView({ party }: { party: Party }) {
         </Card>
       )}
 
-      <Card className="no-print mb-4" title={`${t("due")} — ${t("billNo")}`}>
-        {open.length === 0 ? <Empty>{t("noData")}</Empty> : <OpenTable docs={open} />}
-      </Card>
+      {open.length > 0 && (
+        <Card className="no-print mb-4" title={t("unpaidBills")}>
+          <OpenTable docs={open} />
+        </Card>
+      )}
 
+      {!showAll && (
+        <div className="ph-only no-print">
+          <button onClick={() => setShowAll(true)} className="w-full rounded-xl border border-slate-200 bg-white px-4 py-3 text-sm font-semibold text-emerald-800">
+            {t("showStatement")} ▾
+          </button>
+        </div>
+      )}
+      <div className={showAll ? "" : "ph-hide"}>
       <Card
         title={`${t("statement")} — ${party.name}`}
         action={
@@ -173,6 +184,8 @@ function PartyView({ party }: { party: Party }) {
         </Card>
       )}
 
+      </div>
+
       {settle && <SettleModal party={party} balance={l.balance} onClose={() => setSettle(false)} />}
       {edit && <PartyForm type={party.type} party={party} onClose={() => setEdit(false)} />}
       {pay && <PaymentModal party={party} docs={open} onClose={() => setPay(false)} />}
@@ -188,10 +201,10 @@ function OpenTable({ docs }: { docs: OpenDoc[] }) {
       <thead>
         <tr>
           <th>{t("billNo")}</th>
-          <th>{t("date")}</th>
+          <th className="ph-hide">{t("date")}</th>
           <th>{t("dueDate")}</th>
-          <th className="text-right">{t("amount")}</th>
-          <th className="text-right">{t("paid")}</th>
+          <th className="ph-hide text-right">{t("amount")}</th>
+          <th className="ph-hide text-right">{t("paid")}</th>
           <th className="text-right">{t("due")}</th>
         </tr>
       </thead>
@@ -199,10 +212,10 @@ function OpenTable({ docs }: { docs: OpenDoc[] }) {
         {docs.map((d) => (
           <tr key={d.docId}>
             <td>{d.no}</td>
-            <td>{fmtDate(d.date)}</td>
+            <td className="ph-hide">{fmtDate(d.date)}</td>
             <td>{fmtDate(d.dueDate)} {d.dueDate < td && <Badge tone="red">{t("overdue")}</Badge>}</td>
-            <td className="text-right">{money(d.amount)}</td>
-            <td className="text-right">{money(d.paid)}</td>
+            <td className="ph-hide text-right">{money(d.amount)}</td>
+            <td className="ph-hide text-right">{money(d.paid)}</td>
             <td className="text-right font-semibold">{money(d.due)}</td>
           </tr>
         ))}

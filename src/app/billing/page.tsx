@@ -48,6 +48,8 @@ function BillingPage() {
   const fromEstimate = params.get("from"); // turn an estimate into a bill
   const isEstimate = params.get("mode") === "estimate" || !!estimateId;
   const [estimate, setEstimate] = useState<Estimate | null>(null);
+  const [showDate, setShowDate] = useState(false);
+  const [showTax, setShowTax] = useState(false);
   const [validTill, setValidTill] = useState(addDays(today(), 15));
   const [estNote, setEstNote] = useState("");
   const [editing, setEditing] = useState<Sale | null>(null);
@@ -343,8 +345,15 @@ function BillingPage() {
           <Card>
             <div className="grid gap-3 sm:grid-cols-[1fr_170px]">
               <PartySearch type="farmer" value={party} onPick={setParty} allowNone />
-              <Input type="date" value={date} onChange={(e) => setDate(e.target.value)} />
+              <Input type="date" value={date} onChange={(e) => setDate(e.target.value)} className={date === today() && !showDate ? "ph-hide" : ""} />
             </div>
+            {date === today() && !showDate && (
+              <div className="ph-only">
+                <button className="mt-2 text-sm text-emerald-800 underline" onClick={() => setShowDate(true)}>
+                  📅 {t("today")} ({fmtDate(date)}) · {t("changeDate")}
+                </button>
+              </div>
+            )}
             {party && (
               <div className="mt-2 text-sm text-slate-600">
                 {t("balance")}: <b className={partyBal > 0 ? "text-red-700" : ""}>{money(partyBal)}</b>
@@ -366,11 +375,11 @@ function BillingPage() {
               <div className="mt-3">
                 <div className="mb-1 text-xs font-medium text-slate-500">{t("topProducts")}</div>
                 <div className="flex flex-wrap gap-1.5">
-                  {topProducts!.map((p) => (
+                  {topProducts!.map((p, n) => (
                     <button
                       key={p.id}
                       onClick={() => addProduct(p)}
-                      className="rounded-full border border-slate-300 bg-white px-3 py-1.5 text-sm hover:border-emerald-500 hover:bg-emerald-50"
+                      className={`${n >= 6 ? "ph-hide " : ""}rounded-full border border-slate-300 bg-white px-3 py-1.5 text-sm hover:border-emerald-500 hover:bg-emerald-50`}
                     >
                       + {p.name}
                     </button>
@@ -416,13 +425,20 @@ function BillingPage() {
         </div>
         <Card className="h-fit lg:sticky lg:top-20">
           <div className="space-y-1 text-sm">
-            <Row label={t("taxable")} value={money(tot.taxable)} />
-            <Row label={t("tax")} value={money(tot.tax)} />
-            <Row label={t("roundOff")} value={money(tot.roundOff)} />
+            <div className={showTax ? "space-y-1" : "ph-hide space-y-1"}>
+              <Row label={t("taxable")} value={money(tot.taxable)} />
+              <Row label={t("tax")} value={money(tot.tax)} />
+              <Row label={t("roundOff")} value={money(tot.roundOff)} />
+            </div>
             <div className="flex justify-between border-t pt-2 text-xl font-bold">
               <span>{t("netTotal")}</span>
               <span>{money(tot.total)}</span>
             </div>
+            {!showTax && (
+              <div className="ph-only">
+                <button className="text-xs text-slate-500 underline" onClick={() => setShowTax(true)}>{t("gstDetails")} ▾</button>
+              </div>
+            )}
           </div>
           {isEstimate ? (
             <div className="mt-4 grid gap-2">
@@ -461,6 +477,17 @@ function BillingPage() {
           </Button>
         </Card>
       </div>
+      {rows.length > 0 && (
+        <div className="ph-only no-print">
+          {/* Phone: the save button stays above the bottom menu while adding items. */}
+          <div className="h-16" />
+          <div className="fixed inset-x-0 bottom-[60px] z-30 border-t border-slate-200 bg-white px-3 py-2">
+            <Button className="w-full text-base" disabled={busy} onClick={() => document.getElementById("save-bill")?.click()}>
+              {t(isEstimate ? "saveEstimate" : "saveBill")} · {money(tot.total)}
+            </Button>
+          </div>
+        </div>
+      )}
     </>
   );
 }

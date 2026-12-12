@@ -3,6 +3,16 @@ import type { Lang } from "./types";
 type Dict = Record<string, string>;
 
 const en: Dict = {
+  today: "Today",
+  appGroup: "App",
+  fullView: "Show full version",
+  fullViewHint: "Show everything on this phone, like on a PC (bigger tables, exports, registers).",
+  changeDate: "change date",
+  gstDetails: "GST details",
+  moreFilters: "More",
+  unpaidBills: "Unpaid bills",
+  showStatement: "Show statement and history",
+  insightsPhoneNote: "Charts and detailed tables are on the PC, or turn on 'Show full version' in More.",
   syncChecking: "Checking with the cloud…",
   syncAllSaved: "All saved, in the cloud too",
   syncLocalOnly: "Saved on this device · {n} not in cloud yet",
@@ -728,6 +738,16 @@ const en: Dict = {
 };
 
 const hi: Dict = {
+  today: "आज",
+  appGroup: "ऐप",
+  fullView: "पूरा वर्ज़न दिखाएँ",
+  fullViewHint: "इस फ़ोन पर सब कुछ PC जैसा दिखाएँ (बड़ी टेबल, एक्सपोर्ट, रजिस्टर)।",
+  changeDate: "तारीख बदलें",
+  gstDetails: "GST जानकारी",
+  moreFilters: "और",
+  unpaidBills: "बाकी बिल",
+  showStatement: "स्टेटमेंट और इतिहास देखें",
+  insightsPhoneNote: "चार्ट और पूरी टेबल PC पर हैं, या 'और' में 'पूरा वर्ज़न दिखाएँ' चालू करें।",
   syncChecking: "क्लाउड से जाँच रहे हैं…",
   syncAllSaved: "सब सेव, क्लाउड में भी",
   syncLocalOnly: "इस डिवाइस में सेव · {n} क्लाउड में जाना बाकी",
@@ -1453,6 +1473,16 @@ const hi: Dict = {
 };
 
 const mr: Dict = {
+  today: "आज",
+  appGroup: "ॲप",
+  fullView: "पूर्ण आवृत्ती दाखवा",
+  fullViewHint: "या फोनवर सर्व काही PC सारखे दाखवा (मोठी टेबल, एक्सपोर्ट, रजिस्टर).",
+  changeDate: "तारीख बदला",
+  gstDetails: "GST माहिती",
+  moreFilters: "अधिक",
+  unpaidBills: "बाकी बिले",
+  showStatement: "स्टेटमेंट आणि इतिहास पहा",
+  insightsPhoneNote: "चार्ट आणि सविस्तर टेबल PC वर आहेत, किंवा 'अधिक' मध्ये 'पूर्ण आवृत्ती दाखवा' चालू करा.",
   syncChecking: "क्लाउडशी तपासत आहे…",
   syncAllSaved: "सर्व सेव्ह, क्लाउडमध्येही",
   syncLocalOnly: "या डिव्हाइसमध्ये सेव्ह · {n} क्लाउडमध्ये जाणे बाकी",

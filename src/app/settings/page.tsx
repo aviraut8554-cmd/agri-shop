@@ -88,9 +88,9 @@ function SettingsPage() {
         {tab === "data" && (
           <>
             <BackupCard />
-            <ImportCard />
+            <div className="ph-hide"><ImportCard /></div>
             <DemoCard />
-            <AuditCard />
+            <div className="ph-hide"><AuditCard /></div>
           </>
         )}
         {tab === "plan" && <PlanCard />}

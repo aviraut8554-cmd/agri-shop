@@ -47,8 +47,8 @@ function SalesList() {
       <Card>
         <div className="mb-3 grid gap-2 sm:grid-cols-[1fr_160px_160px]">
           <Input placeholder={t("search")} value={q} onChange={(e) => setQ(e.target.value)} />
-          <Input type="date" value={from} onChange={(e) => setFrom(e.target.value)} />
-          <Input type="date" value={to} onChange={(e) => setTo(e.target.value)} />
+          <Input type="date" value={from} onChange={(e) => setFrom(e.target.value)} className="ph-hide" />
+          <Input type="date" value={to} onChange={(e) => setTo(e.target.value)} className="ph-hide" />
         </div>
         <div className="mb-2 text-sm text-slate-600">
           {list.length} · {t("total")} <b>{money(sum)}</b>
@@ -60,10 +60,10 @@ function SalesList() {
             <thead>
               <tr>
                 <th>{t("billNo")}</th>
-                <th>{t("date")}</th>
+                <th className="ph-hide">{t("date")}</th>
                 <th>{t("name")}</th>
                 <th className="text-right">{t("total")}</th>
-                <th className="text-right">{t("credit")}</th>
+                <th className="ph-hide text-right">{t("credit")}</th>
               </tr>
             </thead>
             <tbody>
@@ -71,11 +71,12 @@ function SalesList() {
                 <tr key={s.id} className={s.status === "cancelled" ? "line-through opacity-50" : ""}>
                   <td>
                     <Link className="font-medium text-emerald-800 underline" href={`/sales/?id=${s.id}`}>{s.billNo}</Link>
+                    <div className="ph-only text-xs text-slate-500">{fmtDate(s.date)}</div>
                   </td>
-                  <td>{fmtDate(s.date)}</td>
+                  <td className="ph-hide">{fmtDate(s.date)}</td>
                   <td>{s.partyName}</td>
-                  <td className="text-right">{money(s.total)}</td>
-                  <td className="text-right">{s.credit > 0 ? money(s.credit) : "—"}</td>
+                  <td className="text-right">{money(s.total)}{s.credit > 0 && <div className="ph-only text-xs text-amber-700">{t("credit")} {money(s.credit)}</div>}</td>
+                  <td className="ph-hide text-right">{s.credit > 0 ? money(s.credit) : "—"}</td>
                 </tr>
               ))}
             </tbody>

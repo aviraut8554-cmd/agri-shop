@@ -87,6 +87,7 @@ function ProductsPage() {
   const filter = (useSearchParams().get("filter") ?? "") as Filter;
   const setFilter = (f: Filter) => router.replace(f ? `/products/?filter=${f}` : "/products/");
   const [q, setQ] = useState("");
+  const [moreFilters, setMoreFilters] = useState(false);
   const [cat, setCat] = useState("");
   const [edit, setEdit] = useState<Product | "new" | null>(null);
   const [view, setView] = useState<Product | null>(null);
@@ -137,16 +138,22 @@ function ProductsPage() {
             <button
               key={f || "all"}
               onClick={() => setFilter(f)}
-              className={`rounded-full px-3 py-1.5 text-sm font-medium ${filter === f ? "bg-emerald-700 text-white" : f === "expired" && counts.expired ? "bg-red-50 text-red-700 ring-1 ring-red-200" : "bg-slate-100 text-slate-700"}`}
+              // Phone: only the everyday filters, the rest behind "More".
+              className={`${!moreFilters && filter !== f && !["", "low", "near"].includes(f) && !(f === "expired" && counts.expired) ? "ph-hide " : ""}rounded-full px-3 py-1.5 text-sm font-medium ${filter === f ? "bg-emerald-700 text-white" : f === "expired" && counts.expired ? "bg-red-50 text-red-700 ring-1 ring-red-200" : "bg-slate-100 text-slate-700"}`}
             >
               {t(label)}
               {f && counts[f] ? ` (${counts[f]})` : ""}
             </button>
           ))}
+          {!moreFilters && (
+            <span className="ph-only">
+              <button onClick={() => setMoreFilters(true)} className="rounded-full bg-slate-100 px-3 py-1.5 text-sm font-medium text-slate-700">{t("moreFilters")} ▾</button>
+            </span>
+          )}
         </div>
         <div className="mb-3 grid gap-2 sm:grid-cols-[1fr_200px]">
           <Input placeholder={t("search")} value={q} onChange={(e) => setQ(e.target.value)} />
-          <Select value={cat} onChange={(e) => setCat(e.target.value)}>
+          <Select value={cat} onChange={(e) => setCat(e.target.value)} className={moreFilters || cat ? "" : "ph-hide"}>
             <option value="">{t("all")}</option>
             {CATS.map((c) => <option key={c} value={c}>{t(c)}</option>)}
           </Select>
@@ -154,6 +161,33 @@ function ProductsPage() {
         {list.length === 0 ? (
           <Empty>{t("noData")}</Empty>
         ) : (
+          <>
+          <div className="ph-only">
+            <div className="divide-y divide-slate-100">
+              {list.map((p) => {
+                const i = info?.get(p.id);
+                const s = i?.qty ?? 0;
+                const left = i?.nearest ? daysBetween(td, i.nearest) : null;
+                return (
+                  <div key={p.id} className={`flex items-center gap-3 py-3 ${p.active ? "" : "opacity-50"}`}>
+                    <button className="min-w-0 flex-1 text-left" onClick={() => setView(p)}>
+                      <div className="truncate font-medium">{p.name}</div>
+                      <div className="text-xs text-slate-500">
+                        <span className={s <= p.reorderLevel ? "font-semibold text-red-700" : ""}>{t("stock")} {s} {p.unit}</span>
+                        {left !== null && left < 0 && <> · <span className="text-red-700">{t("expired")}</span></>}
+                        {left !== null && left >= 0 && left <= 90 && <> · <span className="text-amber-700">{left} {t("days")}</span></>}
+                      </div>
+                    </button>
+                    <div className="text-right">
+                      <div className="font-semibold">₹{p.saleRate}</div>
+                      {can("prices") && <button className="text-xs text-emerald-800 underline" onClick={() => setEdit(p)}>{t("edit")}</button>}
+                    </div>
+                  </div>
+                );
+              })}
+            </div>
+          </div>
+          <div className="ph-hide">
           <Table>
             <thead>
               <tr>
@@ -208,6 +242,8 @@ function ProductsPage() {
               })}
             </tbody>
           </Table>
+          </div>
+          </>
         )}
       </Card>
       {edit && <ProductForm product={edit === "new" ? null : edit} onClose={() => setEdit(null)} />}

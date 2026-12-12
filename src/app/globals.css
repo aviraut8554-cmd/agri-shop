@@ -46,3 +46,20 @@ input[type="number"]::-webkit-outer-spin-button {
 @page {
   margin: 4mm;
 }
+
+/* Phone view: .ph-hide parts disappear on small screens and .ph-only parts
+   appear there, unless the user picks "Show full version" (body.full-view). */
+.ph-only {
+  display: none !important;
+}
+@media (max-width: 639px) {
+  body:not(.full-view) .ph-hide {
+    display: none !important;
+  }
+  body:not(.full-view) .ph-only {
+    display: revert !important;
+  }
+  body:not(.full-view) table.tbl {
+    min-width: 0 !important;
+  }
+}

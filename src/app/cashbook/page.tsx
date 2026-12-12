@@ -48,7 +48,7 @@ export default function CashbookPage() {
         action={
           <div className="flex flex-wrap gap-2">
             <Input type="date" value={date} onChange={(e) => setDate(e.target.value)} className="w-44" />
-            <ExportBar
+            <div className="ph-hide"><ExportBar
               targetId="cashbook-area"
               fileName={`cashbook-${date}`}
               sheets={() => ({
@@ -71,7 +71,7 @@ export default function CashbookPage() {
                 Payments: cb.pays.map((x) => ({ Direction: x.direction, Amount: x.amount, Mode: x.mode, Reference: x.reference })),
                 Expenses: cb.exps.map((x) => ({ Head: x.head, Amount: x.amount, Mode: x.mode, Note: x.note })),
               })}
-            />
+            /></div>
           </div>
         }
       >
@@ -84,7 +84,7 @@ export default function CashbookPage() {
         <Stat label={`${t("upi")} / ${t("bank")} in`} value={money(cb.upiSales + cb.bankIn)} />
         <Stat label={t("credit")} value={money(cb.creditSales)} tone="amber" />
       </div>
-      <div className="grid gap-4 lg:grid-cols-2">
+      <div className="grid gap-4 lg:grid-cols-2 [&>*]:min-w-0">
         <Card title={t("cash")}>
           <Table>
             <tbody>

@@ -78,7 +78,7 @@ export default function ReportsPage() {
       {tabs.length > 1 && (
         <div className="mb-3 flex flex-wrap gap-2">
           {tabs.map((x) => (
-            <button key={x.id} onClick={() => setTab(x.id)} className={`rounded-lg px-3 py-2 text-sm font-semibold ${tab === x.id ? "bg-emerald-700 text-white" : "border border-slate-300 bg-white"}`}>
+            <button key={x.id} onClick={() => setTab(x.id)} className={`${x.id !== "sales" && tab !== x.id ? "ph-hide " : ""}rounded-lg px-3 py-2 text-sm font-semibold ${tab === x.id ? "bg-emerald-700 text-white" : "border border-slate-300 bg-white"}`}>
               {t(x.label)}
             </button>
           ))}

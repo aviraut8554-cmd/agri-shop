@@ -14,6 +14,24 @@ export function Shell({ children }: { children: ReactNode }) {
   const { t, shop, user, logout, lang, setLang, online, sync, runSync, can, has, isAdmin, member } = useApp();
   const path = usePathname() || "/";
   const [more, setMore] = useState(false);
+  const [full, setFull] = useState(false);
+  // "Show full version" on a phone: remembered on this device.
+  useEffect(() => {
+    let on = false;
+    try {
+      on = localStorage.getItem("fullView") === "1";
+    } catch {}
+    document.body.classList.toggle("full-view", on);
+    const id = setTimeout(() => setFull(on), 0);
+    return () => clearTimeout(id);
+  }, []);
+  const setFullView = (on: boolean) => {
+    setFull(on);
+    document.body.classList.toggle("full-view", on);
+    try {
+      localStorage.setItem("fullView", on ? "1" : "0");
+    } catch {}
+  };
   const router = useRouter();
   // F2 anywhere: start a new bill.
   useEffect(() => {
@@ -98,12 +116,12 @@ export function Shell({ children }: { children: ReactNode }) {
             );
           })()}
           <Bell />
-          <select value={lang} onChange={(e) => setLang(e.target.value as Lang)} className="rounded-md border border-slate-300 px-2 py-1.5 text-sm" aria-label={t("language")}>
+          <select value={lang} onChange={(e) => setLang(e.target.value as Lang)} className="ph-hide rounded-md border border-slate-300 px-2 py-1.5 text-sm" aria-label={t("language")}>
             <option value="en">EN</option>
             <option value="hi">हिं</option>
             <option value="mr">मरा</option>
           </select>
-          <button onClick={logout} className="whitespace-nowrap rounded-md px-2 py-1.5 text-sm text-slate-600 hover:bg-slate-100" title={`${user.name} · ${t("signOut")}`}>
+          <button onClick={logout} className="ph-hide whitespace-nowrap rounded-md px-2 py-1.5 text-sm text-slate-600 hover:bg-slate-100" title={`${user.name} · ${t("signOut")}`}>
             <span className="hidden sm:inline">{user.name} </span>⇄
           </button>
         </header>
@@ -172,11 +190,11 @@ export function Shell({ children }: { children: ReactNode }) {
       {more && (
         <div className="no-print fixed inset-0 z-30 bg-black/40 lg:hidden" onClick={() => setMore(false)}>
           <div className="absolute inset-x-0 bottom-[60px] max-h-[75vh] overflow-y-auto rounded-t-2xl bg-white p-4 pb-6" onClick={(e) => e.stopPropagation()}>
-            {[...moreSections, ...sections.filter((s) => s.id !== "accounts" && s.id !== "more" && s.id !== "today")].map((s) => (
+            {(full ? [...moreSections, ...sections.filter((s) => s.id !== "accounts" && s.id !== "more" && s.id !== "today")] : moreSections).map((s) => (
               <div key={s.id} className="mb-4">
                 <div className="mb-2 text-xs font-semibold uppercase tracking-wide text-slate-500">{s.icon} {t(s.key)}</div>
                 <div className="grid grid-cols-2 gap-2 sm:grid-cols-3">
-                  {s.items.map((i) => (
+                  {s.items.filter((i) => full || !i.pcOnly).map((i) => (
                     <Link
                       key={i.href}
                       href={i.href}
@@ -189,6 +207,21 @@ export function Shell({ children }: { children: ReactNode }) {
                 </div>
               </div>
             ))}
+            <div className="mb-2 text-xs font-semibold uppercase tracking-wide text-slate-500">{t("appGroup")}</div>
+            <div className="grid grid-cols-2 gap-2">
+              <select value={lang} onChange={(e) => setLang(e.target.value as Lang)} className="rounded-xl border border-slate-200 px-3 py-3 text-sm font-semibold" aria-label={t("language")}>
+                <option value="mr">मराठी</option>
+                <option value="hi">हिंदी</option>
+                <option value="en">English</option>
+              </select>
+              <button onClick={logout} className="rounded-xl border border-slate-200 px-3 py-3 text-left text-sm font-semibold text-slate-700">
+                {t("signOut")} <span className="block truncate text-xs font-normal text-slate-500">{user.name}</span>
+              </button>
+            </div>
+            <label className="mt-3 flex items-start gap-3 rounded-xl border border-slate-200 px-3 py-3 text-sm">
+              <input type="checkbox" className="mt-0.5 h-5 w-5" checked={full} onChange={(e) => setFullView(e.target.checked)} />
+              <span><span className="font-semibold">{t("fullView")}</span><span className="block text-xs text-slate-500">{t("fullViewHint")}</span></span>
+            </label>
           </div>
         </div>
       )}

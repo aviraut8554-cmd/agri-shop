@@ -8,6 +8,7 @@ export interface NavItem {
   admin?: boolean;
   feature?: Feature; // hidden when the owner switches this part off
   notStaff?: boolean; // billing staff do not see it
+  pcOnly?: boolean; // hidden in the phone menu unless the full version is on
 }
 
 export interface Section {
@@ -70,10 +71,10 @@ export const SECTIONS: Section[] = [
     key: "sec_more",
     icon: "⚙",
     items: [
-      { href: "/compliance/", key: "compliance", feature: "compliance", notStaff: true },
-      { href: "/schemes/", key: "schemes", perm: "seeCost", feature: "schemes" },
+      { href: "/compliance/", key: "compliance", feature: "compliance", notStaff: true, pcOnly: true },
+      { href: "/schemes/", key: "schemes", perm: "seeCost", feature: "schemes", pcOnly: true },
       { href: "/settings/", key: "settings" },
-      { href: "/admin/", key: "admin", admin: true },
+      { href: "/admin/", key: "admin", admin: true, pcOnly: true },
     ],
   },
 ];

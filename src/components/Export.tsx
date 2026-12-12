@@ -42,7 +42,7 @@ export function ExportBar({
   };
   return (
     <div className="flex gap-2 print:hidden" data-noprint>
-      {sheets && <Button variant="secondary" onClick={excel}>{t("exportExcel")}</Button>}
+      {sheets && <Button variant="secondary" className="ph-hide" onClick={excel}>{t("exportExcel")}</Button>}
       <Button variant="secondary" onClick={pdf} disabled={busy}>{busy ? "…" : "PDF"}</Button>
     </div>
   );
