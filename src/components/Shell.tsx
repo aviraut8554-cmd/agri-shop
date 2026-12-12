@@ -84,6 +84,14 @@ export function Shell({ children }: { children: ReactNode }) {
           ))}
         </nav>
         <div className="px-4 pt-4 text-xs text-slate-400">F2 = {t("billing")}</div>
+        <div className="m-2 mt-6 rounded-lg border border-slate-200 p-3">
+          <div className="truncate text-sm font-semibold">👤 {user.name}</div>
+          <div className="truncate text-xs text-slate-500">{member.email}</div>
+          <div className="text-xs text-slate-500">{t(member.role)}</div>
+          <button onClick={logout} className="mt-2 w-full rounded-md border border-slate-300 px-3 py-2 text-sm font-medium text-slate-700 hover:bg-slate-100">
+            ⎋ {t("signOut")}
+          </button>
+        </div>
       </aside>
 
       <div className="flex min-w-0 flex-1 flex-col">
@@ -121,8 +129,12 @@ export function Shell({ children }: { children: ReactNode }) {
             <option value="hi">हिं</option>
             <option value="mr">मरा</option>
           </select>
-          <button onClick={logout} className="ph-hide whitespace-nowrap rounded-md px-2 py-1.5 text-sm text-slate-600 hover:bg-slate-100" title={`${user.name} · ${t("signOut")}`}>
-            <span className="hidden sm:inline">{user.name} </span>⇄
+          <button
+            onClick={logout}
+            className="ph-hide whitespace-nowrap rounded-md border border-slate-300 px-3 py-1.5 text-sm font-medium text-slate-700 hover:bg-slate-100"
+            title={`${user.name} · ${member.email}`}
+          >
+            ⎋ {t("signOut")}
           </button>
         </header>
 
@@ -190,6 +202,15 @@ export function Shell({ children }: { children: ReactNode }) {
       {more && (
         <div className="no-print fixed inset-0 z-30 bg-black/40 lg:hidden" onClick={() => setMore(false)}>
           <div className="absolute inset-x-0 bottom-[60px] max-h-[75vh] overflow-y-auto rounded-t-2xl bg-white p-4 pb-6" onClick={(e) => e.stopPropagation()}>
+            <div className="mb-4 flex items-center gap-3 rounded-xl border border-slate-200 p-3">
+              <div className="min-w-0 flex-1">
+                <div className="truncate text-sm font-semibold">👤 {user.name}</div>
+                <div className="truncate text-xs text-slate-500">{member.email} · {t(member.role)}</div>
+              </div>
+              <button onClick={logout} className="shrink-0 rounded-lg border border-slate-300 px-3 py-2 text-sm font-semibold text-slate-700">
+                ⎋ {t("signOut")}
+              </button>
+            </div>
             {(full ? [...moreSections, ...sections.filter((s) => s.id !== "accounts" && s.id !== "more" && s.id !== "today")] : moreSections).map((s) => (
               <div key={s.id} className="mb-4">
                 <div className="mb-2 text-xs font-semibold uppercase tracking-wide text-slate-500">{s.icon} {t(s.key)}</div>
@@ -214,9 +235,7 @@ export function Shell({ children }: { children: ReactNode }) {
                 <option value="hi">हिंदी</option>
                 <option value="en">English</option>
               </select>
-              <button onClick={logout} className="rounded-xl border border-slate-200 px-3 py-3 text-left text-sm font-semibold text-slate-700">
-                {t("signOut")} <span className="block truncate text-xs font-normal text-slate-500">{user.name}</span>
-              </button>
+
             </div>
             <label className="mt-3 flex items-start gap-3 rounded-xl border border-slate-200 px-3 py-3 text-sm">
               <input type="checkbox" className="mt-0.5 h-5 w-5" checked={full} onChange={(e) => setFullView(e.target.checked)} />
