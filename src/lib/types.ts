@@ -23,6 +23,8 @@ export type PaperSize = "58mm" | "80mm" | "a4";
 
 export interface Shop extends SyncFields {
   name: string;
+  mainDeviceId?: string; // Starter plan: the one device that may make entries
+  lastCloudBackup?: string; // date of the newest daily cloud copy
   address: string;
   phone: string;
   gstin: string;
@@ -39,8 +41,8 @@ export interface Shop extends SyncFields {
 }
 
 /** Optional parts of the app the owner can switch off to keep screens simple. */
-export type Feature = "estimates" | "orders" | "schemes" | "interest" | "compliance" | "insights";
-export const FEATURES: Feature[] = ["estimates", "orders", "schemes", "interest", "compliance", "insights"];
+export type Feature = "estimates" | "orders" | "schemes" | "interest" | "compliance" | "insights" | "reminders" | "recovery" | "marketing" | "reorder";
+export const FEATURES: Feature[] = ["compliance", "estimates", "orders", "schemes", "interest", "insights", "reminders", "recovery", "marketing", "reorder"];
 
 export interface User extends SyncFields {
   name: string;
@@ -118,6 +120,12 @@ export interface Party extends SyncFields {
   address?: string;
   pin?: string;
   noInterest?: 0 | 1; // farmer: never charge interest
+  agristackId?: string; // farmer: government AgriStack Farmer ID
+  marketingOk?: 0 | 1; // farmer agreed to receive offers and advice
+  lastRemindedAt?: string; // when the last udhaar reminder was sent
+  followUpDate?: string; // farmer promised to pay by this date (no reminders before it)
+  followUpNote?: string; // what the farmer said
+  promiseAmount?: number;
 }
 
 export interface LineItem {

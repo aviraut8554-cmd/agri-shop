@@ -40,6 +40,8 @@ export const SECTIONS: Section[] = [
     items: [
       { href: "/farmers/", key: "farmers" },
       { href: "/dues/", key: "dues" },
+      { href: "/recovery/", key: "recovery", feature: "reminders", notStaff: true },
+      { href: "/offers/", key: "offers", feature: "marketing", notStaff: true },
       { href: "/suppliers/", key: "suppliers", notStaff: true },
     ],
     also: ["/party/"],
@@ -54,6 +56,7 @@ export const SECTIONS: Section[] = [
       { href: "/purchase/", key: "purchase", perm: "purchase" },
       { href: "/purchases/", key: "purchases", perm: "purchase" },
       { href: "/orders/", key: "orders", perm: "purchase", feature: "orders" },
+      { href: "/reorder/", key: "reorder", perm: "purchase", feature: "reorder" },
     ],
   },
   {
@@ -73,6 +76,7 @@ export const SECTIONS: Section[] = [
     icon: "⚙",
     items: [
       { href: "/compliance/", key: "compliance", feature: "compliance", notStaff: true, pcOnly: true },
+      { href: "/board/", key: "board", feature: "compliance", notStaff: true },
       { href: "/schemes/", key: "schemes", perm: "seeCost", feature: "schemes", pcOnly: true },
       { href: "/settings/", key: "settings" },
       { href: "/admin/", key: "admin", admin: true, pcOnly: true },

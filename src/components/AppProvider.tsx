@@ -3,7 +3,8 @@
 import { createContext, useCallback, useContext, useEffect, useMemo, useState, type ReactNode } from "react";
 import { useLiveQuery } from "dexie-react-hooks";
 import type { Session } from "@supabase/supabase-js";
-import { SHOP_ID_KEY, db, getSetting, setSetting, stamp } from "@/lib/db";
+import { SHOP_ID_KEY, db, getSetting, nowIso, setSetting, setWriteLock, stamp, today } from "@/lib/db";
+import { accessMode, normalPlan, oneDeviceOnly, planIncludes, type AccessMode } from "@/lib/plans";
 import { translate } from "@/lib/i18n";
 import type { Lang, Role, Shop, User, Feature } from "@/lib/types";
 import { INDIAN_STATES } from "@/lib/calc";
@@ -33,11 +34,24 @@ interface AppCtx {
   ctx: { shopId: string; user: string };
   can: (action: Perm) => boolean;
   has: (f: Feature) => boolean;
+  /** What the plan allows on this device today (see lib/plans). */
+  access: Access;
   isAdmin: boolean;
   logout: () => void;
   online: boolean;
   sync: SyncState;
   runSync: () => void;
+}
+
+export interface Access {
+  mode: AccessMode;
+  reason: "" | "ended" | "offlineTooLong" | "otherDevice" | "inactive";
+  plan: string;
+  daysLeft: number | null;
+  endsOn: string;
+  mainDeviceName: string;
+  /** Owner on a one-device plan: make this device the shop's device. */
+  useThisDevice: () => Promise<void>;
 }
 
 const isStale = (o: string) => !!o && Date.now() - Date.parse(o) > 24 * 3600 * 1000;
@@ -75,6 +89,9 @@ export function AppProvider({ children }: { children: ReactNode }) {
   const [sync, setSync] = useState<SyncState>({ state: "idle", pending: -1, lastSync: "", error: "" });
   const [openMsg, setOpenMsg] = useState("");
   const [isAdmin, setIsAdmin] = useState(false);
+  const planCheckedAt = useLiveQuery(() => getSetting("planCheckedAt"), []) ?? "";
+  const myDeviceId = useLiveQuery(() => getSetting("deviceId"), []) ?? "";
+  const devices = useLiveQuery(() => db.devices.toArray(), []);
   const t = useCallback((k: string) => translate(lang, k), [lang]);
 
   // Start-up: language, saved session, cached shop membership (works offline).
@@ -137,6 +154,7 @@ export function AppProvider({ children }: { children: ReactNode }) {
       const list = await myMemberships();
       const fresh = list.find((x) => x.shopId === member.shopId);
       if (!fresh) throw new Error("errNotMember");
+      await setSetting("planCheckedAt", nowIso());
       if (JSON.stringify(fresh) !== JSON.stringify(member)) {
         await setCachedMember(fresh);
         setMember(fresh);
@@ -174,6 +192,21 @@ export function AppProvider({ children }: { children: ReactNode }) {
   useEffect(() => {
     if (phase === "ready" && navigator.onLine) amIPlatformAdmin().then(setIsAdmin);
   }, [phase]);
+
+  // Backup layers 1 and 2: keep browser storage, and write the daily file to the chosen folder.
+  const shopName = shop?.name ?? "";
+  const isOwner = member?.role === "owner";
+  useEffect(() => {
+    if (phase !== "ready" || !shopName) return;
+    import("@/lib/backup").then(async (b) => {
+      await b.keepStorage();
+      if (isOwner) await b.folderBackup(shopName).catch(() => {});
+    });
+    const timer = setInterval(() => {
+      if (isOwner) import("@/lib/backup").then((b) => b.folderBackup(shopName).catch(() => {}));
+    }, 60 * 60 * 1000);
+    return () => clearInterval(timer);
+  }, [phase, shopName, isOwner]);
 
   // The shop record must exist locally (first device, or older cloud shops).
   useEffect(() => {
@@ -223,8 +256,37 @@ export function AppProvider({ children }: { children: ReactNode }) {
     [lang],
   );
 
-  const value = useMemo<AppCtx | null>(() => {
+  const access = useMemo<Access | null>(() => {
     if (!shop || !member) return null;
+    const info = accessInfo(member);
+    const base = accessMode({ usable: info.usable, lastOnlineCheck: planCheckedAt, todayIso: today() });
+    let reason: Access["reason"] = base.reason;
+    if (member.active === false) reason = "inactive";
+    // One-device plan: the shop's chosen device, else the first one registered.
+    const live = (devices ?? []).filter((d) => !d.deleted).sort((a, b) => a.createdAt.localeCompare(b.createdAt));
+    const main = live.find((d) => d.id === shop.mainDeviceId) ?? live[0];
+    if (!reason && oneDeviceOnly(member.plan) && main && myDeviceId && main.id !== myDeviceId) reason = "otherDevice";
+    return {
+      mode: reason ? "readOnly" : "full",
+      reason,
+      plan: normalPlan(member.plan),
+      daysLeft: info.daysLeft,
+      endsOn: info.endsOn,
+      mainDeviceName: main?.name ?? "",
+      useThisDevice: async () => {
+        if (!myDeviceId) return;
+        await db.shops.update(shop.id, { mainDeviceId: myDeviceId, updatedAt: nowIso() });
+      },
+    };
+  }, [shop, member, planCheckedAt, devices, myDeviceId]);
+
+  // Keep the database lock in step with the plan.
+  useEffect(() => {
+    setWriteLock(access && access.mode === "readOnly" ? access.reason : "");
+  }, [access]);
+
+  const value = useMemo<AppCtx | null>(() => {
+    if (!shop || !member || !access) return null;
     const user: User = {
       id: member.userId,
       shopId: member.shopId,
@@ -245,21 +307,21 @@ export function AppProvider({ children }: { children: ReactNode }) {
       t,
       ctx: { shopId: shop.id, user: member.displayName },
       can: (a) => PERMS[member.role].includes(a) && !(a === "purchase" && member.role === "staff" && shop.staffCanPurchase === 0),
-      has: (f) => shop.features?.[f] !== 0,
+      has: (f) => planIncludes(member.plan, f) && shop.features?.[f] !== 0,
+      access,
       isAdmin,
       logout,
       online,
       sync,
       runSync,
     };
-  }, [shop, member, lang, setLang, t, logout, online, sync, runSync, isAdmin]);
+  }, [shop, member, access, lang, setLang, t, logout, online, sync, runSync, isAdmin]);
 
   if (phase === "loading") return <Splash />;
   if (phase === "auth" || (!session && phase === "pick")) return <AuthScreen lang={lang} setLang={setLang} onDone={() => setPhase("pick")} />;
   if (phase === "pick") return <ShopPicker lang={lang} onOpen={openShop} onLogout={logout} />;
   if (phase === "opening") return <Splash text={openMsg} />;
   if (!value || !member) return <Splash />;
-  if (!accessInfo(member).usable) return <Expired member={member} t={t} onLogout={logout} onRetry={runSync} />;
   return <Ctx.Provider value={value}>{children}</Ctx.Provider>;
 }
 
@@ -279,25 +341,6 @@ function defaultShop(id: string, name: string, owner: string, lang: Lang, state:
     }),
     id,
   };
-}
-
-function Expired({ member, t, onLogout, onRetry }: { member: Membership; t: (k: string) => string; onLogout: () => void; onRetry: () => void }) {
-  const info = accessInfo(member);
-  const download = async () => {
-    const { exportAllData } = await import("@/lib/backup");
-    await exportAllData(member.shopName);
-  };
-  return (
-    <div className="mx-auto flex min-h-screen max-w-md flex-col justify-center gap-3 p-6 text-center">
-      <h1 className="text-xl font-bold">{member.shopName}</h1>
-      <p className="text-slate-700">{member.active ? t("planEnded").replace("{date}", info.endsOn) : t("shopInactive")}</p>
-      {member.contactNote && <p className="text-sm text-slate-600">{member.contactNote}</p>}
-      <p className="text-sm text-slate-500">{t("planEndedHelp")}</p>
-      <Button onClick={onRetry}>{t("checkAgain")}</Button>
-      {member.role === "owner" && <Button variant="secondary" onClick={download}>{t("downloadAllData")}</Button>}
-      <button className="text-sm text-slate-600 underline" onClick={onLogout}>{t("signOut")}</button>
-    </div>
-  );
 }
 
 function Splash({ text = "…" }: { text?: string }) {

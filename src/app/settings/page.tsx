@@ -2,10 +2,15 @@
 
 import { useCallback, useEffect, useState } from "react";
 import { accessInfo, setSupportAccess, supa } from "@/lib/cloud";
+import { FEATURE_TIER, planIncludes, normalPlan } from "@/lib/plans";
+import { CATALOG } from "@/lib/catalog";
 import { seedDemo } from "@/lib/demo";
 import { useLiveQuery } from "dexie-react-hooks";
 import * as XLSX from "xlsx";
-import { dailyCloudBackup, downloadCloudBackup, exportAllData, listCloudBackups, restoreBackup } from "@/lib/backup";
+import {
+  allowBackupFolderAgain, backupFolder, chooseBackupFolder, dailyCloudBackup, downloadCloudBackup, exportAllData, folderBackup,
+  folderBackupSupported, folderPermission, forgetBackupFolder, keepStorage, listCloudBackups, restoreBackup, shareBackup, storageKept,
+} from "@/lib/backup";
 import { useApp } from "@/components/AppProvider";
 import { Suspended } from "@/components/Suspended";
 import { useRouter, useSearchParams } from "next/navigation";
@@ -87,6 +92,8 @@ function SettingsPage() {
         {tab === "features" && <FeaturesCard />}
         {tab === "data" && (
           <>
+            <CatalogCard />
+            <BackupLayersCard />
             <BackupCard />
             <div className="ph-hide"><ImportCard /></div>
             <DemoCard />
@@ -591,7 +598,7 @@ function PlanCard() {
   return (
     <Card title={t("planTitle")}>
       <div className="grid grid-cols-2 gap-2 text-sm">
-        <div>{t("plan")}: <b>{t("plan_" + (member.plan || "trial"))}</b></div>
+        <div>{t("plan")}: <b>{t("plan_" + normalPlan(member.plan))}</b></div>
         <div>{t("validTill")}: <b>{info.endsOn ? fmtDate(info.endsOn) : t("noEnd")}</b>{info.daysLeft !== null && info.daysLeft <= 15 && <Badge tone="amber">{info.daysLeft} {t("days")}</Badge>}</div>
       </div>
       {member.contactNote && <p className="mt-2 text-sm text-slate-600">{member.contactNote}</p>}
@@ -620,7 +627,7 @@ function PlanCard() {
 }
 
 function FeaturesCard() {
-  const { t, shop, ctx, has } = useApp();
+  const { t, shop, ctx, has, member } = useApp();
   const toggle = async (f: Feature, on: boolean) => {
     await db.shops.update(shop.id, { features: { ...(shop.features ?? {}), [f]: on ? 1 : 0 }, updatedAt: nowIso() });
     await audit(ctx.shopId, ctx.user, "shops", shop.id, "update", `feature ${f} ${on ? "on" : "off"}`);
@@ -630,15 +637,142 @@ function FeaturesCard() {
       <p className="mb-3 text-sm text-slate-600">{t("featuresHint")}</p>
       <div className="flex flex-col gap-3">
         {FEATURES.map((f) => (
-          <label key={f} className="flex items-start gap-3 text-sm">
-            <input type="checkbox" className="mt-0.5 h-5 w-5 shrink-0" checked={has(f)} onChange={(e) => toggle(f, e.target.checked)} />
+          <label key={f} className={`flex items-start gap-3 text-sm ${planIncludes(member.plan, f) ? "" : "opacity-60"}`}>
+            <input type="checkbox" className="mt-0.5 h-5 w-5 shrink-0" checked={has(f)} disabled={!planIncludes(member.plan, f)} onChange={(e) => toggle(f, e.target.checked)} />
             <span>
               <span className="font-semibold">{t("feat_" + f)}</span>
+              {!planIncludes(member.plan, f) && <span className="ml-2 rounded bg-slate-100 px-1.5 py-0.5 text-xs font-semibold text-slate-600">{t("inPlan").replace("{plan}", t("plan_" + FEATURE_TIER[f]))}</span>}
               <span className="block text-xs text-slate-500">{t("featHint_" + f)}</span>
             </span>
           </label>
         ))}
       </div>
+    </Card>
+  );
+}
+
+/** The three backup layers and when each last ran, in plain words. */
+function BackupLayersCard() {
+  const { t, shop, member } = useApp();
+  const [ver, setVer] = useState(0);
+  const st = useLiveQuery(async () => ({ kept: await storageKept(), perm: await folderPermission(), folder: (await backupFolder())?.name ?? "" }), [ver]);
+  const kept = st ? st.kept : null;
+  const perm = st?.perm ?? "none";
+  const folderName = st?.folder ?? "";
+  const [msg, setMsg] = useState("");
+  const lastFolder = useLiveQuery(() => getSetting("lastFolderBackup"), []) ?? "";
+  const lastFile = useLiveQuery(() => getSetting("lastBackup"), []) ?? "";
+  const lastCloudHere = useLiveQuery(() => getSetting(`cloudBackup:${shop.id}`), [shop.id]) ?? "";
+  const lastCloud = [lastCloudHere, shop.lastCloudBackup ?? ""].sort().reverse()[0];
+  const refresh = () => setVer((v) => v + 1);
+  const owner = member.role === "owner";
+  const when = (iso: string) => (iso ? fmtDate(iso.slice(0, 10)) : t("never"));
+  const run = async (fn: () => Promise<unknown>, ok: string) => {
+    setMsg("");
+    try {
+      await fn();
+      setMsg(t(ok));
+    } catch (e) {
+      const m = (e as Error).message;
+      if (!/abort/i.test(m)) setMsg(t(m));
+    }
+    refresh();
+  };
+  return (
+    <Card title={t("bk3Title")}>
+      <p className="mb-3 text-sm text-slate-600">{t("bk3Hint")}</p>
+      <ol className="flex flex-col gap-3 text-sm">
+        <li className="rounded-xl border border-slate-200 p-3">
+          <div className="font-semibold">1. {t("bk3Device")}</div>
+          <div className="mt-1 text-slate-600">
+            {kept === null ? "…" : kept ? `✓ ${t("bk3Kept")}` : t("bk3NotKept")}
+          </div>
+          {kept === false && (
+            <Button variant="secondary" className="mt-2" onClick={() => run(keepStorage, "")}>{t("bk3KeepBtn")}</Button>
+          )}
+        </li>
+        <li className="rounded-xl border border-slate-200 p-3">
+          <div className="font-semibold">2. {t("bk3File")}</div>
+          {folderBackupSupported() ? (
+            <>
+              <div className="mt-1 text-slate-600">
+                {perm === "none" ? t("bk3NoFolder") : `${t("bk3Folder")}: ${folderName} · ${t("bk3Last")}: ${when(lastFolder)}`}
+              </div>
+              {perm === "prompt" && <p className="mt-1 text-amber-700">{t("bk3AllowAgainHint")}</p>}
+              {owner && (
+                <div className="mt-2 flex flex-wrap gap-2">
+                  {perm === "none" && <Button variant="secondary" onClick={() => run(async () => { await chooseBackupFolder(); await folderBackup(shop.name, true); }, "bk3FolderSet")}>{t("bk3Choose")}</Button>}
+                  {perm === "prompt" && <Button onClick={() => run(async () => { if (await allowBackupFolderAgain()) await folderBackup(shop.name, true); }, "bk3Done")}>{t("bk3AllowAgain")}</Button>}
+                  {perm === "granted" && <Button variant="secondary" onClick={() => run(() => folderBackup(shop.name, true), "bk3Done")}>{t("bk3Now")}</Button>}
+                  {perm !== "none" && <Button variant="ghost" onClick={() => run(forgetBackupFolder, "")}>{t("bk3Change")}</Button>}
+                </div>
+              )}
+            </>
+          ) : (
+            <>
+              <div className="mt-1 text-slate-600">{t("bk3PhoneHint")} {t("bk3Last")}: {when(lastFile)}</div>
+              <Button variant="secondary" className="mt-2" onClick={() => run(() => shareBackup(shop.name), "bk3Done")}>{t("bk3Share")}</Button>
+            </>
+          )}
+        </li>
+        <li className="rounded-xl border border-slate-200 p-3">
+          <div className="font-semibold">3. {t("bk3Cloud")}</div>
+          <div className="mt-1 text-slate-600">{t("bk3CloudHint")} {t("bk3Last")}: {when(lastCloud)}</div>
+        </li>
+      </ol>
+      {msg && <p className="mt-2 text-sm">{msg}</p>}
+    </Card>
+  );
+}
+
+/** Add common unbranded products in one go; names already in the shop are skipped. */
+function CatalogCard() {
+  const { t, ctx } = useApp();
+  const [cats, setCats] = useState<Set<Category>>(new Set(["fertilizer", "pesticide", "seed"]));
+  const [msg, setMsg] = useState("");
+  const [busy, setBusy] = useState(false);
+  const add = async () => {
+    setBusy(true);
+    setMsg("");
+    try {
+      const have = new Set((await db.products.toArray()).filter((p) => !p.deleted).map((p) => p.name.trim().toLowerCase()));
+      let n = 0;
+      for (const c of CATALOG) {
+        if (!cats.has(c.category) || have.has(c.name.toLowerCase())) continue;
+        const prod = stamp(ctx.shopId, ctx.user, {
+          name: c.name, nameLocal: "", category: c.category, company: "", technical: c.technical, code: "", hsn: c.hsn, gstRate: c.gstRate,
+          mrp: 0, saleRate: 0, unit: c.unit, packSize: c.packSize, reorderLevel: 0, batchTracked: 1 as const, active: 1 as const,
+        });
+        await db.products.add(prod);
+        n++;
+      }
+      await audit(ctx.shopId, ctx.user, "products", "", "create", `starter list: ${n} products`);
+      setMsg(t("catalogAdded").replace("{n}", String(n)));
+    } catch (e) {
+      setMsg(t((e as Error).message));
+    } finally {
+      setBusy(false);
+    }
+  };
+  return (
+    <Card title={t("catalogTitle")}>
+      <p className="mb-2 text-sm text-slate-600">{t("catalogHint").replace("{n}", String(CATALOG.length))}</p>
+      <p className="mb-3 rounded-lg bg-amber-50 px-3 py-2 text-sm text-amber-900">⚠ {t("catalogGstWarn")}</p>
+      <div className="mb-3 flex flex-wrap gap-3 text-sm">
+        {(["fertilizer", "pesticide", "seed"] as Category[]).map((c) => (
+          <label key={c} className="flex items-center gap-2">
+            <input
+              type="checkbox"
+              className="h-5 w-5"
+              checked={cats.has(c)}
+              onChange={(e) => setCats((s) => { const n = new Set(s); if (e.target.checked) n.add(c); else n.delete(c); return n; })}
+            />
+            {t(c)} ({CATALOG.filter((x) => x.category === c).length})
+          </label>
+        ))}
+      </div>
+      <Button disabled={busy || cats.size === 0} onClick={add}>{t("catalogAdd")}</Button>
+      {msg && <p className="mt-2 text-sm">{msg}</p>}
     </Card>
   );
 }

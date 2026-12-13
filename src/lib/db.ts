@@ -50,6 +50,8 @@ export class AgriDB extends Dexie {
   purchaseOrders!: Table<PurchaseOrder, string>;
   schemes!: Table<Scheme, string>;
   posChecks!: Table<PosCheck, string>;
+  /** Local only: things a browser can remember but not sync, such as the backup folder. */
+  handles!: Table<{ key: string; value: unknown }, string>;
 
   constructor() {
     super("agri-shop");
@@ -79,6 +81,7 @@ export class AgriDB extends Dexie {
       schemes: "id, company, supplierId, to, status",
       posChecks: "id, date, productId",
     });
+    this.version(4).stores({ handles: "key" });
   }
 }
 
@@ -100,14 +103,29 @@ export function markRemote() {
   const tx = Dexie.currentTransaction as unknown as MarkedTx | null;
   if (tx) tx.__remote = true;
 }
+/** Read-only mode (plan ended, plan not checked for too long, or a second device on a
+ * one-device plan): no new or changed shop records on this device. Records from the
+ * cloud still arrive, the shop record (settings) can change, and devices can register. */
+let writeLock = "";
+export function setWriteLock(reason: string) {
+  writeLock = reason;
+}
+export function isWriteLocked(): string {
+  return writeLock;
+}
+const ALWAYS_WRITABLE = new Set<string>(["shops", "devices"]);
+
 for (const name of SYNC_TABLES) {
   const table = db.table(name);
   table.hook("creating", (_key, obj, tx) => {
-    (obj as { _dirty?: number })._dirty = (tx as unknown as MarkedTx).__remote ? 0 : 1;
+    const remote = (tx as unknown as MarkedTx).__remote;
+    if (!remote && writeLock && !ALWAYS_WRITABLE.has(name)) throw new Error("errReadOnly");
+    (obj as { _dirty?: number })._dirty = remote ? 0 : 1;
   });
   table.hook("updating", (mods, _key, _obj, tx) => {
     if ((tx as unknown as MarkedTx).__remote) return undefined;
     if ("_dirty" in (mods as object)) return undefined;
+    if (writeLock && !ALWAYS_WRITABLE.has(name)) throw new Error("errReadOnly");
     return { _dirty: 1 };
   });
 }

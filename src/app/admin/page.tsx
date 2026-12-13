@@ -5,6 +5,7 @@ import { useApp } from "@/components/AppProvider";
 import { Badge, Button, Card, Empty, Field, Input, Modal, PageTitle, Select, Table } from "@/components/ui";
 import { fmtDate } from "@/lib/calc";
 import { supa } from "@/lib/cloud";
+import { normalPlan } from "@/lib/plans";
 import { downloadText } from "@/lib/exports";
 
 interface AdminShop {
@@ -94,7 +95,7 @@ export default function AdminPage() {
                       <div className="font-medium">{s.name}</div>
                       <div className="text-xs text-slate-500">{s.owner_email} · {s.members} {t("users")} · {fmtDate(s.created_at.slice(0, 10))}</div>
                     </td>
-                    <td>{t("plan_" + s.plan)} <Badge tone={st.tone}>{st.label}</Badge></td>
+                    <td>{t("plan_" + normalPlan(s.plan))} <Badge tone={st.tone}>{st.label}</Badge></td>
                     <td>{s.plan === "trial" ? fmtDate(s.trial_ends_at.slice(0, 10)) : s.paid_until ? fmtDate(s.paid_until) : t("noEnd")}</td>
                     <td className="text-right">{s.records}</td>
                     <td>{s.last_activity ? new Date(s.last_activity).toLocaleString("en-IN") : "—"}</td>
@@ -117,7 +118,7 @@ export default function AdminPage() {
 
 function EditShop({ shop, onClose, onSaved }: { shop: AdminShop; onClose: () => void; onSaved: () => void }) {
   const { t } = useApp();
-  const [plan, setPlan] = useState(shop.plan);
+  const [plan, setPlan] = useState(normalPlan(shop.plan));
   const [active, setActive] = useState(shop.active);
   const [trialEnds, setTrialEnds] = useState(shop.trial_ends_at.slice(0, 10));
   const [paidUntil, setPaidUntil] = useState(shop.paid_until ?? "");
@@ -127,7 +128,7 @@ function EditShop({ shop, onClose, onSaved }: { shop: AdminShop; onClose: () => 
     const base = paidUntil && paidUntil > new Date().toISOString().slice(0, 10) ? new Date(paidUntil) : new Date();
     base.setMonth(base.getMonth() + n);
     setPaidUntil(base.toISOString().slice(0, 10));
-    if (plan === "trial") setPlan("basic");
+    if (plan === "trial") setPlan("starter");
   };
   const save = async () => {
     setErr("");
@@ -149,8 +150,9 @@ function EditShop({ shop, onClose, onSaved }: { shop: AdminShop; onClose: () => 
           <Field label={t("plan")}>
             <Select value={plan} onChange={(e) => setPlan(e.target.value)}>
               <option value="trial">{t("plan_trial")}</option>
-              <option value="basic">{t("plan_basic")}</option>
+              <option value="starter">{t("plan_starter")}</option>
               <option value="pro">{t("plan_pro")}</option>
+              <option value="promax">{t("plan_promax")}</option>
             </Select>
           </Field>
           <label className="flex items-end gap-2 pb-2 text-sm"><input type="checkbox" className="h-5 w-5" checked={active} onChange={(e) => setActive(e.target.checked)} />{t("shopActive")}</label>

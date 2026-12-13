@@ -6,12 +6,22 @@ import { useEffect, useState, type ReactNode } from "react";
 import { useApp } from "./AppProvider";
 import { cx } from "./ui";
 import { Bell } from "./Bell";
+import { InstallButton } from "./Install";
 import { SECTIONS, matches, sectionOf, type NavItem } from "./nav";
-import { accessInfo } from "@/lib/cloud";
+import { REMIND_DAYS } from "@/lib/plans";
+import { BACKUP_WARN_DAYS, newestBackup } from "@/lib/backup";
+import { useLiveQuery } from "dexie-react-hooks";
 import type { Lang } from "@/lib/types";
 
 export function Shell({ children }: { children: ReactNode }) {
-  const { t, shop, user, logout, lang, setLang, online, sync, runSync, can, has, isAdmin, member } = useApp();
+  const { t, shop, user, logout, lang, setLang, online, sync, runSync, can, has, isAdmin, member, access } = useApp();
+  // Backup warning: nothing backed up for more than a week (a brand-new shop gets a week first).
+  const newest = useLiveQuery(async () => {
+    const n = await newestBackup(shop.id);
+    const age = (iso: string) => (Date.now() - Date.parse(iso)) / 86400000;
+    return { at: n.at, old: n.at ? age(n.at) > BACKUP_WARN_DAYS : !!shop.createdAt && age(shop.createdAt) > BACKUP_WARN_DAYS };
+  }, [shop.id, shop.createdAt]);
+  const backupOld = !!newest?.old;
   const path = usePathname() || "/";
   const [more, setMore] = useState(false);
   const [full, setFull] = useState(false);
@@ -164,14 +174,40 @@ export function Shell({ children }: { children: ReactNode }) {
             ⚠ {t("syncStale").replace("{n}", String(sync.pending)).replace("{date}", new Date(sync.oldestPending).toLocaleDateString("en-IN"))}
           </div>
         )}
-        {(() => {
-          const a = accessInfo(member);
-          return a.daysLeft !== null && a.daysLeft <= 7 && member.role === "owner" ? (
+        {member.role === "owner" && backupOld && (
+          <Link href="/settings/?tab=data" className="no-print block bg-red-100 px-4 py-2 text-center text-sm text-red-900 underline-offset-2 hover:underline">
+            ⚠ {newest?.at ? t("backupOld").replace("{date}", newest.at) : t("backupNever")}
+          </Link>
+        )}
+        {access.mode === "readOnly" ? (
+          <div className="no-print flex flex-wrap items-center justify-center gap-2 bg-red-100 px-4 py-2 text-center text-sm text-red-900">
+            <span>
+              🔒 {t("ro_" + access.reason).replace("{date}", access.endsOn).replace("{device}", access.mainDeviceName)} {t("roStillSee")}
+            </span>
+            {member.contactNote && access.reason !== "otherDevice" && <span className="text-red-800">{member.contactNote}</span>}
+            {access.reason !== "otherDevice" && online && (
+              <button className="rounded-lg border border-red-300 bg-white px-3 py-1 font-semibold" onClick={runSync}>{t("checkAgain")}</button>
+            )}
+            {access.reason === "otherDevice" && member.role === "owner" && (
+              <button
+                className="rounded-lg border border-red-300 bg-white px-3 py-1 font-semibold"
+                onClick={async () => {
+                  if (confirm(t("useThisDeviceConfirm").replace("{device}", access.mainDeviceName))) await access.useThisDevice();
+                }}
+              >
+                {t("useThisDevice")}
+              </button>
+            )}
+          </div>
+        ) : (
+          access.daysLeft !== null &&
+          access.daysLeft <= REMIND_DAYS &&
+          member.role === "owner" && (
             <div className="no-print bg-amber-100 px-4 py-2 text-center text-sm text-amber-900">
-              {t("planEndsSoon").replace("{n}", String(a.daysLeft)).replace("{date}", a.endsOn)}
+              {t("planEndsSoon").replace("{n}", String(access.daysLeft)).replace("{date}", access.endsOn)}
             </div>
-          ) : null;
-        })()}
+          )
+        )}
         <main className="mx-auto w-full max-w-6xl flex-1 p-3 pb-24 sm:p-5 sm:pb-24 lg:pb-5">{children}</main>
       </div>
 
@@ -235,7 +271,7 @@ export function Shell({ children }: { children: ReactNode }) {
                 <option value="hi">हिंदी</option>
                 <option value="en">English</option>
               </select>
-
+              <InstallButton />
             </div>
             <label className="mt-3 flex items-start gap-3 rounded-xl border border-slate-200 px-3 py-3 text-sm">
               <input type="checkbox" className="mt-0.5 h-5 w-5" checked={full} onChange={(e) => setFullView(e.target.checked)} />

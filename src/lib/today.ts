@@ -59,7 +59,7 @@ export async function loadToday(opts: { owner: boolean; staff: boolean; has: (f:
   }
   overdue.sort((a, b) => b.amt - a.amt);
   if (overdue.length)
-    tasks.push({ id: "collect", level: "red", icon: "💰", title: "tdCollect", params: { n: overdue.length, amt: r2(overdue.reduce((s, x) => s + x.amt, 0)) }, detail: names(overdue.map((x) => x.name)), action: "tdSendReminders", href: "/dues/" });
+    tasks.push({ id: "collect", level: "red", icon: "💰", title: "tdCollect", params: { n: overdue.length, amt: r2(overdue.reduce((s, x) => s + x.amt, 0)) }, detail: names(overdue.map((x) => x.name)), action: "tdSendReminders", href: opts.has("reminders") && !opts.staff ? "/recovery/" : "/dues/" });
   if (soon.length)
     tasks.push({ id: "soon", level: "amber", icon: "📅", title: "tdDueSoon", params: { n: soon.length, amt: r2(soon.reduce((s, x) => s + x.amt, 0)) }, detail: names(soon.map((x) => x.name)), action: "tdSee", href: "/dues/" });
 

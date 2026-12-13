@@ -97,20 +97,28 @@ export function PartyForm({ type, party, onClose }: { type: PartyType; party: Pa
       address: "",
       pin: "",
       noInterest: 0 as 0 | 1,
+      agristackId: "",
+      marketingOk: 0 as 0 | 1,
     } as Omit<Party, keyof import("@/lib/types").SyncFields>,
   );
   const set = <K extends keyof typeof f>(k: K, v: (typeof f)[K]) => setF({ ...f, [k]: v });
+  const [err, setErr] = useState("");
   const save = async () => {
     if (!f.name.trim()) return;
-    if (party) {
-      await db.parties.update(party.id, { ...f, updatedAt: nowIso() });
-      await audit(ctx.shopId, ctx.user, "parties", party.id, "update", f.name);
-    } else {
-      const p = stamp(ctx.shopId, ctx.user, f);
-      await db.parties.add(p);
-      await audit(ctx.shopId, ctx.user, "parties", p.id, "create", f.name);
+    setErr("");
+    try {
+      if (party) {
+        await db.parties.update(party.id, { ...f, updatedAt: nowIso() });
+        await audit(ctx.shopId, ctx.user, "parties", party.id, "update", f.name);
+      } else {
+        const p = stamp(ctx.shopId, ctx.user, f);
+        await db.parties.add(p);
+        await audit(ctx.shopId, ctx.user, "parties", p.id, "create", f.name);
+      }
+      onClose();
+    } catch (e) {
+      setErr(t((e as Error).message));
     }
-    onClose();
   };
   return (
     <Modal open onClose={onClose} title={party ? t("edit") : t("add")} wide>
@@ -142,8 +150,18 @@ export function PartyForm({ type, party, onClose }: { type: PartyType; party: Pa
             {t("noInterest")}
           </label>
         )}
+        {type === "farmer" && (
+          <Field label={t("agristackId")}><Input value={f.agristackId ?? ""} onChange={(e) => set("agristackId", e.target.value.trim())} /></Field>
+        )}
+        {type === "farmer" && (
+          <label className="flex items-start gap-2 text-sm sm:col-span-2">
+            <input type="checkbox" className="mt-0.5 h-5 w-5" checked={!!f.marketingOk} onChange={(e) => set("marketingOk", e.target.checked ? 1 : 0)} />
+            <span>{t("marketingOk")}<span className="block text-xs text-slate-500">{t("marketingOkHint")}</span></span>
+          </label>
+        )}
         <Field label={t("notes")} className="sm:col-span-2"><Textarea value={f.notes} onChange={(e) => set("notes", e.target.value)} /></Field>
       </div>
+      {err && <p className="mt-2 text-sm text-red-600">{err}</p>}
       <div className="mt-4 flex justify-end gap-2">
         <Button variant="secondary" onClick={onClose}>{t("cancel")}</Button>
         <Button onClick={save}>{t("save")}</Button>
