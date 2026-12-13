@@ -61,6 +61,7 @@ export const SECTIONS: Section[] = [
     key: "sec_accounts",
     icon: "📊",
     items: [
+      { href: "/close/", key: "closeDay", notStaff: true },
       { href: "/cashbook/", key: "cashbook", notStaff: true },
       { href: "/reports/", key: "reports", notStaff: true },
       { href: "/insights/", key: "insights", perm: "seeCost", feature: "insights" },

@@ -9,7 +9,7 @@ import { PartySearch, ProductSearch } from "@/components/pickers";
 import { Badge, Button, Card, Field, Input, NumInput, PageTitle, Select } from "@/components/ui";
 import { addDays, calcSaleLine, fmtDate, money, totals } from "@/lib/calc";
 import { db, today } from "@/lib/db";
-import { balances, batchesWithStock, isDayLocked, saveSale, updateSale } from "@/lib/ops";
+import { balances, batchesWithStock, isDayLocked, openDocs, saveSale, updateSale } from "@/lib/ops";
 import type { Batch, Estimate, LineItem, Party, Product, Sale } from "@/lib/types";
 import { saveEstimate, setEstimateStatus } from "@/lib/ops2";
 
@@ -46,6 +46,9 @@ function BillingPage() {
   const editId = params.get("edit");
   const estimateId = params.get("estimate"); // edit an estimate
   const fromEstimate = params.get("from"); // turn an estimate into a bill
+  const partyParam = params.get("party"); // start a bill for this farmer
+  const copyId = params.get("copy"); // start again from a bill that was undone
+  const [openLines, setOpenLines] = useState<Set<string>>(new Set());
   const isEstimate = params.get("mode") === "estimate" || !!estimateId;
   const [estimate, setEstimate] = useState<Estimate | null>(null);
   const [showDate, setShowDate] = useState(false);
@@ -68,6 +71,43 @@ function BillingPage() {
       async () => (party ? ((await balances("farmer")).get(party.id) ?? 0) - (editing?.partyId === party.id ? editing.credit : 0) : 0),
       [party, editing],
     ) ?? 0;
+
+  const partyOverdue =
+    useLiveQuery(async () => {
+      if (!party) return 0;
+      const td0 = today();
+      return (await openDocs(party)).filter((d) => d.due > 0 && d.dueDate < td0 && d.docId !== editing?.id).reduce((s, d) => s + d.due, 0);
+    }, [party, editing]) ?? 0;
+
+  // Start a bill for a farmer opened from the khata.
+  useEffect(() => {
+    if (!partyParam) return;
+    db.parties.get(partyParam).then((p) => {
+      if (p && !p.deleted) setParty(p);
+    });
+  }, [partyParam]);
+
+  // After "Undo": the cancelled bill's farmer and items, ready to fix and save again.
+  useEffect(() => {
+    if (!copyId) return;
+    (async () => {
+      const sale = await db.sales.get(copyId);
+      if (!sale) return;
+      const loaded: Row[] = [];
+      for (const li of sale.items) {
+        const product = await db.products.get(li.productId);
+        if (!product) continue;
+        loaded.push({ key: crypto.randomUUID(), product, batches: await batchesFor(li.productId, null), line: li });
+      }
+      setParty(sale.partyId ? ((await db.parties.get(sale.partyId)) ?? null) : null);
+      setRows(loaded);
+      setPayMode(sale.credit > 0 && sale.paidCash + sale.paidUpi > 0 ? "mix" : sale.credit > 0 ? "credit" : sale.paidUpi > 0 && sale.paidCash > 0 ? "mix" : sale.paidUpi > 0 ? "upi" : "cash");
+      setCash(sale.paidCash);
+      setUpi(sale.paidUpi);
+      if (sale.dueDate) setDueDate(sale.dueDate);
+      setSeason(sale.season);
+    })();
+  }, [copyId]);
 
   // Load a saved bill for editing (owner only).
   useEffect(() => {
@@ -182,6 +222,20 @@ function BillingPage() {
     const products = (await db.products.bulkGet(ids)).filter((p): p is Product => !!p && !!p.active && !p.deleted);
     return products.slice(0, 10);
   }, []);
+
+  /** What this farmer buys most often (last 365 days), for one-tap adding. */
+  const partyProducts = useLiveQuery(async () => {
+    if (!party) return [] as Product[];
+    const since = addDays(today(), -365);
+    const n = new Map<string, number>();
+    for (const sale of await db.sales.where("partyId").equals(party.id).toArray()) {
+      if (sale.status !== "active" || sale.date < since) continue;
+      for (const id of new Set(sale.items.map((i) => i.productId))) n.set(id, (n.get(id) ?? 0) + 1);
+    }
+    const ids = [...n.entries()].sort((a, b) => b[1] - a[1]).map(([id]) => id);
+    return (await db.products.bulkGet(ids)).filter((p): p is Product => !!p && !!p.active && !p.deleted).slice(0, 6);
+  }, [party]);
+  const chips = party && (partyProducts ?? []).length > 0 ? partyProducts! : (topProducts ?? []);
 
   /** The selected farmer's last bill, to repeat it. */
   const lastSale = useLiveQuery(async () => {
@@ -327,7 +381,9 @@ function BillingPage() {
       } else {
         const sale = await saveSale(ctx, input);
         if (fromEstimate && estimate) await setEstimateStatus(ctx, estimate.id, "converted", sale.id);
-        router.push(`/sales/?id=${sale.id}&print=1`);
+        // PC: the printer is at the counter, print straight away. Phone: the saved screen offers WhatsApp, PDF and print.
+        const pc = typeof window !== "undefined" && window.innerWidth >= 1024;
+        router.push(`/sales/?id=${sale.id}&done=1${pc ? "&print=1" : ""}`);
       }
     } catch (e) {
       setErr(t((e as Error).message));
@@ -357,6 +413,7 @@ function BillingPage() {
             {party && (
               <div className="mt-2 text-sm text-slate-600">
                 {t("balance")}: <b className={partyBal > 0 ? "text-red-700" : ""}>{money(partyBal)}</b>
+                {partyOverdue > 0.5 && <> · <b className="text-red-700">{t("overdueAmt").replace("{amt}", money(partyOverdue))}</b></>}
                 {party.creditLimit > 0 && <> · {t("creditLimit")}: {money(party.creditLimit)}</>}
               </div>
             )}
@@ -371,15 +428,17 @@ function BillingPage() {
           </Card>
           <Card>
             <ProductSearch onPick={(p) => addProduct(p)} autoFocus />
-            {(topProducts ?? []).length > 0 && (
+            {chips.length > 0 && (
               <div className="mt-3">
-                <div className="mb-1 text-xs font-medium text-slate-500">{t("topProducts")}</div>
+                <div className="mb-1 text-xs font-medium text-slate-500">
+                  {party && (partyProducts ?? []).length > 0 ? t("usuallyBuys").replace("{name}", party.name) : t("topProducts")}
+                </div>
                 <div className="flex flex-wrap gap-1.5">
-                  {topProducts!.map((p, n) => (
+                  {chips.map((p, n) => (
                     <button
                       key={p.id}
                       onClick={() => addProduct(p)}
-                      className={`${n >= 6 ? "ph-hide " : ""}rounded-full border border-slate-300 bg-white px-3 py-1.5 text-sm hover:border-emerald-500 hover:bg-emerald-50`}
+                      className={`${n >= 6 ? "ph-hide " : ""}min-h-[36px] rounded-full border border-emerald-200 bg-emerald-50 px-3 py-1.5 text-sm font-semibold text-emerald-900 hover:border-emerald-500`}
                     >
                       + {p.name}
                     </button>
@@ -402,7 +461,25 @@ function BillingPage() {
                         ×
                       </button>
                     </div>
-                    <div className="mt-2 grid grid-cols-2 gap-2 sm:grid-cols-[2fr_1fr_1fr_1fr_1fr]">
+                    <div className="ph-only">
+                      {/* Phone: quantity with big − / + buttons; batch, rate and discount behind "Change". */}
+                      <div className="mt-2 flex items-center gap-2">
+                        <div className="flex items-center overflow-hidden rounded-xl border border-slate-300">
+                          <button className="h-11 w-11 bg-slate-50 text-xl" aria-label={t("less")} onClick={() => updateLine(r.key, { qty: Math.max(1, r.line.qty - 1) })}>−</button>
+                          <span className="w-12 text-center text-base font-semibold">{r.line.qty}</span>
+                          <button className="h-11 w-11 bg-slate-50 text-xl" aria-label={t("more")} onClick={() => updateLine(r.key, { qty: r.line.qty + 1 })}>+</button>
+                        </div>
+                        <button
+                          className="text-sm font-semibold text-emerald-800 underline"
+                          onClick={() => setOpenLines((s) => { const n = new Set(s); if (n.has(r.key)) n.delete(r.key); else n.add(r.key); return n; })}
+                        >
+                          {openLines.has(r.key) ? t("close") : t("changeLine")}
+                        </button>
+                        <div className="flex-1 text-right text-base font-bold">{money(r.line.amount)}</div>
+                      </div>
+                      <div className="mt-1 text-xs text-slate-500">{[r.line.batchNo && `${t("batch")} ${r.line.batchNo}`, `₹${r.line.rate} / ${r.line.unit}`, r.line.discountPct ? `${r.line.discountPct}% ${t("discount")}` : ""].filter(Boolean).join(" · ")}</div>
+                    </div>
+                    <div className={`${openLines.has(r.key) ? "" : "ph-hide "}mt-2 grid grid-cols-2 gap-2 sm:grid-cols-[2fr_1fr_1fr_1fr_1fr]`}>
                       <Field label={t("batch")}>
                         <Select value={r.line.batchId} onChange={(e) => updateLine(r.key, { batchId: e.target.value })}>
                           {r.batches.map((b) => (
@@ -480,8 +557,18 @@ function BillingPage() {
       {rows.length > 0 && (
         <div className="ph-only no-print">
           {/* Phone: the save button stays above the bottom menu while adding items. */}
-          <div className="h-16" />
+          <div className="h-28" />
           <div className="fixed inset-x-0 bottom-[60px] z-30 border-t border-slate-200 bg-white px-3 py-2">
+            {!isEstimate && (
+              <div className="mb-2 grid grid-cols-4 gap-1">
+                {(["cash", "upi", "credit", "mix"] as const).map((m) => (
+                  <button key={m} onClick={() => setPayMode(m)} className={`h-10 rounded-lg text-sm font-semibold ${payMode === m ? "bg-emerald-700 text-white" : "border border-slate-300 bg-white"}`}>
+                    {m === "mix" ? t("mix") : m === "credit" ? t("creditShort") : t(m)}
+                  </button>
+                ))}
+              </div>
+            )}
+            {err && <p className="mb-1 text-sm text-red-600">{err}</p>}
             <Button className="w-full text-base" disabled={busy} onClick={() => document.getElementById("save-bill")?.click()}>
               {t(isEstimate ? "saveEstimate" : "saveBill")} · {money(tot.total)}
             </Button>

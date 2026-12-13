@@ -48,6 +48,7 @@ function PurchasePage() {
   const [err, setErr] = useState("");
   const [busy, setBusy] = useState(false);
   const [tried, setTried] = useState(false);
+  const [moreFields, setMoreFields] = useState(false);
 
   useEffect(() => {
     if (!editId) return;
@@ -196,8 +197,16 @@ function PurchasePage() {
           <Field label={t("paperTotal")}><NumInput value={paperTotal} onChange={setPaperTotal} /></Field>
         </div>
       </Card>
+      {poRef && !editing && (
+        <div className="mt-3 rounded-2xl border border-emerald-200 bg-emerald-50 px-4 py-3 text-sm text-emerald-900">✓ {t("filledFromOrder")}</div>
+      )}
       <Card className="mt-4">
         <ProductSearch onPick={addProduct} />
+        <div className="ph-only">
+          <button className="mt-2 text-sm font-semibold text-emerald-800 underline" onClick={() => setMoreFields((m) => !m)}>
+            {moreFields ? t("fewerFields") : t("moreFields")}
+          </button>
+        </div>
         <div className="mt-3 flex flex-col divide-y divide-slate-100">
           {rows.map((r, i) => (
             <div key={r.key} className="py-3">
@@ -222,16 +231,21 @@ function PurchasePage() {
                   />
                 </Field>
                 <Field label={t("qty")}><NumInput value={r.line.qty} onChange={(n) => update(r.key, { qty: n })} /></Field>
-                <Field label={t("freeQty")}><NumInput value={r.line.freeQty ?? 0} onChange={(n) => update(r.key, { freeQty: n })} /></Field>
+                <Field label={t("freeQty")} className={moreFields ? "" : "ph-hide"}><NumInput value={r.line.freeQty ?? 0} onChange={(n) => update(r.key, { freeQty: n })} /></Field>
                 <Field label={t("rate")}><NumInput value={r.line.rate} onChange={(n) => update(r.key, { rate: n })} /></Field>
-                <Field label={t("discount")}><NumInput value={r.line.discountPct} onChange={(n) => update(r.key, { discountPct: n })} /></Field>
-                <Field label={t("gst")}>
+                <Field label={t("discount")} className={moreFields ? "" : "ph-hide"}><NumInput value={r.line.discountPct} onChange={(n) => update(r.key, { discountPct: n })} /></Field>
+                <Field label={t("gst")} className={moreFields ? "" : "ph-hide"}>
                   <Select value={r.line.gstRate} onChange={(e) => update(r.key, { gstRate: Number(e.target.value) })}>
                     {[0, 5, 12, 18, 28].map((g) => <option key={g} value={g}>{g}%</option>)}
                   </Select>
                 </Field>
-                <Field label={t("mrp")}><NumInput value={r.line.mrp ?? 0} onChange={(n) => update(r.key, { mrp: n })} /></Field>
+                <Field label={t("mrp")} className={moreFields ? "" : "ph-hide"}><NumInput value={r.line.mrp ?? 0} onChange={(n) => update(r.key, { mrp: n })} /></Field>
               </div>
+              {r.line.expiry && r.line.expiry < today() ? (
+                <div className="mt-1 text-sm font-semibold text-red-700">⚠ {t("expiredBatch")}</div>
+              ) : r.line.expiry && r.line.expiry < addDays(today(), 182) ? (
+                <div className="mt-1 text-sm font-semibold text-amber-700">⚠ {t("shortExpiryWarn")}</div>
+              ) : null}
               <div className="mt-1 text-right text-sm text-slate-600">{t("amount")}: <b>{money(r.line.amount)}</b></div>
             </div>
           ))}
@@ -250,6 +264,17 @@ function PurchasePage() {
           {t("savePurchase")} <span className="hidden text-xs font-normal opacity-80 lg:inline">(F9)</span>
         </Button>
       </Card>
+      {rows.length > 0 && (
+        <div className="ph-only no-print">
+          {/* Phone: save stays in reach above the bottom menu. */}
+          <div className="h-16" />
+          <div className="fixed inset-x-0 bottom-[60px] z-30 border-t border-slate-200 bg-white px-3 py-2">
+            <Button className="w-full text-base" disabled={busy} onClick={() => document.getElementById("save-purchase")?.click()}>
+              {t("savePurchase")} · {money(tot.total)}
+            </Button>
+          </div>
+        </div>
+      )}
     </>
   );
 }

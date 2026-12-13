@@ -22,6 +22,7 @@ export interface TodayData {
   received: number; // cash + UPI at the counter and from khata
   creditGiven: number;
   cashInDrawer: number;
+  closedToday: boolean;
   tasks: Task[];
 }
 
@@ -114,7 +115,7 @@ export async function loadToday(opts: { owner: boolean; staff: boolean; has: (f:
     const y = addDays(td, -1);
     const hadSales = (await db.sales.where("date").equals(y).count()) > 0;
     const closed = (await db.dayClosings.where("date").equals(y).toArray()).some((c) => !c.deleted);
-    if (hadSales && !closed) tasks.push({ id: "close", level: "amber", icon: "🧮", title: "tdCloseDay", params: {}, detail: "", action: "tdSee", href: "/cashbook/" });
+    if (hadSales && !closed) tasks.push({ id: "close", level: "amber", icon: "🧮", title: "tdCloseDay", params: {}, detail: "", action: "tdSee", href: `/close/?date=${y}` });
   }
 
   /* Company schemes ending within 15 days with a slab still in reach. */
@@ -132,6 +133,7 @@ export async function loadToday(opts: { owner: boolean; staff: boolean; has: (f:
     received: r2(active.reduce((s, x) => s + x.paidCash + x.paidUpi, 0) + pays.filter((p) => !p.deleted && p.direction === "in").reduce((s, p) => s + p.amount, 0)),
     creditGiven: r2(active.reduce((s, x) => s + x.credit, 0)),
     cashInDrawer: cb.closing,
+    closedToday: !!cb.closed,
     tasks: tasks.sort((a, b) => rank[a.level] - rank[b.level]),
   };
 }

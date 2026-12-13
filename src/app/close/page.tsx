@@ -1,0 +1,145 @@
+"use client";
+
+import Link from "next/link";
+import { useState } from "react";
+import { useSearchParams } from "next/navigation";
+import { useLiveQuery } from "dexie-react-hooks";
+import { useApp } from "@/components/AppProvider";
+import { Suspended } from "@/components/Suspended";
+import { Button, Card, Input } from "@/components/ui";
+import { fmtDate, money, r2 } from "@/lib/calc";
+import { audit, db, nowIso, stamp, today } from "@/lib/db";
+import { cashBook } from "@/lib/ops";
+
+export default function Page() {
+  return (
+    <Suspended>
+      <ClosePage />
+    </Suspended>
+  );
+}
+
+/** Close the day: what should be in the drawer, what was counted, the difference, then lock. */
+function ClosePage() {
+  const { t, ctx, can, member } = useApp();
+  const date = useSearchParams().get("date") || today();
+  const cb = useLiveQuery(() => cashBook(date), [date]);
+  const [counted, setCounted] = useState<number | null>(null);
+  const [note, setNote] = useState("");
+  const [err, setErr] = useState("");
+  const [busy, setBusy] = useState(false);
+  if (member.role === "staff") return <Card><p className="py-4 text-center text-slate-600">{t("ownerOnly")}</p></Card>;
+  if (!cb) return null;
+  const diff = counted === null ? 0 : r2(counted - cb.closing);
+  const closed = cb.closed;
+
+  const close = async () => {
+    setErr("");
+    if (counted === null) return setErr(t("closeNeedCount"));
+    if (diff !== 0 && !note.trim()) return setErr(t("closeNeedNote"));
+    setBusy(true);
+    try {
+      const d = stamp(ctx.shopId, ctx.user, { date, expectedCash: cb.closing, countedCash: counted, note: note.trim() });
+      await db.dayClosings.add(d);
+      await audit(ctx.shopId, ctx.user, "dayClosings", d.id, "create", `${date} diff ${diff}`);
+    } finally {
+      setBusy(false);
+    }
+  };
+  const reopen = async () => {
+    if (!closed || !confirm(t("reopenConfirm"))) return;
+    await db.dayClosings.update(closed.id, { deleted: 1, updatedAt: nowIso() });
+    await audit(ctx.shopId, ctx.user, "dayClosings", closed.id, "delete", `reopen ${date}`);
+  };
+
+  type L = { label: string; v: number; sign: "" | "+" | "−" };
+  const lines = ([
+    { label: t("openingCash"), v: cb.opening, sign: "" },
+    { label: t("closeCashSales"), v: cb.cashSales, sign: "+" },
+    { label: t("closeCashIn"), v: cb.cashIn, sign: "+" },
+    { label: t("purchaseReturn"), v: cb.refundIn, sign: "+" },
+    { label: t("closeCashOut"), v: cb.cashOut, sign: "−" },
+    { label: t("closeExpenses"), v: cb.expCash, sign: "−" },
+    { label: t("refundCash"), v: cb.refundCash, sign: "−" },
+  ] as L[]).filter((l) => l.sign === "" || l.v !== 0);
+  const notInDrawer = r2(cb.upiSales + cb.bankIn);
+
+  return (
+    <div className="mx-auto max-w-lg">
+      <div className="mb-3 flex items-end justify-between gap-2">
+        <div>
+          <h1 className="text-xl font-bold">{t("closeDay")}</h1>
+          <div className="text-sm text-slate-500">{fmtDate(date)}</div>
+        </div>
+        <Link href={`/cashbook/`} className="text-sm font-semibold text-emerald-800 underline">{t("cashbook")}</Link>
+      </div>
+
+      <Card title={t("closeShouldBe")}>
+        <div className="divide-y divide-slate-100">
+          {lines.map((l) => (
+            <div key={l.label} className="flex justify-between py-2 text-[15px]">
+              <span className="text-slate-600">{l.label}</span>
+              <span className={l.sign === "+" ? "font-semibold text-emerald-700" : l.sign === "−" ? "font-semibold text-red-700" : "font-semibold"}>
+                {l.sign ? `${l.sign} ` : ""}{money(l.v)}
+              </span>
+            </div>
+          ))}
+          <div className="flex justify-between pt-3 text-lg font-bold">
+            <span>{t("closeExpected")}</span>
+            <span>{money(cb.closing)}</span>
+          </div>
+        </div>
+        {notInDrawer > 0 && <p className="mt-2 text-xs text-slate-500">{t("closeUpiNote").replace("{amt}", money(notInDrawer))}</p>}
+      </Card>
+
+      {closed ? (
+        <Card className="mt-3">
+          <div className="text-lg font-bold">🔒 {t("dayClosed")}</div>
+          <div className="mt-2 grid grid-cols-2 gap-2 text-sm">
+            <span>{t("countedCash")}</span><b className="text-right">{money(closed.countedCash)}</b>
+            <span>{t("difference")}</span>
+            <b className={`text-right ${closed.countedCash - closed.expectedCash !== 0 ? "text-red-700" : ""}`}>{money(r2(closed.countedCash - closed.expectedCash))}</b>
+          </div>
+          {closed.note && <p className="mt-2 text-sm text-slate-600">{closed.note}</p>}
+          <p className="mt-3 text-xs text-slate-500">{t("closeLockedHint")}</p>
+          {can("editBills") && <Button variant="secondary" className="mt-3" onClick={reopen}>{t("reopen")}</Button>}
+        </Card>
+      ) : (
+        <>
+          <label className="mt-4 block">
+            <span className="mb-1 block text-base font-bold">{t("closeCounted")}</span>
+            <input
+              type="number"
+              inputMode="decimal"
+              step="any"
+              id="counted-cash"
+              value={counted ?? ""}
+              onChange={(e) => setCounted(e.target.value === "" ? null : Number(e.target.value))}
+              className="h-14 w-full rounded-2xl border-2 border-emerald-700 bg-white px-4 text-2xl font-bold"
+              aria-label={t("countedCash")}
+            />
+          </label>
+          {counted !== null && (
+            <div className={`mt-3 rounded-2xl border p-3 ${diff === 0 ? "border-emerald-200 bg-emerald-50" : "border-amber-200 bg-amber-50"}`}>
+              <div className={`text-base font-bold ${diff === 0 ? "text-emerald-800" : "text-amber-900"}`}>
+                {diff === 0 ? `✓ ${t("closeMatches")}` : (diff < 0 ? t("closeShort") : t("closeExtra")).replace("{amt}", money(Math.abs(diff)))}
+              </div>
+              {diff !== 0 && (
+                <>
+                  <p className="mt-1 text-sm text-amber-900">{t("closeWhy")}</p>
+                  <Input className="mt-2" value={note} onChange={(e) => setNote(e.target.value)} placeholder={t("closeNotePh")} />
+                </>
+              )}
+            </div>
+          )}
+          {err && <p className="mt-3 text-sm text-red-600">{err}</p>}
+          <Button className="mt-4 h-14 w-full text-lg" disabled={busy} onClick={close}>🔒 {t("closeAndLock")}</Button>
+          <p className="mt-2 text-center text-xs text-slate-500">
+            {t("closeLockedHint")}
+            {counted !== null && ` ${t("closeTomorrow").replace("{amt}", money(counted))}`}
+          </p>
+        </>
+      )}
+    </div>
+  );
+}

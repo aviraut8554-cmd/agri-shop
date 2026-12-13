@@ -1,10 +1,11 @@
 "use client";
 
+import Link from "next/link";
 import { useState } from "react";
 import { useLiveQuery } from "dexie-react-hooks";
 import { useApp } from "@/components/AppProvider";
 import { Badge, Button, Card, Field, Input, NumInput, PageTitle, Select, Stat, Table } from "@/components/ui";
-import { money, r2 } from "@/lib/calc";
+import { money } from "@/lib/calc";
 import { audit, db, nowIso, stamp, today } from "@/lib/db";
 import { cashBook } from "@/lib/ops";
 import { ExportBar } from "@/components/Export";
@@ -17,8 +18,6 @@ export default function CashbookPage() {
   const [date, setDate] = useState(today());
   const cb = useLiveQuery(() => cashBook(date), [date]);
   const [exp, setExp] = useState({ head: HEADS[0], amount: 0, mode: "cash" as PayMode, note: "" });
-  const [counted, setCounted] = useState(0);
-  const [note, setNote] = useState("");
   if (!cb) return null;
   const locked = !!cb.closed;
 
@@ -28,12 +27,6 @@ export default function CashbookPage() {
     await db.expenses.add(e);
     await audit(ctx.shopId, ctx.user, "expenses", e.id, "create", `${exp.head} ${exp.amount}`);
     setExp({ ...exp, amount: 0, note: "" });
-  };
-
-  const closeDay = async () => {
-    const d = stamp(ctx.shopId, ctx.user, { date, expectedCash: cb.closing, countedCash: counted, note });
-    await db.dayClosings.add(d);
-    await audit(ctx.shopId, ctx.user, "dayClosings", d.id, "create", `${date} diff ${r2(counted - cb.closing)}`);
   };
 
   const reopen = async () => {
@@ -140,11 +133,9 @@ export default function CashbookPage() {
             {can("editBills") && <Button variant="secondary" onClick={reopen}>{t("reopen")}</Button>}
           </div>
         ) : (
-          <div className="grid gap-3 sm:grid-cols-4">
-            <Field label={t("countedCash")}><NumInput value={counted} onChange={setCounted} /></Field>
-            <Field label={t("difference")}><div className={`flex min-h-[44px] items-center font-bold ${counted - cb.closing !== 0 ? "text-red-700" : ""}`}>{money(r2(counted - cb.closing))}</div></Field>
-            <Field label={t("notes")}><Input value={note} onChange={(e) => setNote(e.target.value)} /></Field>
-            <div className="flex items-end"><Button className="w-full" onClick={closeDay}>{t("closeDay")}</Button></div>
+          <div className="flex flex-wrap items-center justify-between gap-3 text-sm">
+            <span>{t("closeExpected")}: <b>{money(cb.closing)}</b></span>
+            <Link href={`/close/?date=${date}`}><Button>🔒 {t("closeDay")}</Button></Link>
           </div>
         )}
       </Card>

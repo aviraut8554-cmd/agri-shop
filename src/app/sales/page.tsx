@@ -11,9 +11,10 @@ import { Suspended } from "@/components/Suspended";
 import { Badge, Button, Card, Empty, Input, PageTitle, Table } from "@/components/ui";
 import { addDays, fmtDate, money } from "@/lib/calc";
 import { db, today } from "@/lib/db";
-import { cancelSale } from "@/lib/ops";
+import { balances, cancelSale } from "@/lib/ops";
+import { payLink, whatsappLink } from "@/lib/ops2";
 import { elementToPdf, shareOrDownload } from "@/lib/pdf";
-import type { Return, Sale } from "@/lib/types";
+import type { Party, Return, Sale } from "@/lib/types";
 
 export default function Page() {
   return (
@@ -26,7 +27,7 @@ export default function Page() {
 function SalesPage() {
   const params = useSearchParams();
   const id = params.get("id");
-  if (id) return <SaleView id={id} autoPrint={params.get("print") === "1"} />;
+  if (id) return <SaleView id={id} autoPrint={params.get("print") === "1"} done={params.get("done") === "1"} />;
   return <SalesList />;
 }
 
@@ -89,7 +90,7 @@ function SalesList() {
 
 const printedBills = new Set<string>();
 
-function SaleView({ id, autoPrint }: { id: string; autoPrint: boolean }) {
+function SaleView({ id, autoPrint, done }: { id: string; autoPrint: boolean; done: boolean }) {
   const { t, ctx, can, shop } = useApp();
   const router = useRouter();
   const sale = useLiveQuery(async () => (await db.sales.get(id)) ?? null, [id]);
@@ -106,9 +107,9 @@ function SaleView({ id, autoPrint }: { id: string; autoPrint: boolean }) {
     const billId = sale.id;
     setTimeout(() => {
       window.print();
-      router.replace(`/sales/?id=${billId}`);
+      router.replace(`/sales/?id=${billId}${done ? "&done=1" : ""}`);
     }, 400);
-  }, [sale, autoPrint, router]);
+  }, [sale, autoPrint, router, done]);
   if (sale === undefined) return null;
   if (sale === null) return <Empty>{t("noData")}</Empty>;
   const pdf = async () => {
@@ -138,7 +139,8 @@ function SaleView({ id, autoPrint }: { id: string; autoPrint: boolean }) {
   };
   return (
     <>
-      <div className="no-print mb-4 flex flex-wrap items-center gap-2">
+      {done && sale.status === "active" && <SavedPanel sale={sale} onPdf={pdf} busy={busy} />}
+      <div className={`no-print mb-4 flex-wrap items-center gap-2 ${done && sale.status === "active" ? "hidden sm:flex" : "flex"}`}>
         <Button variant="secondary" onClick={() => router.push("/sales/")}>←</Button>
         <h1 className="text-xl font-bold">{sale.billNo}</h1>
         {sale.status === "cancelled" && <Badge tone="red">{t("cancelled")}</Badge>}
@@ -192,6 +194,80 @@ function SaleView({ id, autoPrint }: { id: string; autoPrint: boolean }) {
       {ret && <ReturnModal kind="sale" refId={sale.id} refNo={sale.billNo} partyId={sale.partyId} items={sale.items} onClose={() => setRet(false)} />}
     </>
   );
+}
+
+const UNDO_SECONDS = 30;
+
+/** Shown right after saving: what to do next with this bill. */
+function SavedPanel({ sale, onPdf, busy }: { sale: Sale; onPdf: () => void; busy: boolean }) {
+  const { t, ctx, shop } = useApp();
+  const router = useRouter();
+  const [err, setErr] = useState("");
+  const party = useLiveQuery(async () => (sale.partyId ? ((await db.parties.get(sale.partyId)) ?? null) : null), [sale.partyId]);
+  const bal = useLiveQuery(async () => (sale.partyId ? ((await balances("farmer")).get(sale.partyId) ?? 0) : 0), [sale.partyId]);
+  const [left, setLeft] = useState(() => Math.max(0, UNDO_SECONDS - Math.floor((Date.now() - Date.parse(sale.createdAt)) / 1000)));
+  useEffect(() => {
+    if (left <= 0) return;
+    const id = setTimeout(() => setLeft((n) => n - 1), 1000);
+    return () => clearTimeout(id);
+  }, [left]);
+  const text = [shareText(sale, shop.name), sale.credit > 0 && bal ? payLinkLine(t, shop, bal, party ?? null) : ""].filter(Boolean).join("\n");
+  const waHref = party?.phone ? whatsappLink(party.phone, text) : `https://wa.me/?text=${encodeURIComponent(text)}`;
+  const undo = async () => {
+    if (!confirm(t("undoConfirm"))) return;
+    try {
+      await cancelSale(ctx, sale, "undone right after saving");
+      router.replace(`/billing/?copy=${sale.id}`);
+    } catch (e) {
+      setErr(t((e as Error).message));
+    }
+  };
+  return (
+    <div className="no-print mx-auto mb-4 max-w-lg">
+      <div className="flex flex-col items-center gap-1 py-3 text-center">
+        <span className="flex h-14 w-14 items-center justify-center rounded-full bg-emerald-100 text-3xl text-emerald-700">✓</span>
+        <div className="text-2xl font-bold">{money(sale.total)}</div>
+        <div className="text-sm text-slate-600">{t("billSaved")} · {sale.billNo}{sale.partyName ? ` · ${sale.partyName}` : ""}</div>
+        {sale.credit > 0 && bal !== undefined && (
+          <div className="mt-1 rounded-lg bg-orange-50 px-3 py-1 text-sm font-semibold text-orange-800">
+            {t("addedToUdhaar").replace("{amt}", money(sale.credit)).replace("{bal}", money(bal))}
+          </div>
+        )}
+      </div>
+      <Card>
+        <a href={waHref} target="_blank" rel="noreferrer" className="flex h-12 items-center justify-center rounded-xl bg-emerald-700 text-base font-bold text-white">
+          {t("sendWhatsapp")}
+        </a>
+        <p className="mt-1 text-center text-xs text-slate-500">
+          {party?.phone ? t("waTo").replace("{phone}", party.phone) : t("waNoPhone")}
+          {sale.credit > 0 && shop.upiId ? ` · ${t("waWithUpi")}` : ""}
+        </p>
+        <div className="mt-3 grid grid-cols-2 gap-2">
+          <Button variant="secondary" onClick={() => window.print()}>{t("print")}</Button>
+          <Button variant="secondary" disabled={busy} onClick={onPdf}>PDF</Button>
+        </div>
+      </Card>
+      {left > 0 && (
+        <div className="mt-3 flex items-center gap-3 rounded-2xl border border-slate-200 bg-white p-3">
+          <div className="min-w-0 flex-1">
+            <div className="text-sm font-semibold">{t("madeMistake")}</div>
+            <div className="text-xs text-slate-500">{t("undoHint").replace("{n}", String(left))}</div>
+          </div>
+          <Button variant="secondary" onClick={undo}>↶ {t("undo")}</Button>
+        </div>
+      )}
+      {err && <p className="mt-2 text-sm text-red-600">{err}</p>}
+      <Link href="/billing/" className="mt-3 flex h-12 items-center justify-center rounded-2xl border-2 border-emerald-700 text-base font-bold text-emerald-800">
+        + {t("nextBill")}
+      </Link>
+      <div className="mt-4 text-center text-xs text-slate-500">{t("billBelow")}</div>
+    </div>
+  );
+}
+
+function payLinkLine(t: (k: string) => string, shop: Parameters<typeof payLink>[0], bal: number, party: Party | null) {
+  const link = payLink(shop, bal, `${shop.name}${party ? ` - ${party.name}` : ""}`);
+  return link ? `${t("udhaarBalance")}: ${money(bal)}\n${t("payHere")}: ${link}` : `${t("udhaarBalance")}: ${money(bal)}`;
 }
 
 function shareText(s: Sale, shopName: string) {

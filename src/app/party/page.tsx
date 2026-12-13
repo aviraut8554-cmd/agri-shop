@@ -1,5 +1,6 @@
 "use client";
 
+import Link from "next/link";
 import { useState } from "react";
 import { useRouter, useSearchParams } from "next/navigation";
 import { useLiveQuery } from "dexie-react-hooks";
@@ -56,6 +57,8 @@ function PartyView({ party }: { party: Party }) {
   const openingForRange = from ? (l.rows.filter((r) => r.date < from).pop()?.balance ?? 0) : 0;
   const isFarmer = party.type === "farmer";
   const td = today();
+  const overdueAmt = open.filter((d) => d.dueDate < td).reduce((s, d) => s + d.due, 0);
+  const overdueSince = open.filter((d) => d.dueDate < td).map((d) => d.dueDate).sort()[0] ?? "";
 
   return (
     <>
@@ -67,12 +70,47 @@ function PartyView({ party }: { party: Party }) {
         </div>
         <div className="flex-1" />
         <Button variant="secondary" onClick={() => setEdit(true)}>{t("edit")}</Button>
+        <div className="ph-hide flex flex-wrap gap-2">
+        {isFarmer && <Link href={`/billing/?party=${party.id}`}><Button variant="secondary">+ {t("newBill")}</Button></Link>}
         {isFarmer && <ReminderButton party={party} due={l.balance} overdueSince={open.find((d) => d.dueDate < td)?.dueDate ?? ""} />}
         {isFarmer && can("editBills") && l.balance > 0 && <Button variant="secondary" onClick={() => setSettle(true)}>{t("settleAccount")}</Button>}
         {(isFarmer || can("payments")) && <Button onClick={() => setPay(true)}>{t(isFarmer ? "takePayment" : "makePayment")}</Button>}
+        </div>
       </div>
 
-      <div className="no-print mb-4 grid grid-cols-2 gap-3 sm:grid-cols-3">
+      {/* Phone: one card with the balance and the two things you do here. */}
+      <div className="ph-only no-print">
+        <div className="mb-4 rounded-2xl border border-slate-200 bg-white p-4">
+          <div className="flex items-end justify-between gap-2">
+            <div>
+              <div className="text-sm text-slate-500">{t(isFarmer ? "toCollect" : "toPay")}</div>
+              <div className={`text-3xl font-bold ${l.balance > 0 ? "text-slate-900" : "text-emerald-700"}`}>{money(l.balance)}</div>
+            </div>
+            {overdueAmt > 0.5 && (
+              <div className="text-right">
+                <div className="rounded-lg bg-orange-50 px-2 py-1 text-xs font-semibold text-orange-800">{t("overdueAmt").replace("{amt}", money(overdueAmt))}</div>
+                {overdueSince && <div className="mt-1 text-xs text-slate-500">{t("since")} {fmtDate(overdueSince)}</div>}
+              </div>
+            )}
+          </div>
+          <div className="mt-3 grid grid-cols-2 gap-2">
+            {(isFarmer || can("payments")) && <Button className="h-12 text-base" onClick={() => setPay(true)}>₹ {t(isFarmer ? "takePayment" : "makePayment")}</Button>}
+            {isFarmer && party.phone && l.balance > 0 ? (
+              <div className="[&_a]:block [&_button]:h-12 [&_button]:w-full"><ReminderButton party={party} due={l.balance} overdueSince={overdueSince} /></div>
+            ) : (
+              isFarmer && <Link href={`/billing/?party=${party.id}`}><Button variant="secondary" className="h-12 w-full">+ {t("newBill")}</Button></Link>
+            )}
+          </div>
+          {isFarmer && party.phone && l.balance > 0 && (
+            <Link href={`/billing/?party=${party.id}`} className="mt-3 block text-center text-sm font-semibold text-emerald-800">+ {t("newBillFor").replace("{name}", party.name)}</Link>
+          )}
+          {isFarmer && can("editBills") && l.balance > 0 && (
+            <button className="mt-2 block w-full text-center text-xs text-slate-500 underline" onClick={() => setSettle(true)}>{t("settleAccount")}</button>
+          )}
+        </div>
+      </div>
+
+      <div className="no-print ph-hide mb-4 grid grid-cols-2 gap-3 sm:grid-cols-3">
         <Card><div className="text-xs uppercase text-slate-500">{t("balance")}</div><div className={`text-2xl font-bold ${l.balance > 0 ? "text-red-700" : "text-emerald-700"}`}>{money(l.balance)}</div></Card>
         <Card><div className="text-xs uppercase text-slate-500">{t("overdue")}</div><div className="text-2xl font-bold text-amber-700">{money(open.filter((d) => d.dueDate < td).reduce((s, d) => s + d.due, 0))}</div></Card>
         {isFarmer && party.creditLimit > 0 && <Card><div className="text-xs uppercase text-slate-500">{t("creditLimit")}</div><div className="text-2xl font-bold">{money(party.creditLimit)}</div></Card>}
