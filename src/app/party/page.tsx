@@ -13,6 +13,7 @@ import { db, today } from "@/lib/db";
 import { deletePayment, ledger, openDocs, savePayment, type LedgerRow, type OpenDoc } from "@/lib/ops";
 import { deleteAdjustment, pendingInterest, saveAdjustment } from "@/lib/ops2";
 import { ReminderButton } from "@/components/Reminder";
+import { SendAppLink } from "@/components/KisanRequests";
 import { elementToPdf, shareOrDownload } from "@/lib/pdf";
 import type { Party, PayMode } from "@/lib/types";
 
@@ -73,6 +74,7 @@ function PartyView({ party }: { party: Party }) {
         <div className="ph-hide flex flex-wrap gap-2">
         {isFarmer && <Link href={`/billing/?party=${party.id}`}><Button variant="secondary">+ {t("newBill")}</Button></Link>}
         {isFarmer && <ReminderButton party={party} due={l.balance} overdueSince={open.find((d) => d.dueDate < td)?.dueDate ?? ""} />}
+        <SendAppLink party={party} />
         {isFarmer && can("editBills") && l.balance > 0 && <Button variant="secondary" onClick={() => setSettle(true)}>{t("settleAccount")}</Button>}
         {(isFarmer || can("payments")) && <Button onClick={() => setPay(true)}>{t(isFarmer ? "takePayment" : "makePayment")}</Button>}
         </div>
@@ -107,6 +109,7 @@ function PartyView({ party }: { party: Party }) {
           {isFarmer && can("editBills") && l.balance > 0 && (
             <button className="mt-2 block w-full text-center text-xs text-slate-500 underline" onClick={() => setSettle(true)}>{t("settleAccount")}</button>
           )}
+          <SendAppLink party={party} className="mt-3 w-full" />
         </div>
       </div>
 

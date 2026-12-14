@@ -38,11 +38,46 @@ export interface Shop extends SyncFields {
   interestGraceDays?: number; // days after due date before interest starts
   staffCanPurchase?: 0 | 1; // billing staff may enter purchases (default yes)
   features?: Partial<Record<Feature, 0 | 1>>; // optional parts of the app (missing = on)
+  kisanApp?: KisanAppSettings; // what farmers see in the Kisan app (Pro Max)
+}
+
+/** Shop-side settings for the farmer app. */
+export interface KisanAppSettings {
+  name?: string; // shown at the top of the farmer's app (default: shop name)
+  logo?: string; // small square picture as a data URL
+  color?: string; // hex colour for the farmer app header
+  lang?: Lang; // first language for farmers (they can switch)
+  showStock?: boolean; // show "in stock / out of stock" for chosen products
+  showRates?: boolean; // also show today's rate for those products
+  stockIds?: string[]; // products shown in the stock list
+  advancePct?: number; // default advance for bookings, % (default 10)
+  timings?: string; // shop timings shown under "About shop"
+}
+
+/** Something the shop shows in the Kisan app: banner, offer, video, notice or a booking. */
+export type PostKind = "banner" | "offer" | "video" | "notice" | "booking";
+export interface Post extends SyncFields {
+  kind: PostKind;
+  title: string;
+  body: string;
+  image: string; // data URL ("" = none), made small before saving
+  link: string; // YouTube / Instagram / any https link ("" = none)
+  from: string; // yyyy-mm-dd ("" = from now)
+  till: string; // yyyy-mm-dd ("" = no end)
+  status: "live" | "draft" | "stopped";
+  // Booking only
+  productId?: string;
+  itemName?: string; // what is booked, e.g. "DAP 50kg"
+  unitLabel?: string; // "bag"
+  rate?: number; // today's rate per unit, for the advance
+  maxQty?: number; // per farmer (0 = no limit)
+  advancePct?: number; // % of qty x rate asked as advance (0 = no advance)
+  pickupFrom?: string; // yyyy-mm-dd
 }
 
 /** Optional parts of the app the owner can switch off to keep screens simple. */
-export type Feature = "estimates" | "orders" | "schemes" | "interest" | "compliance" | "insights" | "reminders" | "recovery" | "marketing" | "reorder";
-export const FEATURES: Feature[] = ["compliance", "estimates", "orders", "schemes", "interest", "insights", "reminders", "recovery", "marketing", "reorder"];
+export type Feature = "estimates" | "orders" | "schemes" | "interest" | "compliance" | "insights" | "reminders" | "recovery" | "marketing" | "reorder" | "kisanApp";
+export const FEATURES: Feature[] = ["compliance", "estimates", "orders", "schemes", "interest", "insights", "reminders", "recovery", "marketing", "reorder", "kisanApp"];
 
 export interface User extends SyncFields {
   name: string;
@@ -126,6 +161,7 @@ export interface Party extends SyncFields {
   followUpDate?: string; // farmer promised to pay by this date (no reminders before it)
   followUpNote?: string; // what the farmer said
   promiseAmount?: number;
+  portalToken?: string; // farmer: secret part of his Kisan app link
 }
 
 export interface LineItem {

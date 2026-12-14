@@ -42,6 +42,7 @@ export const SECTIONS: Section[] = [
       { href: "/dues/", key: "dues" },
       { href: "/recovery/", key: "recovery", feature: "reminders", notStaff: true },
       { href: "/offers/", key: "offers", feature: "marketing", notStaff: true },
+      { href: "/kisan/", key: "kisanApp", feature: "kisanApp", notStaff: true, pcOnly: true },
       { href: "/suppliers/", key: "suppliers", notStaff: true },
     ],
     also: ["/party/"],

@@ -1,5 +1,6 @@
 "use client";
 
+import { farmerAppUrl, farmerLink } from "@/lib/kisan";
 import { useEffect, useMemo, useState } from "react";
 import Link from "next/link";
 import { useRouter, useSearchParams } from "next/navigation";
@@ -200,7 +201,7 @@ const UNDO_SECONDS = 30;
 
 /** Shown right after saving: what to do next with this bill. */
 function SavedPanel({ sale, onPdf, busy }: { sale: Sale; onPdf: () => void; busy: boolean }) {
-  const { t, ctx, shop } = useApp();
+  const { t, ctx, shop, has } = useApp();
   const router = useRouter();
   const [err, setErr] = useState("");
   const party = useLiveQuery(async () => (sale.partyId ? ((await db.parties.get(sale.partyId)) ?? null) : null), [sale.partyId]);
@@ -211,8 +212,20 @@ function SavedPanel({ sale, onPdf, busy }: { sale: Sale; onPdf: () => void; busy
     const id = setTimeout(() => setLeft((n) => n - 1), 1000);
     return () => clearTimeout(id);
   }, [left]);
-  const text = [shareText(sale, shop.name), sale.credit > 0 && bal ? payLinkLine(t, shop, bal, party ?? null) : ""].filter(Boolean).join("\n");
+  // With the Kisan app on, the bill message also carries the farmer's own khata link.
+  const appOn = has("kisanApp") && !!party && party.type === "farmer" && !!party.phone;
+  const textWith = (appLink: string) =>
+    [shareText(sale, shop.name), sale.credit > 0 && bal ? payLinkLine(t, shop, bal, party ?? null) : "", appLink ? t("khataLinkLine").replace("{link}", appLink) : ""].filter(Boolean).join("\n");
+  const text = textWith(appOn && party?.portalToken ? farmerAppUrl(party.portalToken) : "");
   const waHref = party?.phone ? whatsappLink(party.phone, text) : `https://wa.me/?text=${encodeURIComponent(text)}`;
+  const sendWa = async (e: React.MouseEvent) => {
+    if (!appOn || !party || party.portalToken) return; // the plain link already has everything
+    e.preventDefault();
+    const w = window.open("", "_blank");
+    const url = whatsappLink(party.phone, textWith(await farmerLink(party)));
+    if (w) w.location.href = url;
+    else window.location.assign(url);
+  };
   const undo = async () => {
     if (!confirm(t("undoConfirm"))) return;
     try {
@@ -235,7 +248,7 @@ function SavedPanel({ sale, onPdf, busy }: { sale: Sale; onPdf: () => void; busy
         )}
       </div>
       <Card>
-        <a href={waHref} target="_blank" rel="noreferrer" className="flex h-12 items-center justify-center rounded-xl bg-emerald-700 text-base font-bold text-white">
+        <a href={waHref} onClick={sendWa} target="_blank" rel="noreferrer" className="flex h-12 items-center justify-center rounded-xl bg-emerald-700 text-base font-bold text-white">
           {t("sendWhatsapp")}
         </a>
         <p className="mt-1 text-center text-xs text-slate-500">

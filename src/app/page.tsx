@@ -5,6 +5,7 @@ import { useLiveQuery } from "dexie-react-hooks";
 import { useApp } from "@/components/AppProvider";
 import { Button, Card, cx } from "@/components/ui";
 import { GetStarted } from "@/components/StartSetup";
+import { KisanToday } from "@/components/KisanRequests";
 import { fmtDate, money } from "@/lib/calc";
 import { db, today } from "@/lib/db";
 import { loadToday } from "@/lib/today";
@@ -82,6 +83,7 @@ export default function Dashboard() {
           </div>
 
           <GetStarted />
+          <KisanToday />
 
           {!(fresh && !staff && d.tasks.length === 0) && <h2 className="mb-2 mt-5 text-base font-bold">{t("tdTasks")}</h2>}
           {fresh && !staff && d.tasks.length === 0 ? null : d.tasks.length === 0 ? (

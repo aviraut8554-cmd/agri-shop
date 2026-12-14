@@ -1,0 +1,554 @@
+"use client";
+
+// Kisan app centre (PC): what farmers see in their app, what they sent, and their links.
+import { useEffect, useMemo, useRef, useState } from "react";
+import Link from "next/link";
+import { useLiveQuery } from "dexie-react-hooks";
+import { useApp } from "@/components/AppProvider";
+import { KisanRequests, useKisanRequests } from "@/components/KisanRequests";
+import { Badge, Button, Card, Empty, Field, Input, Modal, NumInput, PageTitle, Select, Table, Textarea } from "@/components/ui";
+import { fmtDate, money } from "@/lib/calc";
+import { audit, db, nowIso, stamp, today } from "@/lib/db";
+import { farmerLink, okLink, recentRequests, resetFarmerLink, seenByParty, seenStats, shrinkImage, youtubeThumb, type FarmerRequest, type SeenStats } from "@/lib/kisan";
+import { kt, type KLang } from "@/lib/kisanText";
+import { whatsappLink } from "@/lib/ops2";
+import { planIncludes } from "@/lib/plans";
+import type { KisanAppSettings, Lang, Party, Post, PostKind } from "@/lib/types";
+
+type Tab = "requests" | "posts" | "farmers" | "settings";
+
+export default function KisanCentre() {
+  const { t, has, member, shop, ctx, online } = useApp();
+  const [tab, setTab] = useState<Tab>("requests");
+  const req = useKisanRequests();
+  const [stats, setStats] = useState<SeenStats | null>(null);
+  const linked = useLiveQuery(async () => (await db.parties.where("type").equals("farmer").toArray()).filter((p) => !p.deleted && p.portalToken).length, []);
+  useEffect(() => {
+    if (!online || !has("kisanApp")) return;
+    let live = true;
+    seenStats(ctx.shopId).then((s) => live && setStats(s)).catch(() => {});
+    return () => {
+      live = false;
+    };
+  }, [online, ctx.shopId, has]);
+
+  if (member.role === "staff") return <Card><p className="py-4 text-center text-slate-600">{t("ownerOnly")}</p></Card>;
+  if (!has("kisanApp")) {
+    return (
+      <>
+        <PageTitle>{t("kcTitle")}</PageTitle>
+        <Card>
+          <p className="py-4 text-center text-slate-600">
+            {planIncludes(member.plan, "kisanApp") ? <>{t("featHint_kisanApp")} <Link className="font-semibold text-emerald-700 underline" href="/settings/?tab=features">{t("settings")}</Link></> : t("kcPlanOnly")}
+          </p>
+        </Card>
+      </>
+    );
+  }
+  const waiting = req.list?.length ?? 0;
+  return (
+    <>
+      <PageTitle>{t("kcTitle")}</PageTitle>
+      <p className="-mt-3 mb-4 text-sm text-slate-600">{t("kcLead")}</p>
+      {!shop.upiId && <p className="mb-3 rounded-lg bg-amber-50 p-3 text-sm text-amber-900 ring-1 ring-amber-200">{t("kcUpiMissing")} <Link className="font-semibold underline" href="/settings/">{t("settings")}</Link></p>}
+      <div className="mb-4 grid grid-cols-2 gap-3 md:grid-cols-4">
+        <Stat n={linked} label={t("kcWithLink")} />
+        <Stat n={stats?.opened} label={t("kcOpened")} />
+        <Stat n={stats?.lastWeek} label={t("kcWeek")} />
+        <Stat n={stats?.installed} label={t("kcInstalled")} />
+      </div>
+      <div className="mb-4 flex gap-1 border-b border-slate-200">
+        {([
+          ["requests", `${t("kcTabRequests")}${waiting ? ` (${waiting})` : ""}`],
+          ["posts", t("kcTabPosts")],
+          ["farmers", t("kcTabFarmers")],
+          ["settings", t("kcTabSettings")],
+        ] as [Tab, string][]).map(([id, label]) => (
+          <button key={id} id={`kc-tab-${id}`} onClick={() => setTab(id)} className={`-mb-px border-b-2 px-4 py-2 text-sm font-semibold ${tab === id ? "border-emerald-700 text-emerald-800" : "border-transparent text-slate-600"}`}>
+            {label}
+          </button>
+        ))}
+      </div>
+      {tab === "requests" && <RequestsTab req={req} />}
+      {tab === "posts" && <PostsTab />}
+      {tab === "farmers" && <FarmersTab />}
+      {tab === "settings" && <SettingsTab />}
+    </>
+  );
+}
+
+function Stat({ n, label }: { n: number | undefined; label: string }) {
+  return (
+    <Card>
+      <div className="text-2xl font-bold">{n ?? "—"}</div>
+      <div className="text-sm text-slate-600">{label}</div>
+    </Card>
+  );
+}
+
+/* ---------------- Requests ---------------- */
+
+function RequestsTab({ req }: { req: ReturnType<typeof useKisanRequests> }) {
+  const { t, ctx, online } = useApp();
+  const [recent, setRecent] = useState<FarmerRequest[] | null>(null);
+  useEffect(() => {
+    if (!online) return;
+    let live = true;
+    recentRequests(ctx.shopId).then((r) => live && setRecent(r.filter((x) => !["new", "accepted", "ready"].includes(x.status)))).catch(() => {});
+    return () => {
+      live = false;
+    };
+  }, [online, ctx.shopId, req.list]);
+  if (!online) return <Card><p className="py-4 text-center text-slate-600">{t("kcNeedNet")}</p></Card>;
+  return (
+    <div className="grid gap-4 lg:grid-cols-2">
+      <Card title={t("kcWaiting").replace("{n}", String(req.list?.length ?? 0))}>
+        {req.list ? <KisanRequests list={req.list} reload={req.reload} /> : <p className="text-sm text-slate-500">…</p>}
+      </Card>
+      <Card title={t("kcRecent")}>
+        {!recent || recent.length === 0 ? (
+          <Empty>{t("noData")}</Empty>
+        ) : (
+          <Table>
+            <tbody>
+              {recent.map((r) => (
+                <tr key={r.id}>
+                  <td className="whitespace-nowrap">{fmtDate(r.created_at.slice(0, 10))}</td>
+                  <td>{r.party_name}</td>
+                  <td>{r.kind === "payment" ? `${money(r.amount)} · ${r.ref}` : `${r.item} × ${r.qty}`}</td>
+                  <td><Badge tone={r.status === "received" || r.status === "done" ? "green" : r.status === "rejected" || r.status === "not_received" ? "red" : "blue"}>{statusLabel(t, r.status)}</Badge></td>
+                </tr>
+              ))}
+            </tbody>
+          </Table>
+        )}
+      </Card>
+    </div>
+  );
+}
+
+function statusLabel(t: (k: string) => string, s: string): string {
+  const m: Record<string, string> = { received: "kcReceived", not_received: "kcNotReceived", accepted: "kcAccept", ready: "kcReady", done: "kcPickedUp", rejected: "kcSayNo", new: "kcWaiting" };
+  return t(m[s] ?? s).replace(" ({n})", "");
+}
+
+/* ---------------- Posts ---------------- */
+
+function postState(p: Post): "live" | "draft" | "stopped" | "scheduled" | "ended" {
+  if (p.status !== "live") return p.status;
+  const td = today();
+  if (p.from && p.from > td) return "scheduled";
+  if (p.till && p.till < td) return "ended";
+  return "live";
+}
+
+function PostsTab() {
+  const { t, member, ctx } = useApp();
+  const posts = useLiveQuery(async () => (await db.posts.toArray()).filter((p) => !p.deleted).sort((a, b) => b.createdAt.localeCompare(a.createdAt)), []);
+  const [edit, setEdit] = useState<Post | "new" | "booking" | null>(null);
+  const owner = member.role === "owner";
+  const setStatus = async (p: Post, status: Post["status"]) => {
+    await db.posts.update(p.id, { status, updatedAt: nowIso() });
+    await audit(ctx.shopId, ctx.user, "posts", p.id, "update", `status ${status}`);
+  };
+  const remove = async (p: Post) => {
+    if (!confirm(t("kcDeleteQ"))) return;
+    await db.posts.update(p.id, { deleted: 1, updatedAt: nowIso() });
+    await audit(ctx.shopId, ctx.user, "posts", p.id, "delete", p.title);
+  };
+  return (
+    <Card
+      title={t("kcPosts")}
+      action={owner ? (
+        <div className="flex gap-2">
+          <Button id="kc-add-booking" variant="secondary" onClick={() => setEdit("booking")}>{t("kcAddBooking")}</Button>
+          <Button id="kc-add-post" onClick={() => setEdit("new")}>{t("kcAddPost")}</Button>
+        </div>
+      ) : undefined}
+    >
+      {!owner && <p className="mb-2 text-sm text-slate-600">{t("kcOnlyOwner")}</p>}
+      {!posts || posts.length === 0 ? (
+        <Empty>{t("kcNoPosts")}</Empty>
+      ) : (
+        <Table>
+          <thead>
+            <tr><th>{t("kcItemCol")}</th><th>{t("kcShowsCol")}</th><th>{t("kcStatusCol")}</th><th></th></tr>
+          </thead>
+          <tbody>
+            {posts.map((p) => {
+              const st = postState(p);
+              return (
+                <tr key={p.id}>
+                  <td><Badge tone={p.kind === "booking" ? "green" : p.kind === "offer" ? "amber" : "slate"}>{t("pk_" + p.kind)}</Badge> <span className="font-semibold">{p.title}</span></td>
+                  <td className="whitespace-nowrap text-sm">{p.from ? fmtDate(p.from) : fmtDate(p.createdAt.slice(0, 10))} – {p.till ? fmtDate(p.till) : "…"}</td>
+                  <td><Badge tone={st === "live" ? "green" : st === "scheduled" ? "blue" : "slate"}>{t("ps_" + st)}</Badge></td>
+                  <td className="whitespace-nowrap text-right">
+                    {owner && (
+                      <div className="flex justify-end gap-1">
+                        <Button variant="ghost" onClick={() => setEdit(p)}>{t("kcEdit")}</Button>
+                        {p.status === "live" ? <Button variant="ghost" onClick={() => setStatus(p, "stopped")}>{t("kcStop")}</Button> : <Button variant="ghost" onClick={() => setStatus(p, "live")}>{t("kcShowAgain")}</Button>}
+                        <Button variant="ghost" onClick={() => remove(p)}>×</Button>
+                      </div>
+                    )}
+                  </td>
+                </tr>
+              );
+            })}
+          </tbody>
+        </Table>
+      )}
+      {edit && <PostEditor start={edit} onClose={() => setEdit(null)} />}
+    </Card>
+  );
+}
+
+const KINDS: PostKind[] = ["banner", "offer", "video", "notice"];
+
+function PostEditor({ start, onClose }: { start: Post | "new" | "booking"; onClose: () => void }) {
+  const { t, ctx, shop } = useApp();
+  const existing = typeof start === "object" ? start : null;
+  const [kind, setKind] = useState<PostKind>(existing?.kind ?? (start === "booking" ? "booking" : "banner"));
+  const [title, setTitle] = useState(existing?.title ?? "");
+  const [body, setBody] = useState(existing?.body ?? "");
+  const [image, setImage] = useState(existing?.image ?? "");
+  const [link, setLink] = useState(existing?.link ?? "");
+  const [from, setFrom] = useState(existing?.from ?? today());
+  const [till, setTill] = useState(existing?.till ?? "");
+  const [productId, setProductId] = useState(existing?.productId ?? "");
+  const [itemName, setItemName] = useState(existing?.itemName ?? "");
+  const [unitLabel, setUnitLabel] = useState(existing?.unitLabel ?? "");
+  const [rate, setRate] = useState(existing?.rate ?? 0);
+  const [maxQty, setMaxQty] = useState(existing?.maxQty ?? 0);
+  const [advancePct, setAdvancePct] = useState(existing?.advancePct ?? shop.kisanApp?.advancePct ?? 10);
+  const [pickupFrom, setPickupFrom] = useState(existing?.pickupFrom ?? "");
+  const [err, setErr] = useState("");
+  const file = useRef<HTMLInputElement>(null);
+  const products = useLiveQuery(async () => (await db.products.toArray()).filter((p) => !p.deleted && p.active !== 0).sort((a, b) => a.name.localeCompare(b.name)), []);
+  const booking = kind === "booking";
+
+  const pickProduct = (id: string) => {
+    setProductId(id);
+    const p = products?.find((x) => x.id === id);
+    if (!p) return;
+    setItemName(p.name);
+    setUnitLabel(p.unit);
+    setRate(p.saleRate || p.mrp);
+    if (!title) setTitle(p.name);
+  };
+  const upload = async (f: File | undefined) => {
+    if (!f) return;
+    try {
+      setImage(await shrinkImage(f, 1200, 600, 180_000));
+      setErr("");
+    } catch (e) {
+      setErr(t((e as Error).message === "errPictureBig" ? "errPictureBig" : "errPicture"));
+    }
+  };
+  const save = async (status: Post["status"]) => {
+    if (!title.trim()) return setErr(t("kcNeedTitle"));
+    if (link.trim() && !okLink(link)) return setErr(t("kcLinkBad"));
+    if (booking && !itemName.trim()) return setErr(t("kcItemName"));
+    if (from && till && till < from) return setErr(t("errDates"));
+    const rec: Omit<Post, keyof import("@/lib/types").SyncFields> = {
+      kind, title: title.trim(), body: body.trim(), image, link: link.trim(), from, till, status,
+      ...(booking ? { productId, itemName: itemName.trim(), unitLabel: unitLabel.trim(), rate, maxQty, advancePct, pickupFrom } : {}),
+    };
+    if (existing) {
+      await db.posts.update(existing.id, { ...rec, updatedAt: nowIso() });
+      await audit(ctx.shopId, ctx.user, "posts", existing.id, "update", rec.title);
+    } else {
+      const p = stamp(ctx.shopId, ctx.user, rec) as Post;
+      await db.posts.add(p);
+      await audit(ctx.shopId, ctx.user, "posts", p.id, "create", rec.title);
+    }
+    onClose();
+  };
+  const preview: Post = { ...(existing ?? stamp(ctx.shopId, ctx.user, {})), kind, title, body, image, link, from, till, status: "live", itemName, rate, advancePct, maxQty } as Post;
+  return (
+    <Modal open onClose={onClose} title={booking ? t("kcAddBooking").replace("+ ", "") : t("kcAddPost").replace("+ ", "")} wide>
+      <div className="grid gap-4 lg:grid-cols-[1fr_300px]">
+        <div className="grid gap-3">
+          {!booking && (
+            <div className="flex flex-wrap gap-2">
+              {KINDS.map((k) => (
+                <button key={k} onClick={() => setKind(k)} className={`rounded-full px-3 py-1.5 text-sm font-semibold ring-1 ${kind === k ? "bg-emerald-700 text-white ring-emerald-700" : "ring-slate-300"}`}>{t("pk_" + k)}</button>
+              ))}
+            </div>
+          )}
+          {booking && (
+            <div className="grid gap-3 sm:grid-cols-2">
+              <Field label={t("kcItem")}>
+                <Select value={productId} onChange={(e) => pickProduct(e.target.value)}>
+                  <option value="">—</option>
+                  {(products ?? []).map((p) => <option key={p.id} value={p.id}>{p.name}</option>)}
+                </Select>
+              </Field>
+              <Field label={t("kcItemName")}><Input value={itemName} onChange={(e) => setItemName(e.target.value)} /></Field>
+              <Field label={t("kcUnit")}><Input value={unitLabel} onChange={(e) => setUnitLabel(e.target.value)} /></Field>
+              <Field label={t("kcRateToday")}><NumInput value={rate} onChange={setRate} /></Field>
+              <Field label={t("kcMaxQty")}><NumInput value={maxQty} onChange={setMaxQty} /></Field>
+              <Field label={t("kcAdvPct")}><NumInput value={advancePct} onChange={(n) => setAdvancePct(Math.max(0, Math.min(100, n)))} /></Field>
+              <Field label={t("kcPickup")}><Input type="date" value={pickupFrom} onChange={(e) => setPickupFrom(e.target.value)} /></Field>
+            </div>
+          )}
+          <Field label={t("kcTitleF")}><Input id="kc-post-title" value={title} maxLength={80} onChange={(e) => setTitle(e.target.value)} /></Field>
+          <Field label={t("kcBody")}><Textarea rows={3} value={body} maxLength={500} onChange={(e) => setBody(e.target.value)} /></Field>
+          {!booking && (
+            <Field label={t("kcPicture")}>
+              <input ref={file} type="file" accept="image/*" className="hidden" onChange={(e) => upload(e.target.files?.[0])} />
+              <div className="flex flex-wrap items-center gap-2">
+                <Button variant="secondary" onClick={() => file.current?.click()}>{t("kcUploadPic")}</Button>
+                {image && <Button variant="ghost" onClick={() => setImage("")}>{t("kcRemovePic")}</Button>}
+              </div>
+              <p className="mt-1 text-xs text-slate-500">{t("kcPictureHint")}</p>
+            </Field>
+          )}
+          <Field label={t("kcLink")}><Input value={link} placeholder="https://youtube.com/…" onChange={(e) => setLink(e.target.value)} /></Field>
+          <div className="grid gap-3 sm:grid-cols-2">
+            <Field label={t("kcShowFrom")}><Input type="date" value={from} onChange={(e) => setFrom(e.target.value)} /></Field>
+            <Field label={booking ? t("kcLastDate") : t("kcShowTill")}><Input type="date" value={till} onChange={(e) => setTill(e.target.value)} /></Field>
+          </div>
+          {err && <p className="text-sm text-red-600">{err}</p>}
+          <div className="flex gap-2">
+            <Button id="kc-publish" onClick={() => save("live")}>{t("kcPublish")}</Button>
+            <Button variant="secondary" onClick={() => save("draft")}>{t("kcSaveDraft")}</Button>
+          </div>
+        </div>
+        <div>
+          <div className="mb-1 text-xs font-semibold uppercase text-slate-500">{t("kcPreview")}</div>
+          <PhonePreview post={preview} />
+        </div>
+      </div>
+    </Modal>
+  );
+}
+
+function PhonePreview({ post }: { post: Post }) {
+  const { t, shop } = useApp();
+  const app = shop.kisanApp ?? {};
+  const pic = post.image || (post.kind === "video" ? youtubeThumb(post.link) : "");
+  return (
+    <div className="overflow-hidden rounded-[28px] border-8 border-slate-800 bg-white">
+      <div className="flex items-center gap-2 px-3 py-2 text-white" style={{ background: app.color || "#b45309" }}>
+        {app.logo ? (
+          // eslint-disable-next-line @next/next/no-img-element
+          <img src={app.logo} alt="" className="h-7 w-7 rounded-lg bg-white object-cover" />
+        ) : (
+          <div className="flex h-7 w-7 items-center justify-center rounded-lg bg-white/20 text-sm font-bold">{(app.name || shop.name).slice(0, 1)}</div>
+        )}
+        <div className="truncate text-sm font-bold">{app.name || shop.name}</div>
+      </div>
+      <div className="p-3">
+        <div className="overflow-hidden rounded-xl ring-1 ring-slate-200">
+          {pic && (
+            // eslint-disable-next-line @next/next/no-img-element
+            <img src={pic} alt="" className="aspect-[2/1] w-full object-cover" />
+          )}
+          <div className="p-3">
+            <span className="rounded-full bg-orange-100 px-2 py-0.5 text-[10px] font-bold uppercase text-orange-800">{t("pk_" + post.kind)}</span>
+            <div className="mt-1 font-bold">{post.title || "…"}</div>
+            {post.body && <p className="whitespace-pre-line text-xs text-slate-700">{post.body}</p>}
+            {post.kind === "booking" && post.rate ? (
+              <p className="mt-1 text-xs text-slate-600">{post.itemName} · {money(post.rate)} · {t("kcAdvPct")} {post.advancePct}%</p>
+            ) : null}
+          </div>
+        </div>
+      </div>
+    </div>
+  );
+}
+
+/* ---------------- Farmers and links ---------------- */
+
+function FarmersTab() {
+  const { t, ctx, shop, online } = useApp();
+  const [q, setQ] = useState("");
+  const [seen, setSeen] = useState<Map<string, string>>(new Map());
+  const [copied, setCopied] = useState("");
+  const farmers = useLiveQuery(async () => (await db.parties.where("type").equals("farmer").toArray()).filter((p) => !p.deleted).sort((a, b) => a.name.localeCompare(b.name)), []);
+  useEffect(() => {
+    if (!online) return;
+    let live = true;
+    seenByParty(ctx.shopId).then((m) => live && setSeen(m)).catch(() => {});
+    return () => {
+      live = false;
+    };
+  }, [online, ctx.shopId]);
+  const list = useMemo(() => {
+    const s = q.trim().toLowerCase();
+    return (farmers ?? []).filter((f) => !s || f.name.toLowerCase().includes(s) || f.village.toLowerCase().includes(s) || f.phone.includes(s));
+  }, [farmers, q]);
+  const message = (f: Party, link: string) => t("kcLinkMsg").replace("{name}", f.name).replace("{shop}", shop.kisanApp?.name || shop.name).replace("{link}", link);
+  const send = async (f: Party) => {
+    const w = window.open("", "_blank");
+    const link = await farmerLink(f);
+    const url = whatsappLink(f.phone, message(f, link));
+    if (w) w.location.href = url;
+    else window.location.assign(url);
+  };
+  const copy = async (f: Party) => {
+    const link = await farmerLink(f);
+    await navigator.clipboard?.writeText(link).catch(() => {});
+    setCopied(f.id);
+  };
+  const renew = async (f: Party) => {
+    if (!confirm(t("kcNewLinkQ").replace("{name}", f.name))) return;
+    await resetFarmerLink(f);
+    await audit(ctx.shopId, ctx.user, "parties", f.id, "update", "new Kisan app link");
+  };
+  return (
+    <Card title={t("kcFarmers")}>
+      <p className="mb-3 text-sm text-slate-600">{t("kcFarmersLead")}</p>
+      <Input className="mb-3 max-w-sm" placeholder={t("kcSearchFarmer")} value={q} onChange={(e) => setQ(e.target.value)} />
+      {list.length === 0 ? (
+        <Empty>{t("noData")}</Empty>
+      ) : (
+        <Table>
+          <tbody>
+            {list.slice(0, 300).map((f) => {
+              const last = seen.get(f.id);
+              return (
+                <tr key={f.id}>
+                  <td><div className="font-semibold">{f.name}</div><div className="text-xs text-slate-500">{[f.village, f.phone].filter(Boolean).join(" · ")}</div></td>
+                  <td className="text-sm text-slate-600">{!f.portalToken ? t("kcNoLink") : last ? t("kcLastOpened").replace("{date}", fmtDate(last.slice(0, 10))) : t("kcNeverOpened")}</td>
+                  <td className="whitespace-nowrap text-right">
+                    <div className="flex justify-end gap-1">
+                      {f.phone ? <Button variant="secondary" onClick={() => send(f)}>{t("kcSendLink")}</Button> : <span className="px-2 text-xs text-slate-400">{t("kcNoPhone")}</span>}
+                      <Button variant="ghost" onClick={() => copy(f)}>{copied === f.id ? t("kcCopied") : t("kcCopyLink")}</Button>
+                      {f.portalToken && <Button variant="ghost" onClick={() => renew(f)}>{t("kcNewLink")}</Button>}
+                    </div>
+                  </td>
+                </tr>
+              );
+            })}
+          </tbody>
+        </Table>
+      )}
+    </Card>
+  );
+}
+
+/* ---------------- App settings ---------------- */
+
+const COLOURS = ["#b45309", "#047857", "#1d4ed8", "#7c3aed", "#be123c", "#0f766e"];
+
+function SettingsTab() {
+  const { t, shop, member, ctx } = useApp();
+  const owner = member.role === "owner";
+  const [s, setS] = useState<KisanAppSettings>(() => ({ advancePct: 10, lang: "mr", ...(shop.kisanApp ?? {}) }));
+  const [q, setQ] = useState("");
+  const [saved, setSaved] = useState(false);
+  const [err, setErr] = useState("");
+  const file = useRef<HTMLInputElement>(null);
+  const products = useLiveQuery(async () => (await db.products.toArray()).filter((p) => !p.deleted && p.active !== 0).sort((a, b) => a.name.localeCompare(b.name)), []);
+  const set = (patch: Partial<KisanAppSettings>) => {
+    setS((x) => ({ ...x, ...patch }));
+    setSaved(false);
+  };
+  const ids = new Set(s.stockIds ?? []);
+  const toggle = (id: string) => {
+    const next = new Set(ids);
+    if (next.has(id)) next.delete(id);
+    else next.add(id);
+    set({ stockIds: [...next] });
+  };
+  const logo = async (f: File | undefined) => {
+    if (!f) return;
+    try {
+      set({ logo: await shrinkImage(f, 256, 256, 40_000) });
+      setErr("");
+    } catch (e) {
+      setErr(t((e as Error).message === "errPictureBig" ? "errPictureBig" : "errPicture"));
+    }
+  };
+  const save = async () => {
+    await db.shops.update(shop.id, { kisanApp: s, updatedAt: nowIso() });
+    await audit(ctx.shopId, ctx.user, "shops", shop.id, "update", "Kisan app settings");
+    setSaved(true);
+  };
+  const shown = (products ?? []).filter((p) => !q.trim() || p.name.toLowerCase().includes(q.trim().toLowerCase()));
+  return (
+    <div className="grid gap-4 lg:grid-cols-[1fr_320px]">
+      <Card title={t("kcSettings")}>
+        {!owner && <p className="mb-2 text-sm text-slate-600">{t("kcOnlyOwner")}</p>}
+        <fieldset disabled={!owner} className="grid gap-3">
+          <Field label={t("kcAppName")}><Input id="kc-app-name" value={s.name ?? ""} placeholder={shop.name} maxLength={40} onChange={(e) => set({ name: e.target.value })} /></Field>
+          <Field label={t("kcLogo")}>
+            <input ref={file} type="file" accept="image/*" className="hidden" onChange={(e) => logo(e.target.files?.[0])} />
+            <div className="flex items-center gap-3">
+              {s.logo ? (
+                // eslint-disable-next-line @next/next/no-img-element
+                <img src={s.logo} alt="" className="h-12 w-12 rounded-xl object-cover ring-1 ring-slate-200" />
+              ) : null}
+              <Button variant="secondary" onClick={() => file.current?.click()}>{t("kcUploadPic")}</Button>
+              {s.logo && <Button variant="ghost" onClick={() => set({ logo: "" })}>{t("kcRemovePic")}</Button>}
+            </div>
+          </Field>
+          <Field label={t("kcColor")}>
+            <div className="flex flex-wrap items-center gap-2">
+              {COLOURS.map((c) => (
+                <button key={c} type="button" aria-label={c} onClick={() => set({ color: c })} className={`h-9 w-9 rounded-full ring-2 ring-offset-2 ${(s.color || COLOURS[0]) === c ? "ring-slate-900" : "ring-transparent"}`} style={{ background: c }} />
+              ))}
+              <input type="color" value={s.color || COLOURS[0]} onChange={(e) => set({ color: e.target.value })} className="h-9 w-12" />
+            </div>
+          </Field>
+          <Field label={t("kcFirstLang")}>
+            <Select value={s.lang ?? "mr"} onChange={(e) => set({ lang: e.target.value as Lang })}>
+              <option value="mr">मराठी</option>
+              <option value="hi">हिंदी</option>
+              <option value="en">English</option>
+            </Select>
+          </Field>
+          <Field label={t("kcTimings")}><Textarea rows={2} value={s.timings ?? ""} maxLength={200} placeholder="8 am – 8 pm · Sunday closed" onChange={(e) => set({ timings: e.target.value })} /></Field>
+          <Field label={t("kcDefaultAdv")}><NumInput value={s.advancePct ?? 10} onChange={(n) => set({ advancePct: Math.max(0, Math.min(100, n)) })} /></Field>
+          <label className="flex items-center gap-2"><input type="checkbox" className="h-5 w-5" checked={!!s.showStock} onChange={(e) => set({ showStock: e.target.checked })} /> {t("kcShowStock")}</label>
+          {s.showStock && (
+            <>
+              <label className="flex items-center gap-2 pl-7"><input type="checkbox" className="h-5 w-5" checked={!!s.showRates} onChange={(e) => set({ showRates: e.target.checked })} /> {t("kcShowRates")}</label>
+              <Field label={`${t("kcStockPick")} (${ids.size})`}>
+                <p className="mb-1 text-xs text-slate-500">{t("kcStockPickHint")}</p>
+                <Input placeholder={t("search")} value={q} onChange={(e) => setQ(e.target.value)} />
+                <div className="mt-2 max-h-64 overflow-y-auto rounded-lg border border-slate-200">
+                  {shown.map((p) => (
+                    <label key={p.id} className="flex items-center gap-2 border-b border-slate-100 px-3 py-1.5 text-sm last:border-0">
+                      <input type="checkbox" className="h-4 w-4" checked={ids.has(p.id)} onChange={() => toggle(p.id)} /> {p.name}
+                    </label>
+                  ))}
+                </div>
+              </Field>
+            </>
+          )}
+          {err && <p className="text-sm text-red-600">{err}</p>}
+          <div className="flex items-center gap-3">
+            <Button id="kc-save-settings" onClick={save}>{t("save")}</Button>
+            {saved && <span className="text-sm text-emerald-700">✓ {t("kcSaved")}</span>}
+          </div>
+        </fieldset>
+      </Card>
+      <div>
+        <p className="mb-2 text-sm text-slate-600">{t("kcHomeNote")}</p>
+        <div className="overflow-hidden rounded-[28px] border-8 border-slate-800 bg-white">
+          <div className="flex items-center gap-2 px-3 py-3 text-white" style={{ background: s.color || COLOURS[0] }}>
+            {s.logo ? (
+              // eslint-disable-next-line @next/next/no-img-element
+              <img src={s.logo} alt="" className="h-9 w-9 rounded-lg bg-white object-cover" />
+            ) : (
+              <div className="flex h-9 w-9 items-center justify-center rounded-lg bg-white/20 font-bold">{(s.name || shop.name).slice(0, 1)}</div>
+            )}
+            <div className="min-w-0">
+              <div className="truncate font-bold">{s.name || shop.name}</div>
+              <div className="text-xs opacity-90">{kt((s.lang ?? "mr") as KLang, "myKhata")}</div>
+            </div>
+          </div>
+          <div className="p-3">
+            <div className="rounded-xl p-3 ring-1 ring-slate-200">
+              <div className="text-xs text-slate-600">{kt((s.lang ?? "mr") as KLang, "youOwe")}</div>
+              <div className="text-2xl font-extrabold">₹ —</div>
+              <div className="mt-2 rounded-lg bg-emerald-700 py-2 text-center text-sm font-bold text-white">{kt((s.lang ?? "mr") as KLang, "payNow")}</div>
+            </div>
+          </div>
+        </div>
+      </div>
+    </div>
+  );
+}

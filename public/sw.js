@@ -1,8 +1,8 @@
 // Offline service worker: caches the app shell and static files so the app
 // opens and works with no internet. Data itself lives in IndexedDB.
-const VERSION = "v1";
+const VERSION = "v2";
 const CACHE = `krishi-shop-${VERSION}`;
-const ROUTES = ["/", "/billing/", "/sales/", "/purchase/", "/purchases/", "/farmers/", "/suppliers/", "/party/", "/dues/", "/products/", "/stock/", "/cashbook/", "/reports/", "/settings/"];
+const ROUTES = ["/", "/billing/", "/sales/", "/purchase/", "/purchases/", "/farmers/", "/suppliers/", "/party/", "/dues/", "/products/", "/stock/", "/cashbook/", "/reports/", "/settings/", "/k/"];
 
 self.addEventListener("install", (event) => {
   event.waitUntil(

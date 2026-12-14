@@ -23,6 +23,7 @@ import type {
   PurchaseOrder,
   Scheme,
   PosCheck,
+  Post,
 } from "./types";
 
 // Local, offline-first database (IndexedDB). Every screen reads and writes
@@ -50,6 +51,7 @@ export class AgriDB extends Dexie {
   purchaseOrders!: Table<PurchaseOrder, string>;
   schemes!: Table<Scheme, string>;
   posChecks!: Table<PosCheck, string>;
+  posts!: Table<Post, string>;
   /** Local only: things a browser can remember but not sync, such as the backup folder. */
   handles!: Table<{ key: string; value: unknown }, string>;
 
@@ -82,6 +84,7 @@ export class AgriDB extends Dexie {
       posChecks: "id, date, productId",
     });
     this.version(4).stores({ handles: "key" });
+    this.version(5).stores({ posts: "id, kind, status, till" });
   }
 }
 
@@ -91,7 +94,7 @@ export const db = new AgriDB();
 export const SYNC_TABLES = [
   "shops", "products", "batches", "stockMoves", "parties", "sales", "purchases",
   "returns", "payments", "expenses", "dayClosings", "licences", "audit", "devices",
-  "adjustments", "estimates", "purchaseOrders", "schemes", "posChecks",
+  "adjustments", "estimates", "purchaseOrders", "schemes", "posChecks", "posts",
 ] as const;
 export type SyncTable = (typeof SYNC_TABLES)[number];
 
