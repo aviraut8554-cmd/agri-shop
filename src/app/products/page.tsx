@@ -1,11 +1,13 @@
 "use client";
 
+import Link from "next/link";
 import { useMemo, useState } from "react";
 import { useLiveQuery } from "dexie-react-hooks";
 import { useRouter, useSearchParams } from "next/navigation";
 import { Suspended } from "@/components/Suspended";
 import { useApp } from "@/components/AppProvider";
 import { Badge, Button, Card, Empty, Field, Input, Modal, NumInput, PageTitle, Select, Table } from "@/components/ui";
+import { CATALOG, searchCatalog } from "@/lib/catalog";
 import { audit, db, nowIso, stamp } from "@/lib/db";
 import { addOpeningStock, batchesWithStock, stockByBatch } from "@/lib/ops";
 import { addDays, daysBetween, fmtDate, r2 } from "@/lib/calc";
@@ -131,7 +133,18 @@ function ProductsPage() {
 
   return (
     <>
-      <PageTitle action={can("prices") && <Button onClick={() => setEdit("new")}>+ {t("add")}</Button>}>{t("products")}</PageTitle>
+      <PageTitle
+        action={
+          can("prices") && (
+            <div className="flex gap-2">
+              <Link href="/catalog/"><Button variant="secondary">{t("readyList")}</Button></Link>
+              <Button onClick={() => setEdit("new")}>+ {t("add")}</Button>
+            </div>
+          )
+        }
+      >
+        {t("products")}
+      </PageTitle>
       <Card>
         <div className="mb-3 flex flex-wrap gap-2">
           {FILTERS.map(([f, label]) => (
@@ -258,6 +271,8 @@ function ProductForm({ product, onClose }: { product: Product | null; onClose: (
   const [open, setOpen] = useState({ batchNo: "", expiry: "", qty: 0, rate: 0 });
   const [err, setErr] = useState("");
   const set = <K extends keyof typeof f>(k: K, v: (typeof f)[K]) => setF({ ...f, [k]: v });
+  // Suggestions from the ready list while typing a new product (hidden once a suggestion is picked).
+  const sugg = f.name.trim().length >= 2 && !CATALOG.some((c) => c.name === f.name) ? searchCatalog(f.name, 6) : [];
   const save = async () => {
     if (!f.name.trim()) return setErr(t("enterProductName"));
     if (f.saleRate > f.mrp && f.mrp > 0) return setErr(t("aboveMrp"));
@@ -275,7 +290,27 @@ function ProductForm({ product, onClose }: { product: Product | null; onClose: (
   return (
     <Modal open onClose={onClose} title={product ? t("edit") : `${t("add")} ${t("products")}`} wide>
       <div className="grid gap-3 sm:grid-cols-2">
-        <Field label={t("name")}><Input autoFocus value={f.name} onChange={(e) => set("name", e.target.value)} /></Field>
+        <Field label={t("name")}>
+          <Input autoFocus value={f.name} onChange={(e) => set("name", e.target.value)} />
+          {!product && sugg.length > 0 && (
+            <div className="mt-1 rounded-lg border border-slate-200 bg-white text-sm shadow-sm">
+              <div className="px-3 pt-2 text-xs font-semibold text-slate-500">{t("fromReadyList")}</div>
+              {sugg.map((c) => (
+                <button
+                  key={c.key}
+                  type="button"
+                  className="block w-full px-3 py-2 text-left hover:bg-emerald-50"
+                  onClick={() =>
+                    setF({ ...f, name: c.name, category: c.category, company: c.company, technical: c.technical, hsn: c.hsn, gstRate: c.gstRate, unit: c.unit, packSize: c.packSize })
+                  }
+                >
+                  <span className="font-semibold">{c.name}</span>
+                  <span className="text-slate-500"> · {[c.company, c.technical].filter(Boolean).join(" · ")}</span>
+                </button>
+              ))}
+            </div>
+          )}
+        </Field>
         <Field label={t("localName")}><Input value={f.nameLocal} onChange={(e) => set("nameLocal", e.target.value)} /></Field>
         <Field label={t("category")}>
           <Select

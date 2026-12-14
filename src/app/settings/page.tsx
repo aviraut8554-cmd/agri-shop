@@ -1,5 +1,6 @@
 "use client";
 
+import Link from "next/link";
 import { useCallback, useEffect, useState } from "react";
 import { accessInfo, setSupportAccess, supa } from "@/lib/cloud";
 import { FEATURE_TIER, planIncludes, normalPlan } from "@/lib/plans";
@@ -725,54 +726,14 @@ function BackupLayersCard() {
   );
 }
 
-/** Add common unbranded products in one go; names already in the shop are skipped. */
+/** The ready product list lives on its own page; this card points there. */
 function CatalogCard() {
-  const { t, ctx } = useApp();
-  const [cats, setCats] = useState<Set<Category>>(new Set(["fertilizer", "pesticide", "seed"]));
-  const [msg, setMsg] = useState("");
-  const [busy, setBusy] = useState(false);
-  const add = async () => {
-    setBusy(true);
-    setMsg("");
-    try {
-      const have = new Set((await db.products.toArray()).filter((p) => !p.deleted).map((p) => p.name.trim().toLowerCase()));
-      let n = 0;
-      for (const c of CATALOG) {
-        if (!cats.has(c.category) || have.has(c.name.toLowerCase())) continue;
-        const prod = stamp(ctx.shopId, ctx.user, {
-          name: c.name, nameLocal: "", category: c.category, company: "", technical: c.technical, code: "", hsn: c.hsn, gstRate: c.gstRate,
-          mrp: 0, saleRate: 0, unit: c.unit, packSize: c.packSize, reorderLevel: 0, batchTracked: 1 as const, active: 1 as const,
-        });
-        await db.products.add(prod);
-        n++;
-      }
-      await audit(ctx.shopId, ctx.user, "products", "", "create", `starter list: ${n} products`);
-      setMsg(t("catalogAdded").replace("{n}", String(n)));
-    } catch (e) {
-      setMsg(t((e as Error).message));
-    } finally {
-      setBusy(false);
-    }
-  };
+  const { t, can } = useApp();
+  if (!can("prices")) return null;
   return (
-    <Card title={t("catalogTitle")}>
-      <p className="mb-2 text-sm text-slate-600">{t("catalogHint").replace("{n}", String(CATALOG.length))}</p>
-      <p className="mb-3 rounded-lg bg-amber-50 px-3 py-2 text-sm text-amber-900">⚠ {t("catalogGstWarn")}</p>
-      <div className="mb-3 flex flex-wrap gap-3 text-sm">
-        {(["fertilizer", "pesticide", "seed"] as Category[]).map((c) => (
-          <label key={c} className="flex items-center gap-2">
-            <input
-              type="checkbox"
-              className="h-5 w-5"
-              checked={cats.has(c)}
-              onChange={(e) => setCats((s) => { const n = new Set(s); if (e.target.checked) n.add(c); else n.delete(c); return n; })}
-            />
-            {t(c)} ({CATALOG.filter((x) => x.category === c).length})
-          </label>
-        ))}
-      </div>
-      <Button disabled={busy || cats.size === 0} onClick={add}>{t("catalogAdd")}</Button>
-      {msg && <p className="mt-2 text-sm">{msg}</p>}
+    <Card title={t("readyList")}>
+      <p className="mb-3 text-sm text-slate-600">{t("readyLead").replace("{n}", String(CATALOG.length))}</p>
+      <Link href="/catalog/"><Button>{t("readyOpen")}</Button></Link>
     </Card>
   );
 }
