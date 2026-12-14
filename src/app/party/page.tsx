@@ -329,6 +329,10 @@ function PaymentModal({ party, docs, onClose }: { party: Party; docs: OpenDoc[];
   };
   const save = async () => {
     if (amount <= 0) return;
+    // A typo like an extra zero would silently become advance; ask first.
+    const due = Math.round(docs.reduce((s, d) => s + Math.max(d.due, 0), 0) * 100) / 100;
+    if (amount > due + 0.005 && !confirm(t("payMoreThanDue").replace("{amt}", money(amount)).replace("{due}", money(due)).replace("{extra}", money(Math.round((amount - due) * 100) / 100)))) return;
+    if (date > today() && !confirm(t("futureDateQ"))) return;
     try {
       await savePayment(ctx, party, { date, amount, mode, reference, chequeDate, note, docIds: chosen });
       onClose();

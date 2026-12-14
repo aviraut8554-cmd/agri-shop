@@ -322,12 +322,34 @@ function BillingPage() {
 
   const overLimit = !!party && party.creditLimit > 0 && partyBal + credit > party.creditLimit;
 
+  /** Rate checks for one line: no 0 or negative rate, discount 0–100%, and the
+   * total cut from the product's set rate (lower rate + discount %) within the
+   * user's discount limit, so typing a lower rate cannot get round the limit. */
+  const lineRateError = (r: Row): string => {
+    const name = r.line.name;
+    const fill = (k: string, p: Record<string, string | number>) => Object.entries(p).reduce((s, [a, b]) => s.replace(`{${a}}`, String(b)), t(k).replace("{name}", name));
+    if (r.line.rate < 0) return fill("errRateNegative", {});
+    if (r.line.rate === 0) return fill("errRateZero", {});
+    if (r.line.discountPct < 0 || r.line.discountPct > 100) return fill("errDiscountRange", {});
+    const limit = user.role === "owner" ? 100 : user.discountLimitPct;
+    const base = r.product.saleRate || r.product.mrp;
+    const net = r.line.rate * (1 - r.line.discountPct / 100);
+    const cut = base > 0 ? (1 - net / base) * 100 : 0;
+    if (cut > limit + 0.01) {
+      if (r.line.rate < base) return fill("errRateDiscountLimit", { rate: money(r.line.rate), base: money(base), pct: Math.round(cut * 10) / 10, n: limit });
+      return fill("errDiscountLimit", { n: limit });
+    }
+    return "";
+  };
+
   const saveEst = async () => {
     setErr("");
     if (!rows.length) return;
     for (const r of rows) {
       if (r.line.qty <= 0) return setErr(t("errQtyZero").replace("{name}", r.line.name));
       if (r.product.mrp > 0 && r.line.rate > r.product.mrp) return setErr(t("errAboveMrpLine").replace("{name}", r.line.name).replace("{mrp}", String(r.product.mrp)));
+      const bad = lineRateError(r);
+      if (bad) return setErr(bad);
     }
     setBusy(true);
     try {
@@ -353,7 +375,8 @@ function BillingPage() {
       if (r.line.qty <= 0) return setErr(t("errQtyZero").replace("{name}", name));
       if (b?.expiry && b.expiry < td) return setErr(t("errExpiredBatchLine").replace("{name}", name));
       if (r.product.mrp > 0 && r.line.rate > r.product.mrp) return setErr(t("errAboveMrpLine").replace("{name}", name).replace("{mrp}", String(r.product.mrp)));
-      if (r.line.discountPct > user.discountLimitPct) return setErr(t("errDiscountLimit").replace("{name}", name).replace("{n}", String(user.discountLimitPct)));
+      const bad = lineRateError(r);
+      if (bad) return setErr(bad);
     }
     if (payMode === "mix" && (cash < 0 || upi < 0)) return setErr(t("errPaidMore"));
     if (payMode === "mix" && cash + upi > tot.total + 0.005) return setErr(t("errPaidMore"));

@@ -209,8 +209,9 @@ export function ewayBillJson(shop: Shop, list: { sale: Sale; buyer: Party | unde
     billLists: list.map(({ sale: s, buyer }) => {
       const inter = !!s.interState;
       const toSt = Number((buyer?.gstin || "").slice(0, 2) || STATE_CODES[buyer?.state || s.partyState] || fromSt);
+      const allTax = r2(s.items.reduce((a, i) => a + i.tax, 0));
       const tax = (k: "cgst" | "sgst" | "igst") =>
-        r2(s.items.reduce((a, i) => a + (k === "igst" ? (inter ? i.tax : 0) : inter ? 0 : i.tax / 2), 0));
+        k === "igst" ? (inter ? allTax : 0) : inter ? 0 : k === "cgst" ? r2(allTax / 2) : r2(allTax - r2(allTax / 2));
       return {
         userGstin: shop.gstin,
         supplyType: "O",

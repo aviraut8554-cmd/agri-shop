@@ -9,7 +9,7 @@ import { money } from "@/lib/calc";
 import { audit, db, nowIso, stamp, today } from "@/lib/db";
 import { cashBook } from "@/lib/ops";
 import { ExportBar } from "@/components/Export";
-import type { PayMode } from "@/lib/types";
+import type { Expense, PayMode } from "@/lib/types";
 
 const HEADS = ["Rent", "Salary", "Transport", "Electricity", "Hamali / loading", "Tea / misc", "Other"];
 
@@ -27,6 +27,12 @@ export default function CashbookPage() {
     await db.expenses.add(e);
     await audit(ctx.shopId, ctx.user, "expenses", e.id, "create", `${exp.head} ${exp.amount}`);
     setExp({ ...exp, amount: 0, note: "" });
+  };
+
+  const removeExpense = async (e: Expense) => {
+    if (locked || !confirm(`${t("deleteExpenseQ")} ${t(e.head)} ${money(e.amount)}`)) return;
+    await db.expenses.update(e.id, { deleted: 1, updatedAt: nowIso() });
+    await audit(ctx.shopId, ctx.user, "expenses", e.id, "delete", `${e.head} ${e.amount}`);
   };
 
   const reopen = async () => {
@@ -109,14 +115,21 @@ export default function CashbookPage() {
                   {(["cash", "upi", "bank"] as PayMode[]).map((m) => <option key={m} value={m}>{t(m)}</option>)}
                 </Select>
               </Field>
-              <div className="flex items-end"><Button className="w-full" onClick={addExpense}>{t("add")}</Button></div>
+              <div className="flex items-end"><Button className="w-full" disabled={!(exp.amount > 0)} onClick={addExpense}>{t("add")}</Button></div>
               <Input className="col-span-2 sm:col-span-4" placeholder={t("notes")} value={exp.note} onChange={(e) => setExp({ ...exp, note: e.target.value })} />
             </div>
           )}
           <Table>
             <tbody>
               {cb.exps.map((e) => (
-                <tr key={e.id}><td>{t(e.head)}</td><td>{e.note}</td><td>{t(e.mode)}</td><td className="text-right">{money(e.amount)}</td></tr>
+                <tr key={e.id}>
+                  <td>{t(e.head)}</td><td>{e.note}</td><td>{t(e.mode)}</td><td className="text-right">{money(e.amount)}</td>
+                  <td className="w-10 text-right">
+                    {!locked && (
+                      <button aria-label={t("delete")} title={t("delete")} className="px-2 text-slate-400 hover:text-red-600" onClick={() => removeExpense(e)}>×</button>
+                    )}
+                  </td>
+                </tr>
               ))}
             </tbody>
           </Table>

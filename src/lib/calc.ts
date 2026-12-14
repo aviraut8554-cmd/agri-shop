@@ -4,26 +4,18 @@ export const r2 = (n: number) => Math.round((n + Number.EPSILON) * 100) / 100;
 
 /** Sale lines: rate is GST inclusive (MRP style). */
 export function calcSaleLine(li: LineItem): LineItem {
-  const gross = li.qty * li.rate * (1 - (li.discountPct || 0) / 100);
-  const taxable = gross / (1 + li.gstRate / 100);
-  return {
-    ...li,
-    taxable: r2(taxable),
-    tax: r2(gross - taxable),
-    amount: r2(gross),
-  };
+  // Round the amount and the taxable value first; tax is the difference, so
+  // taxable + tax always equals the line amount to the paisa.
+  const amount = r2(li.qty * li.rate * (1 - (li.discountPct || 0) / 100));
+  const taxable = r2(amount / (1 + li.gstRate / 100));
+  return { ...li, taxable, tax: r2(amount - taxable), amount };
 }
 
 /** Purchase lines: rate excludes GST (as on supplier bills). */
 export function calcPurchaseLine(li: LineItem): LineItem {
-  const taxable = li.qty * li.rate * (1 - (li.discountPct || 0) / 100);
-  const tax = (taxable * li.gstRate) / 100;
-  return {
-    ...li,
-    taxable: r2(taxable),
-    tax: r2(tax),
-    amount: r2(taxable + tax),
-  };
+  const taxable = r2(li.qty * li.rate * (1 - (li.discountPct || 0) / 100));
+  const tax = r2((taxable * li.gstRate) / 100);
+  return { ...li, taxable, tax, amount: r2(taxable + tax) };
 }
 
 export function totals(items: LineItem[]) {
@@ -49,8 +41,9 @@ export function gstSummary(items: LineItem[], interState: boolean) {
       rate,
       taxable: r2(v.taxable),
       igst: interState ? r2(v.tax) : 0,
+      // SGST takes the odd paisa so CGST + SGST equals the tax exactly.
       cgst: interState ? 0 : r2(v.tax / 2),
-      sgst: interState ? 0 : r2(v.tax / 2),
+      sgst: interState ? 0 : r2(r2(v.tax) - r2(v.tax / 2)),
     }));
 }
 

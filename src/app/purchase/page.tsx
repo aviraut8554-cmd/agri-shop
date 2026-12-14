@@ -156,6 +156,12 @@ function PurchasePage() {
     if (!billNo.trim()) return setErr(t("enterSupplierBillNo"));
     if (!rows.length) return;
     setTried(true);
+    for (const r of rows) {
+      const name = r.line.name;
+      if (!(r.line.qty > 0)) return setErr(t("errQtyZero").replace("{name}", name));
+      if (r.line.rate < 0) return setErr(t("errRateNegative").replace("{name}", name));
+      if (r.line.discountPct < 0 || r.line.discountPct > 100) return setErr(t("errDiscountRange").replace("{name}", name));
+    }
     const noBatch = rows.find((r) => needsBatch(r) && !r.line.batchNo.trim());
     if (noBatch) return setErr(t("needBatch").replace("{name}", noBatch.line.name));
     const noExpiry = rows.find((r) => needsExpiry(r) && !r.line.expiry);
