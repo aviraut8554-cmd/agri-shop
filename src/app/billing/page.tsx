@@ -354,6 +354,8 @@ function BillingPage() {
       if (r.product.mrp > 0 && r.line.rate > r.product.mrp) return setErr(t("errAboveMrpLine").replace("{name}", name).replace("{mrp}", String(r.product.mrp)));
       if (r.line.discountPct > user.discountLimitPct) return setErr(t("errDiscountLimit").replace("{name}", name).replace("{n}", String(user.discountLimitPct)));
     }
+    if (payMode === "mix" && (cash < 0 || upi < 0)) return setErr(t("errPaidMore"));
+    if (payMode === "mix" && cash + upi > tot.total + 0.005) return setErr(t("errPaidMore"));
     if (credit > 0 && !party) return setErr(t("errCreditNeedsFarmer"));
     if (await isDayLocked(date)) return setErr(t("errDayClosed"));
     const short = rows.find((r) => warnings(r).includes(t("stockShort")));
@@ -531,9 +533,17 @@ function BillingPage() {
             ))}
           </div>
           {payMode === "mix" && (
-            <div className="mt-3 grid grid-cols-2 gap-2">
+            <div className="mt-3 grid grid-cols-3 gap-2">
               <Field label={t("cash")}><NumInput value={cash} onChange={setCash} /></Field>
               <Field label={t("upi")}><NumInput value={upi} onChange={setUpi} /></Field>
+              <Field label={t("creditShort")}>
+                {/* Udhaar is whatever Cash + UPI leave unpaid, so the three always add up to the bill. */}
+                <div id="mix-credit" className={`flex min-h-[44px] items-center justify-end rounded-lg border px-3 text-base font-semibold ${credit > 0 ? "border-amber-300 bg-amber-50 text-amber-900" : "border-slate-200 bg-slate-50 text-slate-500"}`}>
+                  {money(credit)}
+                </div>
+              </Field>
+              {cash + upi > tot.total + 0.005 && <p className="col-span-3 text-sm text-red-600">{t("errPaidMore")}</p>}
+              {cash + upi <= tot.total + 0.005 && <p className="col-span-3 text-xs text-slate-500">{t("mixHint")}</p>}
             </div>
           )}
           {credit > 0 && (
