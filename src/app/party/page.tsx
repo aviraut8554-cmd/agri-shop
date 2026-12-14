@@ -1,5 +1,7 @@
 "use client";
 
+import { Icon } from "@/components/icons";
+import { useScreen } from "@/components/Screen";
 import Link from "next/link";
 import { useState } from "react";
 import { useRouter, useSearchParams } from "next/navigation";
@@ -15,7 +17,7 @@ import { deleteAdjustment, pendingInterest, saveAdjustment } from "@/lib/ops2";
 import { ReminderButton } from "@/components/Reminder";
 import { SendAppLink } from "@/components/KisanRequests";
 import { elementToPdf, shareOrDownload } from "@/lib/pdf";
-import type { Party, PayMode } from "@/lib/types";
+import type { Party, PayMode, Sale } from "@/lib/types";
 
 export default function Page() {
   return (
@@ -48,22 +50,33 @@ function PartyView({ party }: { party: Party }) {
     const [l, docs] = await Promise.all([ledger(party), openDocs(party)]);
     const interest = await pendingInterest(shop, party, docs);
     const adjustments = (await db.adjustments.where("partyId").equals(party.id).toArray()).filter((a) => !a.deleted).sort((a, b) => b.date.localeCompare(a.date));
-    return { l, docs, interest, adjustments };
+    const sales = new Map((party.type === "farmer" ? await db.sales.where("partyId").equals(party.id).toArray() : []).map((s) => [s.id, s]));
+    return { l, docs, interest, adjustments, sales };
   }, [party, shop]);
   const payments = useLiveQuery(() => db.payments.where("partyId").equals(party.id).reverse().sortBy("date"), [party.id]);
   if (!data) return null;
-  const { l, docs, interest, adjustments } = data;
+  const { l, docs, interest, adjustments, sales } = data;
   const open = docs.filter((d) => d.due > 0);
   const rows = l.rows.filter((r) => (!from || r.date >= from) && r.date <= to);
   const openingForRange = from ? (l.rows.filter((r) => r.date < from).pop()?.balance ?? 0) : 0;
   const isFarmer = party.type === "farmer";
   const td = today();
+  const statementPdf = async () => {
+    // The statement card is hidden on phones until opened; show it while the PDF is made.
+    setShowAll(true);
+    await new Promise((r) => setTimeout(r, 50));
+    const el = document.getElementById("statement-pdf");
+    if (!el) return;
+    const blob = await elementToPdf(el, { widthMm: 210 });
+    await shareOrDownload(blob, `statement-${party.name.replace(/\s+/g, "-")}-${to}.pdf`, `${shop.name}: ${party.name} — ${t("balance")} ${money(l.balance)}`);
+  };
   const overdueAmt = open.filter((d) => d.dueDate < td).reduce((s, d) => s + d.due, 0);
   const overdueSince = open.filter((d) => d.dueDate < td).map((d) => d.dueDate).sort()[0] ?? "";
 
   return (
     <>
-      <div className="no-print mb-4 flex flex-wrap items-center gap-2">
+      <PartyHead party={party} />
+      <div className="no-print mb-4 flex flex-wrap items-center gap-2 max-sm:hidden">
         <Button variant="secondary" onClick={() => router.push(isFarmer ? "/farmers/" : "/suppliers/")}>←</Button>
         <div>
           <h1 className="text-xl font-bold">{party.name} {party.nameLocal && <span className="font-normal text-slate-500">· {party.nameLocal}</span>}</h1>
@@ -82,23 +95,23 @@ function PartyView({ party }: { party: Party }) {
 
       {/* Phone: one card with the balance and the two things you do here. */}
       <div className="ph-only no-print">
-        <div className="mb-4 rounded-2xl border border-slate-200 bg-white p-4">
+        <div className="mb-4 rounded-[14px] border border-slate-200 bg-white p-4">
           <div className="flex items-end justify-between gap-2">
             <div>
               <div className="text-sm text-slate-500">{t(isFarmer ? "toCollect" : "toPay")}</div>
-              <div className={`text-3xl font-bold ${l.balance > 0 ? "text-slate-900" : "text-emerald-700"}`}>{money(l.balance)}</div>
+              <div className={`text-[30px] font-bold leading-tight ${l.balance > 0 ? "text-slate-900" : "text-emerald-700"}`}>{money(l.balance).replace(/\.00$/, "")}</div>
             </div>
             {overdueAmt > 0.5 && (
               <div className="text-right">
-                <div className="rounded-lg bg-orange-50 px-2 py-1 text-xs font-semibold text-orange-800">{t("overdueAmt").replace("{amt}", money(overdueAmt))}</div>
+                <div className="rounded-full bg-orange-50 px-2.5 py-1 text-xs font-semibold text-orange-700">{t("overdueAmt").replace("{amt}", money(overdueAmt).replace(/\.00$/, ""))}</div>
                 {overdueSince && <div className="mt-1 text-xs text-slate-500">{t("since")} {fmtDate(overdueSince)}</div>}
               </div>
             )}
           </div>
           <div className="mt-3 grid grid-cols-2 gap-2">
-            {(isFarmer || can("payments")) && <Button className="h-12 text-base" onClick={() => setPay(true)}>₹ {t(isFarmer ? "takePayment" : "makePayment")}</Button>}
+            {(isFarmer || can("payments")) && <Button className="h-12 whitespace-nowrap px-2 text-[15px]" onClick={() => setPay(true)}>₹ {t(isFarmer ? "takePayment" : "makePayment")}</Button>}
             {isFarmer && party.phone && l.balance > 0 ? (
-              <div className="[&_a]:block [&_button]:h-12 [&_button]:w-full"><ReminderButton party={party} due={l.balance} overdueSince={overdueSince} /></div>
+              <div className="[&_a]:block [&_button]:h-12 [&_button]:w-full [&_button]:whitespace-nowrap [&_button]:px-2 [&_button]:text-[15px]"><ReminderButton party={party} due={l.balance} overdueSince={overdueSince} /></div>
             ) : (
               isFarmer && <Link href={`/billing/?party=${party.id}`}><Button variant="secondary" className="h-12 w-full">+ {t("newBill")}</Button></Link>
             )}
@@ -136,13 +149,15 @@ function PartyView({ party }: { party: Party }) {
         </Card>
       )}
 
+      {isFarmer && <PhoneHistory rows={l.rows} docs={docs} sales={sales} onPdf={() => statementPdf()} onEdit={() => setEdit(true)} />}
+
       {open.length > 0 && (
-        <Card className="no-print mb-4" title={t("unpaidBills")}>
+        <Card className={`no-print mb-4 ${isFarmer ? "ph-hide" : ""}`} title={t("unpaidBills")}>
           <OpenTable docs={open} />
         </Card>
       )}
 
-      {!showAll && (
+      {!showAll && !isFarmer && (
         <div className="ph-only no-print">
           <button onClick={() => setShowAll(true)} className="w-full rounded-xl border border-slate-200 bg-white px-4 py-3 text-sm font-semibold text-emerald-800">
             {t("showStatement")} ▾
@@ -157,15 +172,7 @@ function PartyView({ party }: { party: Party }) {
             <Input type="date" value={from} onChange={(e) => setFrom(e.target.value)} className="w-40" />
             <Input type="date" value={to} onChange={(e) => setTo(e.target.value)} className="w-40" />
             <Button variant="secondary" onClick={() => window.print()}>{t("print")}</Button>
-            <Button
-              variant="secondary"
-              onClick={async () => {
-                const el = document.getElementById("statement-pdf");
-                if (!el) return;
-                const blob = await elementToPdf(el, { widthMm: 210 });
-                await shareOrDownload(blob, `statement-${party.name.replace(/\s+/g, "-")}-${to}.pdf`, `${shop.name}: ${party.name} — ${t("balance")} ${money(l.balance)}`);
-              }}
-            >
+            <Button variant="secondary" onClick={() => statementPdf()}>
               PDF
             </Button>
           </div>
@@ -231,6 +238,81 @@ function PartyView({ party }: { party: Party }) {
       {edit && <PartyForm type={party.type} party={party} onClose={() => setEdit(false)} />}
       {pay && <PaymentModal party={party} docs={open} onClose={() => setPay(false)} />}
     </>
+  );
+}
+
+/** Phone header: "← Ramesh Patil / Shirur · phone" with a call button. */
+function PartyHead({ party }: { party: Party }) {
+  const { t } = useApp();
+  useScreen({
+    title: party.name,
+    sub: [party.village, party.phone].filter(Boolean).join(" · "),
+    back: party.type === "farmer" ? "/farmers/" : "/suppliers/",
+    right: party.phone ? (
+      <a href={`tel:${party.phone}`} aria-label={t("call")} className="flex h-11 w-11 items-center justify-center text-emerald-700">
+        <Icon name="phone" size={22} />
+      </a>
+    ) : undefined,
+  });
+  return null;
+}
+
+/** Phone: the farmer's history as in the design — one line per bill or payment, newest first. */
+function PhoneHistory({ rows, docs, sales, onPdf, onEdit }: { rows: LedgerRow[]; docs: OpenDoc[]; sales: Map<string, Sale>; onPdf: () => void; onEdit: () => void }) {
+  const { t } = useApp();
+  const [all, setAll] = useState(false);
+  const td = today();
+  const due = new Map(docs.map((d) => [d.docId, d]));
+  const list = [...rows].reverse().filter((r) => r.kind !== "paid_at_bill");
+  const shown = all ? list : list.slice(0, 12);
+  const when = (d: string) => (d === td ? t("today") : fmtDate(d));
+  return (
+    <section id="ph-history" className="ph-only no-print mb-4 rounded-[14px] border border-slate-200 bg-white px-4 pb-2 pt-3.5">
+      <div className="mb-1 flex items-center justify-between">
+        <h2 className="text-base font-bold">{t("history")}</h2>
+        <button className="text-[13px] text-slate-500" onClick={onEdit}>{t("edit")}</button>
+      </div>
+      {shown.length === 0 && <p className="py-4 text-center text-sm text-slate-500">{t("noData")}</p>}
+      {shown.map((r) => {
+        const sale = r.kind === "sale" ? sales.get(r.id) : undefined;
+        const d = sale ? due.get(sale.id) : undefined;
+        const isBill = r.kind === "sale";
+        const reduce = r.credit > 0 && r.debit === 0;
+        let sub = when(r.date);
+        let amt = isBill ? (sale ? sale.credit : r.debit) : r.debit || r.credit;
+        if (sale) {
+          if (sale.credit <= 0) {
+            sub += ` · ${t("paidAtBillShort")}`;
+            amt = sale.total;
+          } else if (d && d.due > 0.004) sub += d.dueDate < td ? ` · ${t("overdueWord")}` : ` · ${t("dueOnShort").replace("{date}", fmtDate(d.dueDate))}`;
+          else sub += ` · ${t("paidWord")}`;
+        }
+        const label = isBill
+          ? `${t("billWord")} ${r.ref.split("/").pop()}${sale ? ` · ${sale.items.map((i) => i.name.split(" ")[0]).filter((v, i, a) => a.indexOf(v) === i).slice(0, 3).join(", ")}` : ""}`
+          : r.kind === "payment"
+            ? `${t("paymentWord")} · ${r.ref.split(" ")[0] ? t(r.ref.split(" ")[0].toLowerCase()) : ""}`
+            : r.kind === "opening"
+              ? t("openingBalance")
+              : t(r.kind === "return" ? "salesReturn" : r.kind === "refund" ? "refund" : "adj_" + r.kind);
+        const late = sub.endsWith(t("overdueWord"));
+        return (
+          <div key={r.id} className="flex items-center gap-3 border-b border-slate-100 py-2.5 last:border-0">
+            <span className={`flex h-[30px] w-[30px] shrink-0 items-center justify-center rounded-full text-[13px] font-bold ${isBill ? "bg-orange-50 text-orange-700" : "bg-emerald-100 text-emerald-700"}`}>{isBill ? "B" : "₹"}</span>
+            <div className="min-w-0 flex-1">
+              <div className="truncate text-sm font-semibold">{label}</div>
+              <div className={`text-xs ${late ? "font-semibold text-orange-700" : "text-slate-500"}`}>{sub}</div>
+            </div>
+            <div className={`whitespace-nowrap text-[15px] font-bold ${reduce ? "text-emerald-700" : sale && sale.credit <= 0 ? "text-slate-400" : "text-orange-700"}`}>
+              {reduce ? "−" : "+"}{money(amt).replace(/\.00$/, "")}
+            </div>
+          </div>
+        );
+      })}
+      {list.length > shown.length && (
+        <button className="w-full py-2 text-[13px] font-semibold text-slate-600" onClick={() => setAll(true)}>{t("showAll")} ({list.length})</button>
+      )}
+      <button className="w-full border-t border-slate-100 py-3 text-[13px] font-semibold text-emerald-700" onClick={onPdf}>{t("statementPdf")}</button>
+    </section>
   );
 }
 

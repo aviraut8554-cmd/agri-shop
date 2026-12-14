@@ -191,7 +191,7 @@ export function SendAppLink({ party, className }: { party: Party; className?: st
   };
   return (
     <Button variant="secondary" className={className} onClick={send}>
-      📱 {t("kcSendLink")}
+      {t("kcSendLink")}
     </Button>
   );
 }

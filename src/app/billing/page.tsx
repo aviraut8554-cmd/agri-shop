@@ -7,6 +7,8 @@ import { Suspended } from "@/components/Suspended";
 import { useApp } from "@/components/AppProvider";
 import { PartySearch, ProductSearch } from "@/components/pickers";
 import { NoProducts } from "@/components/StartSetup";
+import { Icon } from "@/components/icons";
+import { useScreen } from "@/components/Screen";
 import { Badge, Button, Card, Field, Input, NumInput, PageTitle, Select } from "@/components/ui";
 import { addDays, calcSaleLine, fmtDate, money, totals } from "@/lib/calc";
 import { db, today } from "@/lib/db";
@@ -419,94 +421,145 @@ function BillingPage() {
 
   return (
     <>
-      <PageTitle action={<span className="hidden text-xs text-slate-500 lg:inline">{t("billShortcuts")}</span>}>
+      <ScreenHead
+        title={isEstimate ? (estimate ? `${t("edit")} — ${estimate.no}` : t("newEstimate")) : editing ? `${t("edit")} — ${editing.billNo}` : t("newBill")}
+        dateLabel={date === today() ? t("today") : fmtDate(date)}
+        onDate={() => setShowDate((v) => !v)}
+      />
+      <div className="lg:hidden">
+      <PageTitle>
         {isEstimate ? (estimate ? `${t("edit")} — ${estimate.no}` : t("newEstimate")) : editing ? `${t("edit")} — ${editing.billNo}` : fromEstimate && estimate ? `${t("billing")} ← ${estimate.no}` : t("billing")}
       </PageTitle>
-      <div className="grid gap-4 lg:grid-cols-[1fr_320px]">
-        <div className="flex flex-col gap-4">
-          <Card>
-            <div className="grid gap-3 sm:grid-cols-[1fr_170px]">
-              <PartySearch type="farmer" value={party} onPick={setParty} allowNone />
-              <Input type="date" value={date} onChange={(e) => setDate(e.target.value)} className={date === today() && !showDate ? "ph-hide" : ""} />
+      </div>
+      {(isEstimate || editing || (fromEstimate && estimate)) && (
+        <div className="mb-3 hidden text-lg font-bold lg:block">
+          {isEstimate ? (estimate ? `${t("edit")} — ${estimate.no}` : t("newEstimate")) : editing ? `${t("edit")} — ${editing.billNo}` : `${t("billing")} ← ${estimate?.no}`}
+        </div>
+      )}
+      <div className="grid gap-4 lg:grid-cols-[1fr_340px] lg:gap-5">
+        <div className="flex min-w-0 flex-col gap-4">
+          {party && (
+            <div id="ph-farmer" className="ph-only">
+              <div className="flex items-center gap-3 rounded-[14px] border border-slate-200 bg-white p-3">
+                <span className="flex h-10 w-10 shrink-0 items-center justify-center rounded-full bg-emerald-100 text-sm font-bold text-emerald-700">{initials(party.name)}</span>
+                <div className="min-w-0 flex-1">
+                  <div className="truncate text-[15px] font-bold">{[party.name, party.village].filter(Boolean).join(" · ")}</div>
+                  {(partyBal > 0 || partyOverdue > 0.5) && (
+                    <div className="truncate text-xs font-semibold text-orange-700">
+                      {t("creditShort")} {money(partyBal)}{partyOverdue > 0.5 ? ` · ${t("overdueAmt").replace("{amt}", money(partyOverdue))}` : ""}
+                    </div>
+                  )}
+                </div>
+                <button className="shrink-0 px-1 text-sm font-semibold text-emerald-700" onClick={() => setParty(null)}>{t("changeLine")}</button>
+              </div>
+              {showDate && <Input type="date" className="mt-2" value={date} onChange={(e) => setDate(e.target.value)} />}
             </div>
-            {date === today() && !showDate && (
-              <div className="ph-only">
-                <button className="mt-2 text-sm text-emerald-800 underline" onClick={() => setShowDate(true)}>
-                  📅 {t("today")} ({fmtDate(date)}) · {t("changeDate")}
+          )}
+          <div className="grid gap-3 lg:grid-cols-2">
+            {/* Farmer box (F4). */}
+            <Card className={party ? "ph-hide lg:p-3" : "max-sm:border-0 max-sm:bg-transparent max-sm:p-0 lg:p-3"}>
+              {party ? (
+                <div className="hidden items-center gap-3 lg:flex">
+                  <kbd className="rounded-[6px] border border-slate-300 px-1.5 py-0.5 text-[11px] font-bold text-slate-700">F4</kbd>
+                  <div className="min-w-0 flex-1">
+                    <div className="truncate text-base font-bold">{[party.name, party.village].filter(Boolean).join(" · ")}</div>
+                    <div className="truncate text-xs font-semibold text-orange-700">
+                      {t("creditShort")} {money(partyBal)}{partyOverdue > 0.5 ? ` · ${t("overdueAmt").replace("{amt}", money(partyOverdue))}` : ""}
+                      {party.creditLimit > 0 && <span className="font-normal text-slate-500"> · {t("creditLimit")}: {money(party.creditLimit)}</span>}
+                    </div>
+                  </div>
+                  <button className="text-sm font-semibold text-emerald-700" onClick={() => setParty(null)}>{t("changeLine")}</button>
+                </div>
+              ) : null}
+              <div className={party ? "lg:hidden" : ""}>
+                <div className="flex items-center gap-2">
+                  <kbd className="hidden rounded-[6px] border border-slate-300 px-1.5 py-0.5 text-[11px] font-bold text-slate-700 lg:inline">F4</kbd>
+                  <div className="min-w-0 flex-1"><PartySearch type="farmer" value={party} onPick={setParty} allowNone /></div>
+                </div>
+                {party && (
+                  <div className="mt-2 text-sm text-slate-600">
+                    {t("balance")}: <b className={partyBal > 0 ? "text-orange-700" : ""}>{money(partyBal)}</b>
+                    {partyOverdue > 0.5 && <> · <b className="text-orange-700">{t("overdueAmt").replace("{amt}", money(partyOverdue))}</b></>}
+                  </div>
+                )}
+              </div>
+              <div className="mt-2 flex items-center gap-2 text-sm max-sm:hidden">
+                <span className="text-slate-500">{t("date")}</span>
+                <Input type="date" value={date} onChange={(e) => setDate(e.target.value)} className="h-9 min-h-0 w-44 py-1 text-sm" />
+              </div>
+              {!party && showDate && <Input type="date" className="mt-2 sm:hidden" value={date} onChange={(e) => setDate(e.target.value)} />}
+              {party && lastSale && !editing && (
+                <button
+                  onClick={repeatLast}
+                  className="mt-2 w-full rounded-[10px] border border-dashed border-emerald-300 bg-emerald-50 px-3 py-2 text-left text-sm text-emerald-800 hover:bg-emerald-100 max-sm:hidden"
+                >
+                  ↻ {t("repeatLast")} · {fmtDate(lastSale.date)} · {money(lastSale.total)}
                 </button>
+              )}
+            </Card>
+            {/* Item search box (F3). */}
+            <Card className="max-sm:border-0 max-sm:bg-transparent max-sm:p-0 lg:p-3">
+              <NoProducts className="mb-2" />
+              <div className="ph-only mb-1.5 text-[13px] font-medium text-slate-500">{t("addItem")}</div>
+              <div className="flex items-center gap-2">
+                <kbd className="hidden rounded-[6px] border border-slate-300 px-1.5 py-0.5 text-[11px] font-bold text-slate-700 lg:inline">F3</kbd>
+                <div className="min-w-0 flex-1"><ProductSearch onPick={(p) => addProduct(p)} autoFocus /></div>
               </div>
-            )}
-            {party && (
-              <div className="mt-2 text-sm text-slate-600">
-                {t("balance")}: <b className={partyBal > 0 ? "text-red-700" : ""}>{money(partyBal)}</b>
-                {partyOverdue > 0.5 && <> · <b className="text-red-700">{t("overdueAmt").replace("{amt}", money(partyOverdue))}</b></>}
-                {party.creditLimit > 0 && <> · {t("creditLimit")}: {money(party.creditLimit)}</>}
-              </div>
-            )}
-            {party && lastSale && !editing && (
-              <button
-                onClick={repeatLast}
-                className="mt-2 w-full rounded-lg border border-dashed border-emerald-400 bg-emerald-50 px-3 py-2 text-left text-sm text-emerald-900 hover:bg-emerald-100"
-              >
-                ↻ {t("repeatLast")} · {fmtDate(lastSale.date)} · {lastSale.items.map((i) => `${i.name} × ${i.qty}`).join(", ")} · {money(lastSale.total)}
-              </button>
-            )}
-          </Card>
-          <Card>
-            <NoProducts className="mb-2" />
-            <ProductSearch onPick={(p) => addProduct(p)} autoFocus />
-            {chips.length > 0 && (
-              <div className="mt-3">
-                <div className="mb-1 text-xs font-medium text-slate-500">
-                  {party && (partyProducts ?? []).length > 0 ? t("usuallyBuys").replace("{name}", party.name) : t("topProducts")}
+              {chips.length > 0 && (
+                <div className="mt-3">
+                  <div className="mb-1.5 text-[13px] font-medium text-slate-500">
+                    {party && (partyProducts ?? []).length > 0 ? t("usuallyBuys").replace("{name}", party.name) : t("topProducts")}
+                  </div>
+                  <div className="flex flex-wrap gap-1.5">
+                    {chips.map((p, n) => (
+                      <button
+                        key={p.id}
+                        onClick={() => addProduct(p)}
+                        className={`${n >= 6 ? "ph-hide " : ""}${n >= 6 ? "lg:hidden " : ""}min-h-[36px] rounded-full border border-emerald-200 bg-emerald-100 px-3 py-1.5 text-sm font-semibold text-emerald-800 hover:border-emerald-700`}
+                      >
+                        + {p.name}
+                      </button>
+                    ))}
+                  </div>
                 </div>
-                <div className="flex flex-wrap gap-1.5">
-                  {chips.map((p, n) => (
-                    <button
-                      key={p.id}
-                      onClick={() => addProduct(p)}
-                      className={`${n >= 6 ? "ph-hide " : ""}min-h-[36px] rounded-full border border-emerald-200 bg-emerald-50 px-3 py-1.5 text-sm font-semibold text-emerald-900 hover:border-emerald-500`}
-                    >
-                      + {p.name}
-                    </button>
-                  ))}
-                </div>
-              </div>
-            )}
-            <div className="mt-3 flex flex-col divide-y divide-slate-100">
-              {rows.map((r, i) => {
+              )}
+            </Card>
+          </div>
+
+          {/* Phone: one card per item. */}
+          {rows.length > 0 && <div className="ph-only text-[13px] font-medium text-slate-500">{t("nItems").replace("{n}", String(rows.length))}</div>}
+          <div className="ph-only">
+            <div className="flex flex-col gap-2.5">
+              {rows.map((r) => {
                 const w = warnings(r);
                 return (
-                  <div key={r.key} className="py-3">
-                    <div className="flex items-start justify-between gap-2">
-                      <div className="text-sm">
-                        <span className="font-semibold">{i + 1}. {r.line.name}</span>
-                        <span className="text-slate-500"> · {[r.product.packSize, `MRP ₹${r.product.mrp}`, `GST ${r.line.gstRate}%`].filter(Boolean).join(" · ")}</span>
-                        <div className="mt-1 flex flex-wrap gap-1">{w.map((x) => <Badge key={x} tone="red">{x}</Badge>)}</div>
-                      </div>
-                      <button className="px-2 text-xl text-slate-400 hover:text-red-600" onClick={() => setRows((rs) => rs.filter((x) => x.key !== r.key))} aria-label="Remove">
-                        ×
-                      </button>
-                    </div>
+                  <div key={r.key} className="rounded-[14px] border border-slate-200 bg-white px-3.5 py-3">
                     <div className="ph-only">
-                      {/* Phone: quantity with big − / + buttons; batch, rate and discount behind "Change". */}
-                      <div className="mt-2 flex items-center gap-2">
-                        <div className="flex items-center overflow-hidden rounded-xl border border-slate-300">
-                          <button className="h-11 w-11 bg-slate-50 text-xl" aria-label={t("less")} onClick={() => updateLine(r.key, { qty: Math.max(1, r.line.qty - 1) })}>−</button>
-                          <span className="w-12 text-center text-base font-semibold">{r.line.qty}</span>
-                          <button className="h-11 w-11 bg-slate-50 text-xl" aria-label={t("more")} onClick={() => updateLine(r.key, { qty: r.line.qty + 1 })}>+</button>
+                      {/* Phone (as in the design): name and batch, − qty +, amount; batch, rate and discount behind "Change". */}
+                      <div className="flex items-center gap-2.5">
+                        <div className="min-w-0 flex-1">
+                          <div className="truncate text-[15px] font-bold">{r.line.name}</div>
+                          <div className="text-xs text-slate-500">{[r.line.batchNo && `${t("batch")} ${r.line.batchNo}`, `${money(r.line.rate)} / ${r.line.unit}`, r.line.discountPct ? `${r.line.discountPct}% ${t("discount")}` : ""].filter(Boolean).join(" · ")}</div>
                         </div>
+                        <div className="flex h-11 shrink-0 items-center overflow-hidden rounded-[10px] border border-slate-300">
+                          <button className="h-11 w-9 bg-slate-100 text-lg" aria-label={t("less")} onClick={() => updateLine(r.key, { qty: Math.max(1, r.line.qty - 1) })}>−</button>
+                          <span className="w-10 text-center text-base font-bold">{r.line.qty}</span>
+                          <button className="h-11 w-9 bg-slate-100 text-lg" aria-label={t("more")} onClick={() => updateLine(r.key, { qty: r.line.qty + 1 })}>+</button>
+                        </div>
+                        <div className="w-[76px] shrink-0 text-right text-base font-bold">{money0(r.line.amount)}</div>
+                      </div>
+                      {w.length > 0 && <div className="mt-1 flex flex-wrap gap-1">{w.map((x) => <Badge key={x} tone="red">{x}</Badge>)}</div>}
+                      <div className="mt-1 flex gap-4 text-xs">
                         <button
-                          className="text-sm font-semibold text-emerald-800 underline"
+                          className="line-change font-semibold text-emerald-700"
                           onClick={() => setOpenLines((s) => { const n = new Set(s); if (n.has(r.key)) n.delete(r.key); else n.add(r.key); return n; })}
                         >
                           {openLines.has(r.key) ? t("close") : t("changeLine")}
                         </button>
-                        <div className="flex-1 text-right text-base font-bold">{money(r.line.amount)}</div>
+                        <button className="text-slate-500" onClick={() => setRows((rs) => rs.filter((x) => x.key !== r.key))}>{t("remove")}</button>
                       </div>
-                      <div className="mt-1 text-xs text-slate-500">{[r.line.batchNo && `${t("batch")} ${r.line.batchNo}`, `₹${r.line.rate} / ${r.line.unit}`, r.line.discountPct ? `${r.line.discountPct}% ${t("discount")}` : ""].filter(Boolean).join(" · ")}</div>
                     </div>
-                    <div className={`${openLines.has(r.key) ? "" : "ph-hide "}mt-2 grid grid-cols-2 gap-2 sm:grid-cols-[2fr_1fr_1fr_1fr_1fr]`}>
+                    <div className={`${openLines.has(r.key) ? "ph-only" : "hidden"} mt-2`}><div className="grid grid-cols-2 gap-2">
                       <Field label={t("batch")}>
                         <Select value={r.line.batchId} onChange={(e) => updateLine(r.key, { batchId: e.target.value })}>
                           {r.batches.map((b) => (
@@ -521,28 +574,80 @@ function BillingPage() {
                       <Field label={t("discount")}><NumInput value={r.line.discountPct} onChange={(n) => updateLine(r.key, { discountPct: n })} /></Field>
                       <Field label={t("amount")}><div className="flex min-h-[44px] items-center justify-end font-semibold">{money(r.line.amount)}</div></Field>
                     </div>
+                    </div>
                   </div>
                 );
               })}
             </div>
-          </Card>
+          </div>
+
+          {/* PC and tablet: the bill as a table (as in the design). */}
+          {rows.length > 0 && (
+            <div className="ph-hide overflow-x-auto rounded-[14px] border border-slate-200 bg-white">
+              <table id="bill-table" className="w-full min-w-[600px] text-sm">
+                <thead>
+                  <tr className="border-b border-slate-200 text-left text-xs font-semibold text-slate-500">
+                    <th className="px-3 py-2.5">{t("item")}</th>
+                    <th className="px-2 py-2.5">{t("batchExpiry")}</th>
+                    <th className="w-16 px-1.5 py-2.5 text-right">{t("qty")}</th>
+                    <th className="w-20 px-1.5 py-2.5 text-right">{t("rate")}</th>
+                    <th className="w-16 px-1.5 py-2.5 text-right">{t("discount")}</th>
+                    <th className="w-12 px-1.5 py-2.5 text-right">GST</th>
+                    <th className="w-24 px-2 py-2.5 text-right">{t("amount")}</th>
+                    <th className="w-8" />
+                  </tr>
+                </thead>
+                <tbody>
+                  {rows.map((r) => {
+                    const w = warnings(r);
+                    return (
+                      <tr key={r.key} className="border-b border-slate-100 align-middle last:border-0">
+                        <td className="min-w-[120px] px-3 py-2">
+                          <div className="font-bold text-slate-900">{r.line.name}</div>
+                          {w.length > 0 && <div className="mt-0.5 flex flex-wrap gap-1">{w.map((x) => <Badge key={x} tone="red">{x}</Badge>)}</div>}
+                        </td>
+                        <td className="px-2 py-2">
+                          <select
+                            aria-label={t("batch")}
+                            value={r.line.batchId}
+                            onChange={(e) => updateLine(r.key, { batchId: e.target.value })}
+                            className="w-full max-w-[170px] rounded-[8px] border border-slate-200 bg-white px-1.5 py-1.5 text-[13px] text-slate-600"
+                          >
+                            {r.batches.map((b) => (
+                              <option key={b.id} value={b.id}>{b.batchNo}{b.expiry ? ` · ${fmtDate(b.expiry)}` : ""} · {b.qty}</option>
+                            ))}
+                          </select>
+                        </td>
+                        <td className="px-1.5 py-2"><NumInput aria-label={t("qty")} value={r.line.qty} onChange={(n) => updateLine(r.key, { qty: n })} className="h-9 min-h-0 px-2 py-1" /></td>
+                        <td className="px-1.5 py-2"><NumInput aria-label="Rate" value={r.line.rate} onChange={(n) => updateLine(r.key, { rate: n })} className="h-9 min-h-0 px-2 py-1" /></td>
+                        <td className="px-1.5 py-2"><NumInput aria-label={t("discount")} value={r.line.discountPct} onChange={(n) => updateLine(r.key, { discountPct: n })} className="h-9 min-h-0 px-2 py-1" /></td>
+                        <td className="px-1.5 py-2 text-right text-slate-600">{r.line.gstRate}%</td>
+                        <td className="whitespace-nowrap px-2 py-2 text-right font-bold">{money(r.line.amount)}</td>
+                        <td className="pr-2 text-right">
+                          <button className="px-1 text-xl text-slate-400 hover:text-red-600" onClick={() => setRows((rs) => rs.filter((x) => x.key !== r.key))} aria-label={t("remove")}>×</button>
+                        </td>
+                      </tr>
+                    );
+                  })}
+                </tbody>
+              </table>
+            </div>
+          )}
+          {rows.length > 0 && <p className="ph-hide text-[13px] text-slate-500">{t("ratesInclGst")}</p>}
         </div>
-        <Card className="h-fit lg:sticky lg:top-20">
-          <div className="space-y-1 text-sm">
-            <div className={showTax ? "space-y-1" : "ph-hide space-y-1"}>
+
+        {/* Right: the bill total and how he is paying. */}
+        {/* On phones the total, payment buttons and save are in the bar at the bottom; only the split / udhaar boxes show here. */}
+        <Card className="h-fit max-sm:border-0 max-sm:bg-transparent max-sm:p-0 lg:sticky lg:top-20 lg:p-5">
+          <div className="ph-hide text-[13px] text-slate-500">{t("billTotalN").replace("{n}", String(rows.length))}</div>
+          <div className="ph-hide text-[34px] font-bold leading-tight">{money(tot.total)}</div>
+          <div className="ph-hide mt-1 text-sm">
+            <div className={showTax ? "space-y-1" : "hidden"}>
               <Row label={t("taxable")} value={money(tot.taxable)} />
               <Row label={t("tax")} value={money(tot.tax)} />
               <Row label={t("roundOff")} value={money(tot.roundOff)} />
             </div>
-            <div className="flex justify-between border-t pt-2 text-xl font-bold">
-              <span>{t("netTotal")}</span>
-              <span>{money(tot.total)}</span>
-            </div>
-            {!showTax && (
-              <div className="ph-only">
-                <button className="text-xs text-slate-500 underline" onClick={() => setShowTax(true)}>{t("gstDetails")} ▾</button>
-              </div>
-            )}
+            <button className="text-xs text-slate-500 underline" onClick={() => setShowTax((v) => !v)}>{t("gstDetails")} {showTax ? "▴" : "▾"}</button>
           </div>
           {isEstimate ? (
             <div className="mt-4 grid gap-2">
@@ -550,9 +655,10 @@ function BillingPage() {
               <Field label={t("notes")}><Input value={estNote} onChange={(e) => setEstNote(e.target.value)} /></Field>
             </div>
           ) : (<>
-          <div className="mt-4 grid grid-cols-4 gap-1">
+          <div className="ph-hide mt-4 text-[15px] font-bold">{t("howPaying")}</div>
+          <div id="pay-modes" className="ph-hide mt-2 grid grid-cols-2 gap-2">
             {(["cash", "upi", "credit", "mix"] as const).map((m) => (
-              <button key={m} onClick={() => setPayMode(m)} className={`rounded-lg px-2 py-2 text-sm font-semibold ${payMode === m ? "bg-emerald-700 text-white" : "bg-slate-100"}`}>
+              <button key={m} onClick={() => setPayMode(m)} className={`h-11 rounded-[10px] text-[15px] font-semibold ${payMode === m ? "border-2 border-emerald-700 bg-emerald-100 text-emerald-800" : "border border-slate-300 bg-white text-slate-900"}`}>
                 {m === "mix" ? t("mix") : m === "credit" ? t("creditShort") : t(m)}
               </button>
             ))}
@@ -572,10 +678,10 @@ function BillingPage() {
             </div>
           )}
           {credit > 0 && (
-            <div className="mt-3 space-y-2 rounded-lg bg-amber-50 p-3">
-              <div className="flex justify-between text-sm font-semibold text-amber-900">
-                <span>{t("credit")}</span>
-                <span>{money(credit)}</span>
+            <div className="mt-3 space-y-2 rounded-[12px] bg-orange-50 p-3">
+              <div className="text-sm text-orange-800">
+                {party ? t("newUdhaarBal").replace("{amt}", money(partyBal + credit)) : `${t("credit")} ${money(credit)}`}
+                {party && partyOverdue > 0.5 && <> {t("alreadyOverdue").replace("{name}", party.name).replace("{amt}", money(partyOverdue))}</>}
               </div>
               <Field label={t("dueDate")}><Input type="date" value={dueDate} onChange={(e) => setDueDate(e.target.value)} /></Field>
               <Field label={t("season")}><Input placeholder="Kharif 2027 harvest" value={season} onChange={(e) => setSeason(e.target.value)} /></Field>
@@ -584,34 +690,64 @@ function BillingPage() {
           )}
           </>)}
           {err && <p className="mt-3 text-sm text-red-600">{err}</p>}
-          <Button id="save-bill" className="mt-4 w-full text-base" disabled={busy || rows.length === 0} onClick={save}>
-            {t(isEstimate ? "saveEstimate" : "saveBill")} · {money(tot.total)} <span className="hidden text-xs font-normal opacity-80 lg:inline">(F9)</span>
+          <Button id="save-bill" className="ph-hide mt-5 h-14 w-full rounded-[14px] text-lg" disabled={busy || rows.length === 0} onClick={save}>
+            <span className="lg:hidden">{t(isEstimate ? "saveEstimate" : "saveBill")} · {money(tot.total)}</span>
+            <span className="hidden lg:inline">{t(isEstimate ? "saveEstimate" : editing ? "saveBill" : "saveAndPrint")}</span>
+            <kbd className="ml-2 hidden rounded-[5px] border border-white/50 px-1.5 text-xs font-semibold lg:inline">F9</kbd>
           </Button>
         </Card>
       </div>
       {rows.length > 0 && (
         <div className="ph-only no-print">
           {/* Phone: the save button stays above the bottom menu while adding items. */}
-          <div className="h-28" />
-          <div className="fixed inset-x-0 bottom-[60px] z-30 border-t border-slate-200 bg-white px-3 py-2">
+          <div className="h-32" />
+          <div className="fixed inset-x-0 bottom-[64px] z-30 border-t border-slate-200 bg-white px-4 pb-3 pt-2.5">
             {!isEstimate && (
-              <div className="mb-2 grid grid-cols-4 gap-1">
+              <div className="mb-2.5 grid grid-cols-4 gap-2">
                 {(["cash", "upi", "credit", "mix"] as const).map((m) => (
-                  <button key={m} onClick={() => setPayMode(m)} className={`h-10 rounded-lg text-sm font-semibold ${payMode === m ? "bg-emerald-700 text-white" : "border border-slate-300 bg-white"}`}>
+                  <button key={m} onClick={() => setPayMode(m)} className={`h-10 rounded-[10px] text-[15px] font-semibold ${payMode === m ? "border-2 border-emerald-700 bg-emerald-100 text-emerald-800" : "border border-slate-300 bg-white text-slate-900"}`}>
                     {m === "mix" ? t("mix") : m === "credit" ? t("creditShort") : t(m)}
                   </button>
                 ))}
               </div>
             )}
             {err && <p className="mb-1 text-sm text-red-600">{err}</p>}
-            <Button className="w-full text-base" disabled={busy} onClick={() => document.getElementById("save-bill")?.click()}>
-              {t(isEstimate ? "saveEstimate" : "saveBill")} · {money(tot.total)}
-            </Button>
+            <button
+              id="ph-save"
+              className="flex h-14 w-full items-center justify-between rounded-[14px] bg-emerald-700 px-[18px] text-lg font-bold text-white disabled:bg-emerald-300"
+              disabled={busy}
+              onClick={() => document.getElementById("save-bill")?.click()}
+            >
+              <span>{t(isEstimate ? "saveEstimate" : "saveBill")}</span>
+              <span>{money0(tot.total)}</span>
+            </button>
           </div>
         </div>
       )}
     </>
   );
+}
+
+/** Phone header for the bill screen: "← New bill" with the bill date on the right. */
+function ScreenHead({ title, dateLabel, onDate }: { title: string; dateLabel: string; onDate: () => void }) {
+  useScreen({
+    title,
+    right: (
+      <button onClick={onDate} className="flex items-center gap-0.5 px-2 text-[13px] text-slate-500">
+        {dateLabel} <Icon name="chevron" size={14} />
+      </button>
+    ),
+  });
+  return null;
+}
+
+function initials(name: string): string {
+  return name.split(/\s+/).filter(Boolean).slice(0, 2).map((w) => w[0]?.toUpperCase() ?? "").join("");
+}
+
+/** Whole rupees when there are no paise, as on the design (₹4,386). */
+function money0(n: number): string {
+  return Math.abs(n - Math.round(n)) < 0.005 ? money(n).replace(/\.00$/, "") : money(n);
 }
 
 function Row({ label, value }: { label: string; value: string }) {

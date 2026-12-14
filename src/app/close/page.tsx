@@ -7,6 +7,8 @@ import { useLiveQuery } from "dexie-react-hooks";
 import { useApp } from "@/components/AppProvider";
 import { Suspended } from "@/components/Suspended";
 import { Button, Card, Input } from "@/components/ui";
+import { Icon } from "@/components/icons";
+import { useScreen } from "@/components/Screen";
 import { fmtDate, money, r2 } from "@/lib/calc";
 import { audit, db, nowIso, stamp, today } from "@/lib/db";
 import { cashBook } from "@/lib/ops";
@@ -28,6 +30,7 @@ function ClosePage() {
   const [note, setNote] = useState("");
   const [err, setErr] = useState("");
   const [busy, setBusy] = useState(false);
+  useScreen({ title: t("closeDayTitle"), sub: new Date(date + "T00:00:00").toLocaleDateString("en-IN", { weekday: "short", day: "numeric", month: "short" }), back: "/" });
   if (member.role === "staff") return <Card><p className="py-4 text-center text-slate-600">{t("ownerOnly")}</p></Card>;
   if (!cb) return null;
   const diff = counted === null ? 0 : r2(counted - cb.closing);
@@ -66,7 +69,7 @@ function ClosePage() {
 
   return (
     <div className="mx-auto max-w-lg">
-      <div className="mb-3 flex items-end justify-between gap-2">
+      <div className="mb-3 flex items-end justify-between gap-2 max-sm:hidden">
         <div>
           <h1 className="text-xl font-bold">{t("closeDay")}</h1>
           <div className="text-sm text-slate-500">{fmtDate(date)}</div>
@@ -79,7 +82,7 @@ function ClosePage() {
           {lines.map((l) => (
             <div key={l.label} className="flex justify-between py-2 text-[15px]">
               <span className="text-slate-600">{l.label}</span>
-              <span className={l.sign === "+" ? "font-semibold text-emerald-700" : l.sign === "−" ? "font-semibold text-red-700" : "font-semibold"}>
+              <span className={l.sign === "+" ? "font-semibold text-emerald-700" : l.sign === "−" ? "font-semibold text-orange-700" : "font-semibold"}>
                 {l.sign ? `${l.sign} ` : ""}{money(l.v)}
               </span>
             </div>
@@ -94,7 +97,7 @@ function ClosePage() {
 
       {closed ? (
         <Card className="mt-3">
-          <div className="text-lg font-bold">🔒 {t("dayClosed")}</div>
+          <div className="flex items-center gap-2 text-lg font-bold"><Icon name="lock" size={20} className="text-emerald-700" /> {t("dayClosed")}</div>
           <div className="mt-2 grid grid-cols-2 gap-2 text-sm">
             <span>{t("countedCash")}</span><b className="text-right">{money(closed.countedCash)}</b>
             <span>{t("difference")}</span>
@@ -115,12 +118,12 @@ function ClosePage() {
               id="counted-cash"
               value={counted ?? ""}
               onChange={(e) => setCounted(e.target.value === "" ? null : Number(e.target.value))}
-              className="h-14 w-full rounded-2xl border-2 border-emerald-700 bg-white px-4 text-2xl font-bold"
+              className="h-14 w-full rounded-[14px] border-2 border-emerald-700 bg-white px-4 text-2xl font-bold"
               aria-label={t("countedCash")}
             />
           </label>
           {counted !== null && (
-            <div className={`mt-3 rounded-2xl border p-3 ${diff === 0 ? "border-emerald-200 bg-emerald-50" : "border-amber-200 bg-amber-50"}`}>
+            <div className={`mt-3 rounded-[14px] border p-3.5 ${diff === 0 ? "border-emerald-200 bg-emerald-50" : "border-amber-200 bg-amber-50"}`}>
               <div className={`text-base font-bold ${diff === 0 ? "text-emerald-800" : "text-amber-900"}`}>
                 {diff === 0 ? `✓ ${t("closeMatches")}` : (diff < 0 ? t("closeShort") : t("closeExtra")).replace("{amt}", money(Math.abs(diff)))}
               </div>
@@ -133,7 +136,7 @@ function ClosePage() {
             </div>
           )}
           {err && <p className="mt-3 text-sm text-red-600">{err}</p>}
-          <Button className="mt-4 h-14 w-full text-lg" disabled={busy} onClick={close}>🔒 {t("closeAndLock")}</Button>
+          <Button className="mt-4 h-14 w-full rounded-[14px] text-lg" disabled={busy} onClick={close}><Icon name="lock" size={20} /> {t("closeAndLock")}</Button>
           <p className="mt-2 text-center text-xs text-slate-500">
             {t("closeLockedHint")}
             {counted !== null && ` ${t("closeTomorrow").replace("{amt}", money(counted))}`}

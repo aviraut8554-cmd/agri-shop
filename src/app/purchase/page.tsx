@@ -6,8 +6,9 @@ import { Suspended } from "@/components/Suspended";
 import { useApp } from "@/components/AppProvider";
 import { PartySearch, ProductSearch } from "@/components/pickers";
 import { NoProducts } from "@/components/StartSetup";
+import { useScreen } from "@/components/Screen";
 import { Button, Card, Field, Input, NumInput, PageTitle, Select } from "@/components/ui";
-import { addDays, calcPurchaseLine, money, totals } from "@/lib/calc";
+import { addDays, calcPurchaseLine, fmtDate, money, totals } from "@/lib/calc";
 import { db, today } from "@/lib/db";
 import { savePurchase, type PurchaseLineInput } from "@/lib/ops";
 import { markOrderReceived } from "@/lib/ops2";
@@ -50,6 +51,8 @@ function PurchasePage() {
   const [busy, setBusy] = useState(false);
   const [tried, setTried] = useState(false);
   const [moreFields, setMoreFields] = useState(false);
+  const [openRows, setOpenRows] = useState<Set<string>>(new Set());
+  const [changeSupplier, setChangeSupplier] = useState(false);
 
   useEffect(() => {
     if (!editId) return;
@@ -190,39 +193,66 @@ function PurchasePage() {
     );
   }
 
+  const phoneCard = !!supplier && !changeSupplier;
   return (
     <>
+      <StockInHead title={editing ? `${t("edit")} — ${editing.billNo}` : t("stockIn")} />
       <PageTitle>{editing ? `${t("edit")} — ${editing.supplierName} · ${editing.billNo}` : t("purchase")}</PageTitle>
       <Card>
-        <div className="grid gap-3 sm:grid-cols-4">
-          <div className="sm:col-span-2">
-            <PartySearch type="supplier" value={supplier} onPick={pickSupplier} />
+        {phoneCard && (
+          <div className="ph-only mb-3">
+            <div className="flex items-start justify-between gap-2">
+              <div className="min-w-0">
+                <div className="text-xs text-slate-500">{t("supplier")}</div>
+                <div className="truncate text-base font-bold">{supplier.name}</div>
+              </div>
+              <button className="text-sm font-semibold text-emerald-700" onClick={() => setChangeSupplier(true)}>{t("changeLine")}</button>
+            </div>
           </div>
-          <Field label={t("supplierBillNo")}><Input value={billNo} onChange={(e) => setBillNo(e.target.value)} /></Field>
-          <Field label={t("date")}><Input type="date" value={date} onChange={(e) => { setDate(e.target.value); if (supplier) setDueDate(addDays(e.target.value, supplier.creditDays || 0)); }} /></Field>
-          <Field label={t("dueDate")}><Input type="date" value={dueDate} onChange={(e) => setDueDate(e.target.value)} /></Field>
-          <Field label={t("paperTotal")}><NumInput value={paperTotal} onChange={setPaperTotal} /></Field>
+        )}
+        <div className="grid grid-cols-2 gap-3 sm:grid-cols-4">
+          <div className={`col-span-2 ${phoneCard ? "ph-hide" : ""}`}>
+            <PartySearch type="supplier" value={supplier} onPick={(s) => { pickSupplier(s); setChangeSupplier(false); }} />
+          </div>
+          <Field label={t("theirBillNo")}><Input value={billNo} onChange={(e) => setBillNo(e.target.value)} /></Field>
+          <Field label={t("date")} className={moreFields ? "" : "ph-hide"}><Input type="date" value={date} onChange={(e) => { setDate(e.target.value); if (supplier) setDueDate(addDays(e.target.value, supplier.creditDays || 0)); }} /></Field>
+          <Field label={t("payBy")}><Input type="date" value={dueDate} onChange={(e) => setDueDate(e.target.value)} /></Field>
+          <Field label={t("paperTotal")} className={moreFields ? "" : "ph-hide"}><NumInput value={paperTotal} onChange={setPaperTotal} /></Field>
         </div>
       </Card>
       {poRef && !editing && (
-        <div className="mt-3 rounded-2xl border border-emerald-200 bg-emerald-50 px-4 py-3 text-sm text-emerald-900">✓ {t("filledFromOrder")}</div>
+        <div className="mt-3 rounded-[12px] border border-emerald-200 bg-emerald-100 px-4 py-3 text-[13px] text-emerald-800">✓ {t("filledFromOrder")}</div>
       )}
-      <Card className="mt-4">
+      <Card className="mt-4 max-sm:border-0 max-sm:bg-transparent max-sm:p-0">
         <NoProducts className="mb-2" />
-        <ProductSearch onPick={addProduct} />
+        <ProductSearch onPick={async (p) => { await addProduct(p); }} />
         <div className="ph-only">
           <button className="mt-2 text-sm font-semibold text-emerald-800 underline" onClick={() => setMoreFields((m) => !m)}>
             {moreFields ? t("fewerFields") : t("moreFields")}
           </button>
         </div>
-        <div className="mt-3 flex flex-col divide-y divide-slate-100">
-          {rows.map((r, i) => (
-            <div key={r.key} className="py-3">
-              <div className="flex justify-between text-sm">
+        <div className="mt-3 flex flex-col divide-y divide-slate-100 max-sm:gap-2.5 max-sm:divide-y-0">
+          {rows.map((r, i) => {
+            // Phone: a short card (as in the design); its boxes open on "Change" or while batch / expiry are missing.
+            const open = openRows.has(r.key) || (needsBatch(r) && !r.line.batchNo.trim()) || (needsExpiry(r) && !r.line.expiry);
+            return (
+            <div key={r.key} className="py-3 max-sm:rounded-[14px] max-sm:border max-sm:border-slate-200 max-sm:bg-white max-sm:px-3.5">
+              <div className="ph-only">
+                <div className="flex items-start justify-between gap-2">
+                  <div className="min-w-0 text-[15px] font-bold">{r.line.name}</div>
+                  <div className="whitespace-nowrap text-[15px] font-bold">{r.line.qty} {r.line.unit}</div>
+                </div>
+                <div className="text-xs text-slate-500">{[r.line.batchNo && `${t("batch")} ${r.line.batchNo}`, `${t("expShort")} ${r.line.expiry ? fmtDate(r.line.expiry) : "—"}`, `${money(r.line.rate)} / ${r.line.unit}`].filter(Boolean).join(" · ")}</div>
+                <div className="mt-1 flex gap-4 text-xs">
+                  <button className="font-semibold text-emerald-700" onClick={() => setOpenRows((s) => { const n = new Set(s); if (n.has(r.key)) n.delete(r.key); else n.add(r.key); return n; })}>{openRows.has(r.key) ? t("close") : t("changeLine")}</button>
+                  <button className="text-slate-500" onClick={() => setRows((rs) => rs.filter((x) => x.key !== r.key))}>{t("remove")}</button>
+                </div>
+              </div>
+              <div className="ph-hide flex justify-between text-sm">
                 <span className="font-semibold">{i + 1}. {r.line.name} <span className="font-normal text-slate-500">· {r.product.packSize}</span></span>
                 <button className="px-2 text-xl text-slate-400 hover:text-red-600" onClick={() => setRows((rs) => rs.filter((x) => x.key !== r.key))}>×</button>
               </div>
-              <div className="mt-2 grid grid-cols-2 gap-2 sm:grid-cols-9">
+              <div className={`mt-2 grid grid-cols-2 gap-2 sm:grid-cols-9 ${open ? "" : "ph-hide"}`}>
                 <Field label={needsBatch(r) ? `${t("batch")} *` : t("batch")}>
                   <Input
                     value={r.line.batchNo}
@@ -254,9 +284,18 @@ function PurchasePage() {
               ) : r.line.expiry && r.line.expiry < addDays(today(), 182) ? (
                 <div className="mt-1 text-sm font-semibold text-amber-700">⚠ {t("shortExpiryWarn")}</div>
               ) : null}
-              <div className="mt-1 text-right text-sm text-slate-600">{t("amount")}: <b>{money(r.line.amount)}</b></div>
+              <div className={`mt-1 text-right text-sm text-slate-600 ${open ? "" : "ph-hide"}`}>{t("amount")}: <b>{money(r.line.amount)}</b></div>
             </div>
-          ))}
+            );
+          })}
+        </div>
+        <div className="ph-only">
+          <button
+            className="mt-2.5 w-full rounded-[14px] border-2 border-dashed border-slate-300 py-3.5 text-[15px] font-semibold text-emerald-700"
+            onClick={() => { const el = document.getElementById("item-search"); el?.scrollIntoView({ block: "center" }); el?.focus(); }}
+          >
+            + {t("addItem")}
+          </button>
         </div>
       </Card>
       <Card className="mt-4">
@@ -275,14 +314,30 @@ function PurchasePage() {
       {rows.length > 0 && (
         <div className="ph-only no-print">
           {/* Phone: save stays in reach above the bottom menu. */}
-          <div className="h-16" />
-          <div className="fixed inset-x-0 bottom-[60px] z-30 border-t border-slate-200 bg-white px-3 py-2">
-            <Button className="w-full text-base" disabled={busy} onClick={() => document.getElementById("save-purchase")?.click()}>
-              {t("savePurchase")} · {money(tot.total)}
-            </Button>
+          <div className="h-28" />
+          <div className="fixed inset-x-0 bottom-[64px] z-30 border-t border-slate-200 bg-white px-4 pb-3 pt-2">
+            <div className="mb-2 flex justify-between text-[13px] text-slate-500">
+              <span>{t("goodsPlusGst").replace("{amt}", money(tot.taxable))}</span>
+              <span>{t("addedToSupplierKhata")}</span>
+            </div>
+            {err && <p className="mb-1 text-sm text-red-600">{err}</p>}
+            <button
+              className="flex h-14 w-full items-center justify-between rounded-[14px] bg-emerald-700 px-[18px] text-lg font-bold text-white disabled:bg-emerald-300"
+              disabled={busy}
+              onClick={() => document.getElementById("save-purchase")?.click()}
+            >
+              <span>{t("saveStockIn")}</span>
+              <span>{money(tot.total).replace(/\.00$/, "")}</span>
+            </button>
           </div>
         </div>
       )}
     </>
   );
+}
+
+/** Phone header: "← Stock in". */
+function StockInHead({ title }: { title: string }) {
+  useScreen({ title, back: "/products/" });
+  return null;
 }

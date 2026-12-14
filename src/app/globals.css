@@ -1,13 +1,54 @@
 @import "tailwindcss";
 
+/* Krishi Shop design colours (from the redesign concept). The app's code uses
+   Tailwind's emerald / slate / orange / amber names; here they are set to the
+   design's greens, warm greys and warning tones, so every screen follows it. */
+@theme {
+  --font-sans: "Noto Sans", "Noto Sans Devanagari", system-ui, -apple-system, "Segoe UI", Roboto, Arial, sans-serif;
+
+  --color-emerald-50: #eef6f0;
+  --color-emerald-100: #e7f2ea;
+  --color-emerald-200: #bfdcc8;
+  --color-emerald-300: #9db5a4;
+  --color-emerald-400: #4f9a6c;
+  --color-emerald-500: #2f8155;
+  --color-emerald-600: #267a4b;
+  --color-emerald-700: #1f6f43;
+  --color-emerald-800: #155232;
+  --color-emerald-900: #0f3d25;
+
+  --color-slate-50: #f6f7f2;
+  --color-slate-100: #eef1ec;
+  --color-slate-200: #dde3da;
+  --color-slate-300: #c9d2c6;
+  --color-slate-400: #9aa79f;
+  --color-slate-500: #5b6b61;
+  --color-slate-600: #4a5a50;
+  --color-slate-700: #36463c;
+  --color-slate-800: #26352c;
+  --color-slate-900: #1b2a22;
+
+  --color-orange-50: #fdeee6;
+  --color-orange-100: #fde3d4;
+  --color-orange-200: #f6c3a6;
+  --color-orange-700: #c2410c;
+  --color-orange-800: #8a3a0c;
+
+  --color-amber-50: #fdf4e3;
+  --color-amber-100: #fbe8c4;
+  --color-amber-200: #f1d9a8;
+  --color-amber-800: #8a4b06;
+  --color-amber-900: #6b3a05;
+}
+
 :root {
   color-scheme: light;
 }
 
 body {
-  background: #f8fafc;
-  color: #0f172a;
-  font-family: system-ui, -apple-system, "Segoe UI", "Noto Sans", "Noto Sans Devanagari", Roboto, Arial, sans-serif;
+  background: #f6f7f2;
+  color: #1b2a22;
+  font-family: var(--font-sans);
 }
 
 input[type="number"]::-webkit-inner-spin-button,

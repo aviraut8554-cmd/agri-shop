@@ -4,6 +4,7 @@ import type { ReactNode } from "react";
 import { usePathname } from "next/navigation";
 import { AppProvider } from "./AppProvider";
 import { Shell } from "./Shell";
+import { ScreenProvider } from "./Screen";
 
 /** Public pages (the farmer's payment page and the farmer app) open without login. */
 export function Root({ children }: { children: ReactNode }) {
@@ -11,7 +12,9 @@ export function Root({ children }: { children: ReactNode }) {
   if (path.startsWith("/pay") || path === "/k" || path.startsWith("/k/")) return <>{children}</>;
   return (
     <AppProvider>
-      <Shell>{children}</Shell>
+      <ScreenProvider>
+        <Shell>{children}</Shell>
+      </ScreenProvider>
     </AppProvider>
   );
 }

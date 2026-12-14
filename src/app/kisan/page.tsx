@@ -10,19 +10,20 @@ import { Badge, Button, Card, Empty, Field, Input, Modal, NumInput, PageTitle, S
 import { fmtDate, money } from "@/lib/calc";
 import { audit, db, nowIso, stamp, today } from "@/lib/db";
 import { farmerLink, okLink, recentRequests, resetFarmerLink, seenByParty, seenStats, shrinkImage, youtubeThumb, type FarmerRequest, type SeenStats } from "@/lib/kisan";
-import { kt, type KLang } from "@/lib/kisanText";
 import { whatsappLink } from "@/lib/ops2";
 import { planIncludes } from "@/lib/plans";
 import type { KisanAppSettings, Lang, Party, Post, PostKind } from "@/lib/types";
 
-type Tab = "requests" | "posts" | "farmers" | "settings";
 
 export default function KisanCentre() {
   const { t, has, member, shop, ctx, online } = useApp();
-  const [tab, setTab] = useState<Tab>("requests");
+  const [edit, setEdit] = useState<Post | "new" | "booking" | null>(null);
   const req = useKisanRequests();
   const [stats, setStats] = useState<SeenStats | null>(null);
-  const linked = useLiveQuery(async () => (await db.parties.where("type").equals("farmer").toArray()).filter((p) => !p.deleted && p.portalToken).length, []);
+  const linked = useLiveQuery(async () => {
+    const farmers = (await db.parties.where("type").equals("farmer").toArray()).filter((p) => !p.deleted);
+    return { links: farmers.filter((p) => p.portalToken).length, agreed: farmers.filter((p) => p.marketingOk === 1).length };
+  }, []);
   useEffect(() => {
     if (!online || !has("kisanApp")) return;
     let live = true;
@@ -45,43 +46,36 @@ export default function KisanCentre() {
       </>
     );
   }
-  const waiting = req.list?.length ?? 0;
   return (
     <>
-      <PageTitle>{t("kcTitle")}</PageTitle>
-      <p className="-mt-3 mb-4 text-sm text-slate-600">{t("kcLead")}</p>
-      {!shop.upiId && <p className="mb-3 rounded-lg bg-amber-50 p-3 text-sm text-amber-900 ring-1 ring-amber-200">{t("kcUpiMissing")} <Link className="font-semibold underline" href="/settings/">{t("settings")}</Link></p>}
+      <PageTitle action={member.role === "owner" ? <Button id="kc-add-top" onClick={() => setEdit("new")}>{t("kcAddPost")}</Button> : undefined}>{t("kcTitle")}</PageTitle>
+      <p className="-mt-3 mb-4 text-sm text-slate-500">{t("kcLead")}</p>
+      {!shop.upiId && <p className="mb-3 rounded-[12px] bg-amber-50 p-3 text-sm text-amber-800 ring-1 ring-amber-200">{t("kcUpiMissing")} <Link className="font-semibold underline" href="/settings/">{t("settings")}</Link></p>}
       <div className="mb-4 grid grid-cols-2 gap-3 md:grid-cols-4">
-        <Stat n={linked} label={t("kcWithLink")} />
+        <Stat n={linked?.links} label={t("kcWithLink")} />
         <Stat n={stats?.opened} label={t("kcOpened")} />
-        <Stat n={stats?.lastWeek} label={t("kcWeek")} />
         <Stat n={stats?.installed} label={t("kcInstalled")} />
+        <Stat n={linked?.agreed} label={t("kcAgreedOffers")} />
       </div>
-      <div className="mb-4 flex gap-1 border-b border-slate-200">
-        {([
-          ["requests", `${t("kcTabRequests")}${waiting ? ` (${waiting})` : ""}`],
-          ["posts", t("kcTabPosts")],
-          ["farmers", t("kcTabFarmers")],
-          ["settings", t("kcTabSettings")],
-        ] as [Tab, string][]).map(([id, label]) => (
-          <button key={id} id={`kc-tab-${id}`} onClick={() => setTab(id)} className={`-mb-px border-b-2 px-4 py-2 text-sm font-semibold ${tab === id ? "border-emerald-700 text-emerald-800" : "border-transparent text-slate-600"}`}>
-            {label}
-          </button>
-        ))}
+      <div className="grid gap-4 lg:grid-cols-[1fr_370px]">
+        <div className="flex min-w-0 flex-col gap-4">
+          <RequestsTab req={req} />
+          <PostsTab edit={edit} setEdit={setEdit} />
+          <FarmersTab />
+        </div>
+        <div className="flex flex-col gap-4">
+          <SettingsTab />
+        </div>
       </div>
-      {tab === "requests" && <RequestsTab req={req} />}
-      {tab === "posts" && <PostsTab />}
-      {tab === "farmers" && <FarmersTab />}
-      {tab === "settings" && <SettingsTab />}
     </>
   );
 }
 
 function Stat({ n, label }: { n: number | undefined; label: string }) {
   return (
-    <Card>
-      <div className="text-2xl font-bold">{n ?? "—"}</div>
-      <div className="text-sm text-slate-600">{label}</div>
+    <Card className="py-3">
+      <div className="text-[26px] font-bold leading-tight">{n ?? "—"}</div>
+      <div className="text-sm text-slate-500">{label}</div>
     </Card>
   );
 }
@@ -99,16 +93,13 @@ function RequestsTab({ req }: { req: ReturnType<typeof useKisanRequests> }) {
       live = false;
     };
   }, [online, ctx.shopId, req.list]);
-  if (!online) return <Card><p className="py-4 text-center text-slate-600">{t("kcNeedNet")}</p></Card>;
+  if (!online) return <Card title={t("kcWaiting").replace("{n}", "…")}><p className="py-2 text-sm text-slate-600">{t("kcNeedNet")}</p></Card>;
   return (
-    <div className="grid gap-4 lg:grid-cols-2">
-      <Card title={t("kcWaiting").replace("{n}", String(req.list?.length ?? 0))}>
-        {req.list ? <KisanRequests list={req.list} reload={req.reload} /> : <p className="text-sm text-slate-500">…</p>}
-      </Card>
-      <Card title={t("kcRecent")}>
-        {!recent || recent.length === 0 ? (
-          <Empty>{t("noData")}</Empty>
-        ) : (
+    <Card title={t("kcWaiting").replace("{n}", String(req.list?.length ?? 0))}>
+      {req.list ? <KisanRequests list={req.list} reload={req.reload} /> : <p className="text-sm text-slate-500">…</p>}
+      {recent && recent.length > 0 && (
+        <details className="mt-3">
+          <summary className="cursor-pointer text-sm font-semibold text-slate-600">{t("kcRecent")} ({recent.length})</summary>
           <Table>
             <tbody>
               {recent.map((r) => (
@@ -121,9 +112,9 @@ function RequestsTab({ req }: { req: ReturnType<typeof useKisanRequests> }) {
               ))}
             </tbody>
           </Table>
-        )}
-      </Card>
-    </div>
+        </details>
+      )}
+    </Card>
   );
 }
 
@@ -142,10 +133,9 @@ function postState(p: Post): "live" | "draft" | "stopped" | "scheduled" | "ended
   return "live";
 }
 
-function PostsTab() {
+function PostsTab({ edit, setEdit }: { edit: Post | "new" | "booking" | null; setEdit: (e: Post | "new" | "booking" | null) => void }) {
   const { t, member, ctx } = useApp();
   const posts = useLiveQuery(async () => (await db.posts.toArray()).filter((p) => !p.deleted).sort((a, b) => b.createdAt.localeCompare(a.createdAt)), []);
-  const [edit, setEdit] = useState<Post | "new" | "booking" | null>(null);
   const owner = member.role === "owner";
   const setStatus = async (p: Post, status: Post["status"]) => {
     await db.posts.update(p.id, { status, updatedAt: nowIso() });
@@ -162,7 +152,7 @@ function PostsTab() {
       action={owner ? (
         <div className="flex gap-2">
           <Button id="kc-add-booking" variant="secondary" onClick={() => setEdit("booking")}>{t("kcAddBooking")}</Button>
-          <Button id="kc-add-post" onClick={() => setEdit("new")}>{t("kcAddPost")}</Button>
+          <Button id="kc-add-post" variant="secondary" onClick={() => setEdit("new")}>{t("kcAddPostShort")}</Button>
         </div>
       ) : undefined}
     >
@@ -179,7 +169,7 @@ function PostsTab() {
               const st = postState(p);
               return (
                 <tr key={p.id}>
-                  <td><Badge tone={p.kind === "booking" ? "green" : p.kind === "offer" ? "amber" : "slate"}>{t("pk_" + p.kind)}</Badge> <span className="font-semibold">{p.title}</span></td>
+                  <td><div className="text-[11px] font-bold uppercase tracking-wide text-slate-500">{t("pk_" + p.kind)}</div><div className="font-semibold">{p.title}</div></td>
                   <td className="whitespace-nowrap text-sm">{p.from ? fmtDate(p.from) : fmtDate(p.createdAt.slice(0, 10))} – {p.till ? fmtDate(p.till) : "…"}</td>
                   <td><Badge tone={st === "live" ? "green" : st === "scheduled" ? "blue" : "slate"}>{t("ps_" + st)}</Badge></td>
                   <td className="whitespace-nowrap text-right">
@@ -467,31 +457,40 @@ function SettingsTab() {
     setSaved(true);
   };
   const shown = (products ?? []).filter((p) => !q.trim() || p.name.toLowerCase().includes(q.trim().toLowerCase()));
+  const name = s.name || shop.name;
   return (
-    <div className="grid gap-4 lg:grid-cols-[1fr_320px]">
+    <>
       <Card title={t("kcSettings")}>
         {!owner && <p className="mb-2 text-sm text-slate-600">{t("kcOnlyOwner")}</p>}
         <fieldset disabled={!owner} className="grid gap-3">
+          <div className="flex items-center gap-3">
+            {s.logo ? (
+              // eslint-disable-next-line @next/next/no-img-element
+              <img src={s.logo} alt="" className="h-14 w-14 rounded-[14px] object-cover ring-1 ring-slate-200" />
+            ) : (
+              <div className="flex h-14 w-14 items-center justify-center rounded-[14px] text-lg font-bold text-white" style={{ background: s.color || COLOURS[0] }}>
+                {name.split(/\s+/).slice(0, 2).map((w) => w[0]?.toUpperCase()).join("")}
+              </div>
+            )}
+            <p className="text-sm text-slate-500">{t("kcHomeNote")}</p>
+          </div>
           <Field label={t("kcAppName")}><Input id="kc-app-name" value={s.name ?? ""} placeholder={shop.name} maxLength={40} onChange={(e) => set({ name: e.target.value })} /></Field>
-          <Field label={t("kcLogo")}>
+          <div className="flex items-center justify-between gap-2">
+            <span className="text-sm text-slate-600">{t("kcLogo")}</span>
             <input ref={file} type="file" accept="image/*" className="hidden" onChange={(e) => logo(e.target.files?.[0])} />
-            <div className="flex items-center gap-3">
-              {s.logo ? (
-                // eslint-disable-next-line @next/next/no-img-element
-                <img src={s.logo} alt="" className="h-12 w-12 rounded-xl object-cover ring-1 ring-slate-200" />
-              ) : null}
-              <Button variant="secondary" onClick={() => file.current?.click()}>{t("kcUploadPic")}</Button>
+            <div className="flex gap-1">
               {s.logo && <Button variant="ghost" onClick={() => set({ logo: "" })}>{t("kcRemovePic")}</Button>}
+              <Button variant="secondary" onClick={() => file.current?.click()}>{t("kcUploadLogo")}</Button>
             </div>
-          </Field>
-          <Field label={t("kcColor")}>
+          </div>
+          <div className="flex items-center justify-between gap-2">
+            <span className="text-sm text-slate-600">{t("kcColor")}</span>
             <div className="flex flex-wrap items-center gap-2">
               {COLOURS.map((c) => (
-                <button key={c} type="button" aria-label={c} onClick={() => set({ color: c })} className={`h-9 w-9 rounded-full ring-2 ring-offset-2 ${(s.color || COLOURS[0]) === c ? "ring-slate-900" : "ring-transparent"}`} style={{ background: c }} />
+                <button key={c} type="button" aria-label={c} onClick={() => set({ color: c })} className={`h-8 w-8 rounded-full ring-2 ring-offset-2 ${(s.color || COLOURS[0]) === c ? "ring-slate-900" : "ring-transparent"}`} style={{ background: c }} />
               ))}
-              <input type="color" value={s.color || COLOURS[0]} onChange={(e) => set({ color: e.target.value })} className="h-9 w-12" />
             </div>
-          </Field>
+          </div>
           <Field label={t("kcFirstLang")}>
             <Select value={s.lang ?? "mr"} onChange={(e) => set({ lang: e.target.value as Lang })}>
               <option value="mr">मराठी</option>
@@ -499,25 +498,28 @@ function SettingsTab() {
               <option value="en">English</option>
             </Select>
           </Field>
+        </fieldset>
+      </Card>
+      <Card title={t("kcWhatSee")}>
+        <fieldset disabled={!owner} className="grid gap-3">
+          <label className="flex items-center justify-between gap-2 text-[15px]">{t("kcSeeStock")}<input type="checkbox" className="h-5 w-5 accent-emerald-700" checked={!!s.showStock} onChange={(e) => set({ showStock: e.target.checked })} /></label>
+          <label className="flex items-center justify-between gap-2 text-[15px]">{t("kcSeeRates")}<input type="checkbox" className="h-5 w-5 accent-emerald-700" checked={!!s.showRates} disabled={!s.showStock} onChange={(e) => set({ showRates: e.target.checked })} /></label>
+          {s.showStock && (
+            <Field label={`${t("kcStockPick")} (${ids.size})`}>
+              <p className="mb-1 text-xs text-slate-500">{t("kcStockPickHint")}</p>
+              <Input placeholder={t("search")} value={q} onChange={(e) => setQ(e.target.value)} />
+              <div className="mt-2 max-h-56 overflow-y-auto rounded-[10px] border border-slate-200">
+                {shown.map((p) => (
+                  <label key={p.id} className="flex items-center gap-2 border-b border-slate-100 px-3 py-1.5 text-sm last:border-0">
+                    <input type="checkbox" className="h-4 w-4 accent-emerald-700" checked={ids.has(p.id)} onChange={() => toggle(p.id)} /> {p.name}
+                  </label>
+                ))}
+              </div>
+            </Field>
+          )}
           <Field label={t("kcTimings")}><Textarea rows={2} value={s.timings ?? ""} maxLength={200} placeholder="8 am – 8 pm · Sunday closed" onChange={(e) => set({ timings: e.target.value })} /></Field>
           <Field label={t("kcDefaultAdv")}><NumInput value={s.advancePct ?? 10} onChange={(n) => set({ advancePct: Math.max(0, Math.min(100, n)) })} /></Field>
-          <label className="flex items-center gap-2"><input type="checkbox" className="h-5 w-5" checked={!!s.showStock} onChange={(e) => set({ showStock: e.target.checked })} /> {t("kcShowStock")}</label>
-          {s.showStock && (
-            <>
-              <label className="flex items-center gap-2 pl-7"><input type="checkbox" className="h-5 w-5" checked={!!s.showRates} onChange={(e) => set({ showRates: e.target.checked })} /> {t("kcShowRates")}</label>
-              <Field label={`${t("kcStockPick")} (${ids.size})`}>
-                <p className="mb-1 text-xs text-slate-500">{t("kcStockPickHint")}</p>
-                <Input placeholder={t("search")} value={q} onChange={(e) => setQ(e.target.value)} />
-                <div className="mt-2 max-h-64 overflow-y-auto rounded-lg border border-slate-200">
-                  {shown.map((p) => (
-                    <label key={p.id} className="flex items-center gap-2 border-b border-slate-100 px-3 py-1.5 text-sm last:border-0">
-                      <input type="checkbox" className="h-4 w-4" checked={ids.has(p.id)} onChange={() => toggle(p.id)} /> {p.name}
-                    </label>
-                  ))}
-                </div>
-              </Field>
-            </>
-          )}
+          <p className="text-xs text-slate-500">{t("kcAboutAlways")}</p>
           {err && <p className="text-sm text-red-600">{err}</p>}
           <div className="flex items-center gap-3">
             <Button id="kc-save-settings" onClick={save}>{t("save")}</Button>
@@ -525,30 +527,6 @@ function SettingsTab() {
           </div>
         </fieldset>
       </Card>
-      <div>
-        <p className="mb-2 text-sm text-slate-600">{t("kcHomeNote")}</p>
-        <div className="overflow-hidden rounded-[28px] border-8 border-slate-800 bg-white">
-          <div className="flex items-center gap-2 px-3 py-3 text-white" style={{ background: s.color || COLOURS[0] }}>
-            {s.logo ? (
-              // eslint-disable-next-line @next/next/no-img-element
-              <img src={s.logo} alt="" className="h-9 w-9 rounded-lg bg-white object-cover" />
-            ) : (
-              <div className="flex h-9 w-9 items-center justify-center rounded-lg bg-white/20 font-bold">{(s.name || shop.name).slice(0, 1)}</div>
-            )}
-            <div className="min-w-0">
-              <div className="truncate font-bold">{s.name || shop.name}</div>
-              <div className="text-xs opacity-90">{kt((s.lang ?? "mr") as KLang, "myKhata")}</div>
-            </div>
-          </div>
-          <div className="p-3">
-            <div className="rounded-xl p-3 ring-1 ring-slate-200">
-              <div className="text-xs text-slate-600">{kt((s.lang ?? "mr") as KLang, "youOwe")}</div>
-              <div className="text-2xl font-extrabold">₹ —</div>
-              <div className="mt-2 rounded-lg bg-emerald-700 py-2 text-center text-sm font-bold text-white">{kt((s.lang ?? "mr") as KLang, "payNow")}</div>
-            </div>
-          </div>
-        </div>
-      </div>
-    </div>
+    </>
   );
 }

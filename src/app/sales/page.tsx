@@ -1,5 +1,7 @@
 "use client";
 
+import { Icon } from "@/components/icons";
+import { useScreen } from "@/components/Screen";
 import { farmerAppUrl, farmerLink } from "@/lib/kisan";
 import { useEffect, useMemo, useState } from "react";
 import Link from "next/link";
@@ -140,7 +142,7 @@ function SaleView({ id, autoPrint, done }: { id: string; autoPrint: boolean; don
   };
   return (
     <>
-      {done && sale.status === "active" && <SavedPanel sale={sale} onPdf={pdf} busy={busy} />}
+      {done && sale.status === "active" ? <SavedPanel sale={sale} onPdf={pdf} busy={busy} /> : <BillHead title={sale.billNo} sub={sale.partyName} />}
       <div className={`no-print mb-4 flex-wrap items-center gap-2 ${done && sale.status === "active" ? "hidden sm:flex" : "flex"}`}>
         <Button variant="secondary" onClick={() => router.push("/sales/")}>←</Button>
         <h1 className="text-xl font-bold">{sale.billNo}</h1>
@@ -199,6 +201,12 @@ function SaleView({ id, autoPrint, done }: { id: string; autoPrint: boolean; don
 
 const UNDO_SECONDS = 30;
 
+/** Phone header on a bill: "← A/26-27/0142". */
+function BillHead({ title, sub }: { title: string; sub: string }) {
+  useScreen({ title, sub, back: "/sales/" });
+  return null;
+}
+
 /** Shown right after saving: what to do next with this bill. */
 function SavedPanel({ sale, onPdf, busy }: { sale: Sale; onPdf: () => void; busy: boolean }) {
   const { t, ctx, shop, has } = useApp();
@@ -207,6 +215,7 @@ function SavedPanel({ sale, onPdf, busy }: { sale: Sale; onPdf: () => void; busy
   const party = useLiveQuery(async () => (sale.partyId ? ((await db.parties.get(sale.partyId)) ?? null) : null), [sale.partyId]);
   const bal = useLiveQuery(async () => (sale.partyId ? ((await balances("farmer")).get(sale.partyId) ?? 0) : 0), [sale.partyId]);
   const [left, setLeft] = useState(() => Math.max(0, UNDO_SECONDS - Math.floor((Date.now() - Date.parse(sale.createdAt)) / 1000)));
+  useScreen({ title: t("billSavedTitle"), back: "/", right: <Link href="/" className="px-3 text-[15px] font-semibold text-emerald-700">{t("done")}</Link> });
   useEffect(() => {
     if (left <= 0) return;
     const id = setTimeout(() => setLeft((n) => n - 1), 1000);
@@ -238,18 +247,19 @@ function SavedPanel({ sale, onPdf, busy }: { sale: Sale; onPdf: () => void; busy
   return (
     <div className="no-print mx-auto mb-4 max-w-lg">
       <div className="flex flex-col items-center gap-1 py-3 text-center">
-        <span className="flex h-14 w-14 items-center justify-center rounded-full bg-emerald-100 text-3xl text-emerald-700">✓</span>
-        <div className="text-2xl font-bold">{money(sale.total)}</div>
-        <div className="text-sm text-slate-600">{t("billSaved")} · {sale.billNo}{sale.partyName ? ` · ${sale.partyName}` : ""}</div>
+        <span className="mb-1 flex h-16 w-16 items-center justify-center rounded-full bg-emerald-100 text-emerald-700"><Icon name="check" size={30} stroke={2.6} /></span>
+        <div className="text-[30px] font-bold leading-tight">{money(sale.total).replace(/\.00$/, "")}</div>
+        <div className="text-sm text-slate-500">{t("billWord")} {sale.billNo}{sale.partyName ? ` · ${sale.partyName}` : ""}</div>
         {sale.credit > 0 && bal !== undefined && (
-          <div className="mt-1 rounded-lg bg-orange-50 px-3 py-1 text-sm font-semibold text-orange-800">
+          <div className="mt-1 rounded-full bg-orange-50 px-3 py-1 text-[13px] font-semibold text-orange-700">
             {t("addedToUdhaar").replace("{amt}", money(sale.credit)).replace("{bal}", money(bal))}
           </div>
         )}
       </div>
       <Card>
-        <a href={waHref} onClick={sendWa} target="_blank" rel="noreferrer" className="flex h-12 items-center justify-center rounded-xl bg-emerald-700 text-base font-bold text-white">
-          {t("sendWhatsapp")}
+        <div className="mb-2.5 text-[15px] font-bold">{t("sendToFarmer")}</div>
+        <a href={waHref} onClick={sendWa} target="_blank" rel="noreferrer" className="flex h-[52px] items-center justify-center gap-2 rounded-[12px] bg-emerald-700 text-base font-bold text-white">
+          <Icon name="chat" size={20} /> {t("sendWhatsapp")}
         </a>
         <p className="mt-1 text-center text-xs text-slate-500">
           {party?.phone ? t("waTo").replace("{phone}", party.phone) : t("waNoPhone")}
@@ -257,20 +267,20 @@ function SavedPanel({ sale, onPdf, busy }: { sale: Sale; onPdf: () => void; busy
         </p>
         <div className="mt-3 grid grid-cols-2 gap-2">
           <Button variant="secondary" onClick={() => window.print()}>{t("print")}</Button>
-          <Button variant="secondary" disabled={busy} onClick={onPdf}>PDF</Button>
+          <Button variant="secondary" disabled={busy} onClick={onPdf}>{t("sharePdf")}</Button>
         </div>
       </Card>
       {left > 0 && (
-        <div className="mt-3 flex items-center gap-3 rounded-2xl border border-slate-200 bg-white p-3">
+        <div className="mt-3 flex items-center gap-3 rounded-[14px] border border-slate-200 bg-white p-3.5">
           <div className="min-w-0 flex-1">
             <div className="text-sm font-semibold">{t("madeMistake")}</div>
             <div className="text-xs text-slate-500">{t("undoHint").replace("{n}", String(left))}</div>
           </div>
-          <Button variant="secondary" onClick={undo}>↶ {t("undo")}</Button>
+          <Button variant="secondary" onClick={undo}><Icon name="undo" size={16} /> {t("undo")}</Button>
         </div>
       )}
       {err && <p className="mt-2 text-sm text-red-600">{err}</p>}
-      <Link href="/billing/" className="mt-3 flex h-12 items-center justify-center rounded-2xl border-2 border-emerald-700 text-base font-bold text-emerald-800">
+      <Link href="/billing/" className="mt-3 flex h-[54px] items-center justify-center rounded-[14px] border-2 border-emerald-700 text-[17px] font-bold text-emerald-700">
         + {t("nextBill")}
       </Link>
       <div className="mt-4 text-center text-xs text-slate-500">{t("billBelow")}</div>

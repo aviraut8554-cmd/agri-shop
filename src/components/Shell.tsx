@@ -7,6 +7,8 @@ import { useApp } from "./AppProvider";
 import { cx } from "./ui";
 import { Bell } from "./Bell";
 import { InstallButton } from "./Install";
+import { Icon, type IconName } from "./icons";
+import { useScreenHead } from "./Screen";
 import { SECTIONS, matches, sectionOf, type NavItem } from "./nav";
 import { REMIND_DAYS } from "@/lib/plans";
 import { BACKUP_WARN_DAYS, newestBackup } from "@/lib/backup";
@@ -23,6 +25,7 @@ export function Shell({ children }: { children: ReactNode }) {
   }, [shop.id, shop.createdAt]);
   const backupOld = !!newest?.old;
   const path = usePathname() || "/";
+  const head = useScreenHead();
   const [more, setMore] = useState(false);
   const [full, setFull] = useState(false);
   // "Show full version" on a phone: remembered on this device.
@@ -63,93 +66,124 @@ export function Shell({ children }: { children: ReactNode }) {
   const activeTab = tabs.filter((i) => matches(path, i.href)).sort((a, b) => b.href.length - a.href.length)[0];
 
   // Phone bottom bar: Today · Bill · Khata · Stock · More (accounts and more open a sheet).
-  const bottom = [
-    { id: "today", href: "/", icon: "🏠", label: t("sec_today") },
-    { id: "sales", href: "/billing/", icon: "🧾", label: t("bill") },
-    { id: "khata", href: "/farmers/", icon: "👨‍🌾", label: t("sec_khata") },
-    { id: "stock", href: "/products/", icon: "📦", label: t("sec_stock") },
+  const bottom: { id: string; href: string; icon: IconName; label: string }[] = [
+    { id: "today", href: "/", icon: "home", label: t("sec_today") },
+    { id: "sales", href: "/billing/", icon: "plus", label: t("bill") },
+    { id: "khata", href: "/farmers/", icon: "users", label: t("sec_khata") },
+    { id: "stock", href: "/products/", icon: "box", label: t("sec_stock") },
   ];
+  // Sync status in a few words, always true to where the data is.
+  const syncPill = (() => {
+    const last = sync.lastSync ? new Date(sync.lastSync).toLocaleString("en-IN") : "—";
+    const st =
+      sync.state === "error"
+        ? { cls: "bg-red-50 text-red-800", ok: false, short: t("syncShortError"), long: t("syncFailing") }
+        : sync.pending < 0 || (sync.state === "syncing" && sync.pending === 0)
+          ? { cls: "bg-slate-100 text-slate-600", ok: false, short: t("syncShortChecking"), long: t("syncChecking") }
+          : sync.state === "syncing"
+            ? { cls: "bg-slate-100 text-slate-700", ok: false, short: t("syncShortSending"), long: t("syncSending").replace("{n}", String(sync.pending)) }
+            : sync.pending > 0
+              ? { cls: "bg-amber-50 text-amber-800", ok: false, short: t("syncShortLocal").replace("{n}", String(sync.pending)), long: t("syncLocalOnly").replace("{n}", String(sync.pending)) }
+              : { cls: "bg-emerald-100 text-emerald-700", ok: true, short: t("syncShortCloud"), long: t("syncAllSaved") };
+    return (
+      <button
+        id="sync-pill"
+        onClick={runSync}
+        title={`${st.long}${sync.error ? ` — ${t(sync.error)}` : ""} · ${t("lastSync")}: ${last}`}
+        className={cx("flex items-center gap-1.5 whitespace-nowrap rounded-full px-2.5 py-1 text-xs font-semibold", st.cls)}
+      >
+        {st.ok && <Icon name="check" size={14} stroke={2.4} />}
+        <span className="sm:hidden">{st.short}</span>
+        <span className="hidden sm:inline">{st.long}</span>
+      </button>
+    );
+  })();
+  const dateLine = new Date().toLocaleDateString(lang === "en" ? "en-IN" : lang === "hi" ? "hi-IN" : "mr-IN", { weekday: "short", day: "numeric", month: "short" });
   const moreSections = sections.filter((s) => s.id === "accounts" || s.id === "more");
 
   return (
     <div className="flex min-h-screen bg-slate-50">
-      <aside className="no-print sticky top-0 hidden h-screen w-52 shrink-0 overflow-y-auto border-r border-slate-200 bg-white lg:block">
-        <div className="px-4 py-4">
-          <div className="truncate text-base font-bold text-emerald-800">{shop.name}</div>
-          <div className="text-xs text-slate-500">{t("appName")}</div>
+      <aside className="no-print sticky top-0 hidden h-screen w-52 shrink-0 flex-col overflow-y-auto border-r border-slate-200 bg-white lg:flex">
+        <div className="px-5 pb-3 pt-5">
+          <div className="truncate text-[17px] font-bold text-emerald-700">{shop.name}</div>
+          <div className="text-xs text-slate-500">{t("appName")} · PC</div>
         </div>
-        <nav className="flex flex-col gap-1 p-2">
+        <nav className="flex flex-col gap-0.5 px-2.5">
           {sections.map((s) => (
             <Link
               key={s.id}
               href={s.items[0].href}
               className={cx(
-                "flex items-center gap-3 rounded-lg px-3 py-3 text-[15px] font-semibold",
-                current.id === s.id ? "bg-emerald-700 text-white" : "text-slate-700 hover:bg-emerald-50",
+                "rounded-[10px] px-3 py-2.5 text-[15px]",
+                current.id === s.id ? "bg-emerald-700 font-bold text-white" : "font-medium text-slate-900 hover:bg-emerald-100",
               )}
             >
-              <span className="w-6 text-center text-lg">{s.icon}</span>
               {t(s.key)}
             </Link>
           ))}
         </nav>
-        <div className="px-4 pt-4 text-xs text-slate-400">F2 = {t("billing")}</div>
-        <div className="m-2 mt-6 rounded-lg border border-slate-200 p-3">
-          <div className="truncate text-sm font-semibold">👤 {user.name}</div>
-          <div className="truncate text-xs text-slate-500">{member.email}</div>
-          <div className="text-xs text-slate-500">{t(member.role)}</div>
-          <button onClick={logout} className="mt-2 w-full rounded-md border border-slate-300 px-3 py-2 text-sm font-medium text-slate-700 hover:bg-slate-100">
-            ⎋ {t("signOut")}
-          </button>
+        <div className="mt-auto px-4 pb-3 pt-6">
+          <div className="mb-3 grid grid-cols-[auto_1fr] items-center gap-x-2 gap-y-1.5 border-t border-slate-200 pt-3 text-xs text-slate-500">
+            {[["F2", t("keyNewBill")], ["F3", t("keyItem")], ["F4", t("keyFarmer")], ["F9", t("keySave")]].map(([k, l]) => (
+              <span key={k} className="contents">
+                <kbd className="rounded-[5px] border border-slate-300 bg-white px-1.5 py-0.5 text-center font-sans text-[11px] font-semibold text-slate-700">{k}</kbd>
+                <span>{l}</span>
+              </span>
+            ))}
+          </div>
+          <div className="rounded-[12px] border border-slate-200 p-3">
+            <div className="truncate text-sm font-semibold">{user.name}</div>
+            <div className="truncate text-xs text-slate-500">{member.email}</div>
+            <div className="text-xs text-slate-500">{t(member.role)}</div>
+          </div>
         </div>
       </aside>
 
       <div className="flex min-w-0 flex-1 flex-col">
-        <header className="no-print sticky top-0 z-30 flex items-center gap-1.5 border-b border-slate-200 bg-white px-3 py-2 sm:gap-2">
-          <div className="truncate text-base font-bold text-emerald-800 lg:hidden">{shop.name}</div>
+        {/* Phone: an inner screen ("← New bill") or the shop header with today's date. */}
+        {head && (
+          <header id="screen-head" className="no-print sticky top-0 z-30 flex h-14 items-center gap-2 border-b border-slate-200 bg-white px-2 sm:hidden">
+            <button
+              aria-label={t("back")}
+              onClick={() => (head.back ? router.push(head.back) : router.back())}
+              className="flex h-11 w-11 items-center justify-center rounded-full text-slate-900 active:bg-slate-100"
+            >
+              <Icon name="back" size={22} />
+            </button>
+            <div className="min-w-0 flex-1">
+              <div className="truncate text-[17px] font-bold leading-tight">{head.title}</div>
+              {head.sub && <div className="truncate text-xs text-slate-500">{head.sub}</div>}
+            </div>
+            {head.right}
+          </header>
+        )}
+        <header className={cx("no-print sticky top-0 z-30 flex h-14 items-center gap-2 border-b border-slate-200 bg-white px-4", head && "max-sm:hidden")}>
+          <div className="min-w-0 lg:hidden">
+            <div className="truncate text-[17px] font-bold leading-tight">{shop.name}</div>
+            <div className="text-xs text-slate-500">{dateLine}</div>
+          </div>
+          <div className="hidden min-w-0 text-sm text-slate-500 lg:block">
+            {user.name} · {t(member.role)}
+          </div>
           <div className="flex-1" />
-          {(() => {
-            // Say exactly where the data is: on this device only, or in the cloud too.
-            const last = sync.lastSync ? new Date(sync.lastSync).toLocaleString("en-IN") : "—";
-            const st =
-              sync.state === "error"
-                ? { cls: "bg-red-100 text-red-800", icon: "🔴", short: "", long: t("syncFailing") }
-                : sync.pending < 0 || (sync.state === "syncing" && sync.pending === 0)
-                  ? { cls: "bg-slate-100 text-slate-700", icon: "⟳", short: "", long: t("syncChecking") }
-                  : sync.state === "syncing"
-                  ? { cls: "bg-sky-100 text-sky-800", icon: "⟳", short: `☁ ${sync.pending}`, long: t("syncSending").replace("{n}", String(sync.pending)) }
-                  : sync.pending > 0
-                    ? { cls: "bg-amber-100 text-amber-900", icon: "📱", short: `☁ ${sync.pending}`, long: t("syncLocalOnly").replace("{n}", String(sync.pending)) }
-                    : { cls: "bg-emerald-100 text-emerald-800", icon: "✅", short: "", long: t("syncAllSaved") };
-            return (
-              <button
-                onClick={runSync}
-                title={`${st.long}${sync.error ? ` — ${t(sync.error)}` : ""} · ${t("lastSync")}: ${last}`}
-                className={cx("whitespace-nowrap rounded-full px-2.5 py-1 text-xs font-medium", st.cls)}
-              >
-                {st.icon}
-                {st.short && <span className="sm:hidden"> {st.short}</span>}
-                <span className="hidden sm:inline"> {st.long}</span>
-              </button>
-            );
-          })()}
+          {syncPill}
           <Bell />
-          <select value={lang} onChange={(e) => setLang(e.target.value as Lang)} className="ph-hide rounded-md border border-slate-300 px-2 py-1.5 text-sm" aria-label={t("language")}>
+          <select value={lang} onChange={(e) => setLang(e.target.value as Lang)} className="ph-hide rounded-[10px] border border-slate-300 bg-white px-2 py-1.5 text-sm" aria-label={t("language")}>
             <option value="en">EN</option>
             <option value="hi">हिं</option>
             <option value="mr">मरा</option>
           </select>
           <button
             onClick={logout}
-            className="ph-hide whitespace-nowrap rounded-md border border-slate-300 px-3 py-1.5 text-sm font-medium text-slate-700 hover:bg-slate-100"
+            className="ph-hide whitespace-nowrap rounded-[10px] border border-slate-300 bg-white px-3 py-1.5 text-sm font-semibold text-slate-900 hover:bg-slate-100"
             title={`${user.name} · ${member.email}`}
           >
-            ⎋ {t("signOut")}
+            {t("signOut")}
           </button>
         </header>
 
         {tabs.length > 1 && (
-          <div className="no-print sticky top-[53px] z-20 border-b border-slate-200 bg-white">
+          <div className={cx("no-print sticky top-14 z-20 border-b border-slate-200 bg-white", head && "max-sm:hidden")}>
             <div className="mx-auto flex max-w-6xl gap-1 overflow-x-auto px-3 sm:px-5" role="tablist">
               {tabs.map((i) => (
                 <Link
@@ -216,11 +250,13 @@ export function Shell({ children }: { children: ReactNode }) {
         {bottom.map((b) => {
           const on = current.id === b.id && !more;
           return (
-            <Link key={b.id} href={b.href} onClick={() => setMore(false)} className={cx("flex flex-col items-center gap-0.5 py-2 text-[11px] font-semibold", on ? "text-emerald-700" : "text-slate-600")}>
+            <Link key={b.id} href={b.href} onClick={() => setMore(false)} className={cx("flex flex-col items-center gap-1 pb-2 pt-2.5 text-xs font-semibold", on ? "text-emerald-700" : "text-slate-600")}>
               {b.id === "sales" ? (
-                <span className="-mt-5 flex h-12 w-12 items-center justify-center rounded-full bg-emerald-700 text-2xl text-white shadow-lg">＋</span>
+                <span className="-mt-7 flex h-[52px] w-[52px] items-center justify-center rounded-full border-4 border-white bg-emerald-700 text-white shadow-md">
+                  <Icon name="plus" size={26} stroke={2.4} />
+                </span>
               ) : (
-                <span className={cx("text-xl", on && "scale-110")}>{b.icon}</span>
+                <Icon name={b.icon} size={22} />
               )}
               {b.label}
             </Link>
@@ -228,9 +264,9 @@ export function Shell({ children }: { children: ReactNode }) {
         })}
         <button
           onClick={() => setMore((m) => !m)}
-          className={cx("flex flex-col items-center gap-0.5 py-2 text-[11px] font-semibold", more || current.id === "accounts" || current.id === "more" ? "text-emerald-700" : "text-slate-600")}
+          className={cx("flex flex-col items-center gap-1 pb-2 pt-2.5 text-xs font-semibold", more || current.id === "accounts" || current.id === "more" ? "text-emerald-700" : "text-slate-600")}
         >
-          <span className="text-xl">☰</span>
+          <Icon name="menu" size={22} />
           {t("sec_more")}
         </button>
       </nav>

@@ -18,6 +18,7 @@ import {
   type PortalRequest,
 } from "@/lib/kisan";
 import { KTEXT, kt, type KKey, type KLang } from "@/lib/kisanText";
+import { Icon, type IconName } from "@/components/icons";
 import { upiUri } from "@/lib/ops2";
 import type { Post, Sale } from "@/lib/types";
 
@@ -158,53 +159,34 @@ export default function KisanApp() {
 
   const refresh = () => load(token);
 
-  const color = data?.shop.app?.color || "#b45309";
+  const color = data?.shop.app?.color || "#1f6f43";
   const title =
     data?.shop.app?.name || data?.shop.name || offShop?.name || t("myKhata");
 
   return (
-    <div className="min-h-screen bg-orange-50/40 text-slate-900" lang={lang}>
-      <div className="mx-auto flex min-h-screen max-w-md flex-col bg-white shadow-sm">
-        <header
-          className="sticky top-0 z-20 px-4 pb-3 pt-3 text-white"
-          style={{ background: color }}
-        >
-          <div className="flex items-center gap-3">
-            {data?.shop.app?.logo ? (
-              // eslint-disable-next-line @next/next/no-img-element
-              <img
-                src={data.shop.app.logo}
-                alt=""
-                className="h-10 w-10 shrink-0 rounded-xl bg-white object-cover"
-              />
-            ) : (
-              <div className="flex h-10 w-10 shrink-0 items-center justify-center rounded-xl bg-white/20 text-lg font-bold">
-                {title.slice(0, 1)}
-              </div>
-            )}
-            <div className="min-w-0 flex-1">
-              <div className="truncate text-lg font-bold leading-tight">
-                {title}
-              </div>
-              <div className="truncate text-xs opacity-90">
-                {data
-                  ? [data.party.name, data.party.village]
-                      .filter(Boolean)
-                      .join(" · ")
-                  : t("myKhata")}
-              </div>
+    <div className="min-h-screen bg-slate-100 text-slate-900" lang={lang}>
+      <div className="mx-auto flex min-h-screen max-w-md flex-col bg-slate-50 shadow-sm">
+        <header className="sticky top-0 z-20 flex h-14 items-center gap-3 border-b border-slate-200 bg-white px-4">
+          {data?.shop.app?.logo ? (
+            // eslint-disable-next-line @next/next/no-img-element
+            <img src={data.shop.app.logo} alt="" className="h-9 w-9 shrink-0 rounded-[10px] object-cover ring-1 ring-slate-200" />
+          ) : null}
+          <div className="min-w-0 flex-1">
+            <div className="truncate text-[17px] font-bold leading-tight">{title}</div>
+            <div className="truncate text-xs text-slate-500">
+              {data ? [data.party.name, data.party.village].filter(Boolean).join(" · ") : t("myKhata")}
             </div>
-            <select
-              aria-label="Language"
-              value={lang}
-              onChange={(e) => chooseLang(e.target.value as KLang)}
-              className="rounded-lg bg-white/20 px-2 py-1.5 text-sm font-semibold text-white outline-none [&>option]:text-slate-900"
-            >
-              <option value="mr">मराठी</option>
-              <option value="hi">हिंदी</option>
-              <option value="en">English</option>
-            </select>
           </div>
+          <select
+            aria-label="Language"
+            value={lang}
+            onChange={(e) => chooseLang(e.target.value as KLang)}
+            className="rounded-[10px] border border-slate-300 bg-white px-2 py-1.5 text-sm font-semibold text-slate-700 outline-none"
+          >
+            <option value="mr">मराठी</option>
+            <option value="hi">हिंदी</option>
+            <option value="en">English</option>
+          </select>
         </header>
 
         <main className="flex-1 px-4 pb-28 pt-3">
@@ -306,21 +288,21 @@ export default function KisanApp() {
           <nav className="fixed bottom-0 left-1/2 z-20 grid w-full max-w-md -translate-x-1/2 grid-cols-4 border-t border-slate-200 bg-white pb-[env(safe-area-inset-bottom)]">
             {(
               [
-                ["home", "📒", t("myKhata")],
-                ["bills", "🧾", t("bills")],
-                ["shop", "🏪", t("shop")],
-                ["book", "📦", t("booking")],
-              ] as [Tab, string, string][]
+                ["home", "home", t("myKhata")],
+                ["bills", "receipt", t("bills")],
+                ["shop", "store", t("shop")],
+                ["book", "calendar", t("booking")],
+              ] as [Tab, IconName, string][]
             ).map(([id, icon, label]) => {
               const on = tab === id || (id === "home" && tab === "pay");
               return (
                 <button
                   key={id}
                   onClick={() => setTab(id)}
-                  className={`flex flex-col items-center gap-0.5 py-2 text-xs font-semibold ${on ? "" : "text-slate-500"}`}
+                  className={`flex flex-col items-center gap-1 pb-2 pt-2.5 text-xs font-semibold ${on ? "" : "text-slate-600"}`}
                   style={on ? { color } : undefined}
                 >
-                  <span className="text-xl leading-none">{icon}</span>
+                  <Icon name={icon} size={22} />
                   {label}
                 </button>
               );
@@ -485,173 +467,105 @@ function kindLabel(t: T, kind: string): string {
 
 /* ---------------- Home ---------------- */
 
-function Home({
-  data,
-  t,
-  go,
-  onBook,
-  offline,
-}: {
-  data: PortalData;
-  t: T;
-  go: (t: Tab) => void;
-  onBook: (id: string) => void;
-  offline: boolean;
-}) {
+function Home({ data, t, go, onBook, offline }: { data: PortalData; t: T; go: (t: Tab) => void; onBook: (id: string) => void; offline: boolean }) {
   const k = useKhata(data);
   const post = data.posts[0];
   const bookings = data.posts.filter((p) => p.kind === "booking");
   const salesById = new Map(data.sales.map((s) => [s.id, s]));
+  const color = data.shop.app?.color || "#1f6f43";
+  const whole = (n: number) => money(n).replace(/\.00$/, "");
   return (
     <div className="flex flex-col gap-3">
-      <InstallCard t={t} />
-      <Card>
+      {/* Balance card in the shop's colour, as in the design. */}
+      <div id="k-balance" className="rounded-[18px] p-[18px] text-white" style={{ background: color }}>
         {k.balance > 0.004 ? (
           <>
-            <div className="text-sm text-slate-600">{t("youOwe")}</div>
-            <div className="text-4xl font-extrabold tracking-tight">
-              {money(k.balance)}
-            </div>
-            <div className="mt-1 flex flex-wrap gap-x-3 text-sm">
-              {k.overdue > 0 && (
-                <span className="font-semibold text-red-700">
-                  {t("overdue", { amt: money(k.overdue) })}
-                </span>
-              )}
-              {k.next && (
-                <span className="text-slate-600">
-                  {t("nextDue", { date: fmtDate(k.next) })}
-                </span>
-              )}
-            </div>
-            {k.waiting > 0 && (
-              <div className="mt-2 rounded-lg bg-amber-50 px-3 py-2 text-sm text-amber-900">
-                {t("waitingConfirm", { amt: money(k.waiting) })}
+            <div className="flex items-start justify-between gap-2">
+              <div>
+                <div className="text-sm opacity-85">{t("youOwe")}</div>
+                <div className="text-[32px] font-bold leading-tight">{whole(k.balance)}</div>
               </div>
-            )}
-            <div className="mt-3">
+              <div className="text-right">
+                {k.overdue > 0 && <div className="rounded-full bg-orange-50 px-2.5 py-1 text-xs font-bold text-orange-700">{t("overdue", { amt: whole(k.overdue) })}</div>}
+                {k.next && <div className="mt-1.5 text-xs opacity-85">{t("nextDue", { date: fmtDate(k.next) })}</div>}
+              </div>
+            </div>
+            {k.waiting > 0 && <div className="mt-2 rounded-[10px] bg-white/15 px-3 py-2 text-sm">{t("waitingConfirm", { amt: whole(k.waiting) })}</div>}
+            <div className="mt-3.5">
               {data.shop.upiId ? (
-                <Btn onClick={() => go("pay")} disabled={offline}>
+                <button onClick={() => go("pay")} disabled={offline} className="h-[50px] w-full rounded-[12px] bg-white text-base font-bold disabled:opacity-60" style={{ color }}>
                   {t("payNow")}
-                </Btn>
+                </button>
               ) : (
-                <p className="text-sm text-slate-600">{t("payAtShop")}</p>
+                <p className="text-sm opacity-90">{t("payAtShop")}</p>
               )}
             </div>
           </>
         ) : k.balance < -0.004 ? (
           <>
-            <div className="text-sm text-slate-600">{t("advanceWithShop")}</div>
-            <div className="text-3xl font-extrabold text-emerald-700">
-              {money(-k.balance)}
-            </div>
+            <div className="text-sm opacity-85">{t("advanceWithShop")}</div>
+            <div className="text-[32px] font-bold leading-tight">{whole(-k.balance)}</div>
           </>
         ) : (
-          <div className="py-2 text-lg font-bold text-emerald-700">
-            {t("noUdhaar")}
-          </div>
+          <div className="py-2 text-lg font-bold">{t("noUdhaar")}</div>
         )}
-      </Card>
+      </div>
 
       {post && (
-        <button onClick={() => go("shop")} className="text-left">
-          <Card className="bg-orange-50 ring-orange-200">
-            <div className="text-xs font-bold uppercase tracking-wide text-orange-800">
-              {t("fromShop")} · {ago(t, post.createdAt)}
-            </div>
-            <div className="mt-1 font-semibold">{post.title}</div>
-            {post.body && (
-              <div className="line-clamp-2 text-sm text-slate-700">
-                {post.body}
-              </div>
-            )}
-            <div className="mt-1 text-sm font-semibold text-orange-800">
-              {t("seeUpdates")} →
-            </div>
-          </Card>
+        <button onClick={() => go("shop")} className="flex gap-3 rounded-[14px] border border-slate-200 bg-white p-4 text-left">
+          <span className="flex h-9 w-9 shrink-0 items-center justify-center rounded-full bg-amber-50 text-amber-800"><Icon name="tag" size={18} /></span>
+          <span className="min-w-0">
+            <span className="block text-xs font-bold uppercase tracking-wide text-amber-800">{t("fromShop")} · {ago(t, post.createdAt)}</span>
+            <span className="mt-0.5 block text-[15px] font-bold">{post.title}</span>
+            {post.body && <span className="line-clamp-2 block text-sm text-slate-600">{post.body}</span>}
+            <span className="mt-1 block text-sm font-semibold underline" style={{ color }}>{t("seeUpdates")}</span>
+          </span>
         </button>
       )}
 
-      <div className="grid grid-cols-2 gap-2">
+      <div className="grid grid-cols-2 gap-2.5">
         {bookings.length > 0 ? (
-          <Btn kind="light" onClick={() => onBook(bookings[0].id)}>
-            📦 {t("bookItems")}
-          </Btn>
+          <Btn kind="light" onClick={() => onBook(bookings[0].id)}><span className="inline-flex items-center gap-2"><Icon name="calendar" size={18} />{t("bookItems")}</span></Btn>
         ) : (
-          <Btn kind="light" onClick={() => go("bills")}>
-            🧾 {t("bills")}
-          </Btn>
+          <Btn kind="light" onClick={() => go("bills")}><span className="inline-flex items-center gap-2"><Icon name="receipt" size={18} />{t("bills")}</span></Btn>
         )}
         {data.shop.phone ? (
-          <a href={`tel:${data.shop.phone}`}>
-            <Btn kind="light">📞 {t("callShop")}</Btn>
-          </a>
+          <a href={`tel:${data.shop.phone}`}><Btn kind="light"><span className="inline-flex items-center gap-2"><Icon name="phone" size={18} />{t("callShop")}</span></Btn></a>
         ) : (
-          <Btn kind="light" onClick={() => go("shop")}>
-            🏪 {t("aboutShop")}
-          </Btn>
+          <Btn kind="light" onClick={() => go("shop")}><span className="inline-flex items-center gap-2"><Icon name="store" size={18} />{t("aboutShop")}</span></Btn>
         )}
       </div>
 
-      <div className="mt-1 flex items-center justify-between">
-        <h2 className="text-base font-bold">{t("recent")}</h2>
-        <button
-          className="text-sm font-semibold text-emerald-700"
-          onClick={() => go("bills")}
-        >
-          {t("allBills")} →
-        </button>
-      </div>
-      {k.rows.length === 0 ? (
-        <p className="text-sm text-slate-500">{t("nothingYet")}</p>
-      ) : (
-        <Card className="p-0">
-          {[...k.rows]
-            .reverse()
-            .slice(0, 6)
-            .map((r) => {
-              const sale = r.kind === "sale" ? salesById.get(r.id) : undefined;
-              return (
-                <div
-                  key={r.id}
-                  className="flex items-center gap-3 border-b border-slate-100 px-4 py-3 last:border-0"
-                >
-                  <div className="min-w-0 flex-1">
-                    <div className="truncate font-semibold">
-                      {r.kind === "sale"
-                        ? t("billNo", { no: shortNo(r.ref) })
-                        : kindLabel(t, r.kind)}
-                      {sale ? (
-                        <span className="font-normal text-slate-600">
-                          {" "}
-                          · {itemsLine(sale)}
-                        </span>
-                      ) : r.kind === "payment" && r.ref ? (
-                        <span className="font-normal text-slate-600">
-                          {" "}
-                          · {r.ref}
-                        </span>
-                      ) : null}
-                    </div>
-                    <div className="text-xs text-slate-500">
-                      {fmtDate(r.date)}
-                      {r.kind === "sale" && sale && sale.credit > 0
-                        ? ` · ${t("onUdhaar")}`
-                        : ""}
-                    </div>
+      <div className="rounded-[14px] border border-slate-200 bg-white px-4 pb-1 pt-3">
+        <div className="flex items-center justify-between">
+          <h2 className="text-base font-bold">{t("recent")}</h2>
+          <button className="text-sm font-semibold underline" style={{ color }} onClick={() => go("bills")}>{t("allBills")}</button>
+        </div>
+        {k.rows.length === 0 ? (
+          <p className="py-3 text-sm text-slate-500">{t("nothingYet")}</p>
+        ) : (
+          [...k.rows].reverse().filter((r) => r.kind !== "paid_at_bill").slice(0, 5).map((r) => {
+            const sale = r.kind === "sale" ? salesById.get(r.id) : undefined;
+            const reduce = r.credit > 0 && r.debit === 0;
+            return (
+              <div key={r.id} className="flex items-center gap-3 border-b border-slate-100 py-2.5 last:border-0">
+                <div className="min-w-0 flex-1">
+                  <div className="truncate text-sm font-semibold">
+                    {r.kind === "sale" ? t("billNo", { no: shortNo(r.ref) }) : kindLabel(t, r.kind)}
+                    {sale ? ` · ${itemsLine(sale)}` : r.kind === "payment" && r.ref ? ` · ${r.ref.split(" ")[0]}` : ""}
                   </div>
-                  <div
-                    className={`whitespace-nowrap font-bold ${r.credit > 0 ? "text-emerald-700" : ""}`}
-                  >
-                    {r.credit > 0
-                      ? `−${money(r.credit)}`
-                      : `+${money(r.debit)}`}
+                  <div className="text-xs text-slate-500">
+                    {fmtDate(r.date)}
+                    {sale && sale.credit > 0 ? ` · ${t("onUdhaar")}` : ""}
                   </div>
                 </div>
-              );
-            })}
-        </Card>
-      )}
+                <div className={`whitespace-nowrap text-[15px] font-bold ${reduce ? "text-emerald-700" : "text-orange-700"}`}>{reduce ? "−" : "+"}{whole(reduce ? r.credit : r.debit)}</div>
+              </div>
+            );
+          })
+        )}
+      </div>
+      <InstallCard t={t} />
     </div>
   );
 }
