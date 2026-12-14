@@ -58,7 +58,7 @@ export default function AdminPage() {
       live = false;
     };
   }, [isAdmin, tick]);
-  if (!isAdmin) return <Empty>{t("ownerOnly")}</Empty>;
+  if (!isAdmin) return <Empty>{t("adminOnly")}</Empty>;
   const rows = (list ?? []).filter((s) => !q || `${s.name} ${s.owner_email}`.toLowerCase().includes(q.toLowerCase()));
   const count = (f: (s: AdminShop) => boolean) => (list ?? []).filter(f).length;
   const downloadData = async (s: AdminShop) => {
