@@ -6,6 +6,7 @@ import { useRouter, useSearchParams } from "next/navigation";
 import { Suspended } from "@/components/Suspended";
 import { useApp } from "@/components/AppProvider";
 import { PartySearch, ProductSearch } from "@/components/pickers";
+import { NoProducts } from "@/components/StartSetup";
 import { Badge, Button, Card, Field, Input, NumInput, PageTitle, Select } from "@/components/ui";
 import { addDays, calcSaleLine, fmtDate, money, totals } from "@/lib/calc";
 import { db, today } from "@/lib/db";
@@ -429,6 +430,7 @@ function BillingPage() {
             )}
           </Card>
           <Card>
+            <NoProducts className="mb-2" />
             <ProductSearch onPick={(p) => addProduct(p)} autoFocus />
             {chips.length > 0 && (
               <div className="mt-3">

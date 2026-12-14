@@ -5,6 +5,7 @@ import { useMemo, useState } from "react";
 import { useLiveQuery } from "dexie-react-hooks";
 import { useRouter, useSearchParams } from "next/navigation";
 import { Suspended } from "@/components/Suspended";
+import { NoProducts } from "@/components/StartSetup";
 import { useApp } from "@/components/AppProvider";
 import { Badge, Button, Card, Empty, Field, Input, Modal, NumInput, PageTitle, Select, Table } from "@/components/ui";
 import { CATALOG, searchCatalog } from "@/lib/catalog";
@@ -171,8 +172,9 @@ function ProductsPage() {
             {CATS.map((c) => <option key={c} value={c}>{t(c)}</option>)}
           </Select>
         </div>
+        <NoProducts className="mb-3" />
         {list.length === 0 ? (
-          <Empty>{t("noData")}</Empty>
+          (products ?? []).some((p) => !p.deleted) && <Empty>{t("noData")}</Empty>
         ) : (
           <>
           <div className="ph-only">

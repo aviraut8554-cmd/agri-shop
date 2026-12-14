@@ -5,6 +5,7 @@ import { useRouter, useSearchParams } from "next/navigation";
 import { Suspended } from "@/components/Suspended";
 import { useApp } from "@/components/AppProvider";
 import { PartySearch, ProductSearch } from "@/components/pickers";
+import { NoProducts } from "@/components/StartSetup";
 import { Button, Card, Field, Input, NumInput, PageTitle, Select } from "@/components/ui";
 import { addDays, calcPurchaseLine, money, totals } from "@/lib/calc";
 import { db, today } from "@/lib/db";
@@ -201,6 +202,7 @@ function PurchasePage() {
         <div className="mt-3 rounded-2xl border border-emerald-200 bg-emerald-50 px-4 py-3 text-sm text-emerald-900">✓ {t("filledFromOrder")}</div>
       )}
       <Card className="mt-4">
+        <NoProducts className="mb-2" />
         <ProductSearch onPick={addProduct} />
         <div className="ph-only">
           <button className="mt-2 text-sm font-semibold text-emerald-800 underline" onClick={() => setMoreFields((m) => !m)}>

@@ -1,5 +1,6 @@
 "use client";
 
+import { NoProducts } from "@/components/StartSetup";
 import { useMemo, useState } from "react";
 import Link from "next/link";
 import { useLiveQuery } from "dexie-react-hooks";
@@ -84,7 +85,7 @@ function Board({ cat, lang }: { cat: Category | ""; lang: Lang }) {
           </table>
         </div>
       ))}
-      {!rows?.length && <p className="mt-4 text-center">—</p>}
+      {!rows?.length && <p className="mt-4 text-center print:hidden">{tl("noStockNow")}</p>}
     </div>
   );
 }
@@ -96,6 +97,7 @@ function StockBoard() {
   return (
     <>
       <Card className="no-print mb-3">
+        <NoProducts className="mb-2" />
         <p className="mb-2 text-sm text-slate-600">{t("boardHint")}</p>
         <div className="flex flex-wrap items-end gap-2">
           <Field label={t("category")}>

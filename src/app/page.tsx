@@ -4,8 +4,9 @@ import Link from "next/link";
 import { useLiveQuery } from "dexie-react-hooks";
 import { useApp } from "@/components/AppProvider";
 import { Button, Card, cx } from "@/components/ui";
+import { GetStarted } from "@/components/StartSetup";
 import { fmtDate, money } from "@/lib/calc";
-import { today } from "@/lib/db";
+import { db, today } from "@/lib/db";
 import { loadToday } from "@/lib/today";
 
 const DOT = {
@@ -20,6 +21,8 @@ export default function Dashboard() {
   const staff = member.role === "staff";
   const canPurchase = can("purchase");
   const d = useLiveQuery(() => loadToday({ owner, staff, has, canPurchase }), [owner, staff, canPurchase, has]);
+  // A shop with no bills yet sees the setup steps instead of "All good".
+  const fresh = useLiveQuery(async () => (await db.sales.count()) === 0, []);
   const fill = (s: string, p: Record<string, string | number>) => s.replace(/\{(\w+)\}/g, (_, k) => (k === "amt" ? money(Number(p[k])) : String(p[k] ?? "")));
   const actions = [
     { href: "/billing/", icon: "＋", label: t("newBill"), show: true },
@@ -78,8 +81,10 @@ export default function Dashboard() {
             ))}
           </div>
 
-          <h2 className="mb-2 mt-5 text-base font-bold">{t("tdTasks")}</h2>
-          {d.tasks.length === 0 ? (
+          <GetStarted />
+
+          {!(fresh && !staff && d.tasks.length === 0) && <h2 className="mb-2 mt-5 text-base font-bold">{t("tdTasks")}</h2>}
+          {fresh && !staff && d.tasks.length === 0 ? null : d.tasks.length === 0 ? (
             <Card><p className="py-4 text-center text-slate-600">✅ {t("tdAllGood")}</p></Card>
           ) : (
             <div className="flex flex-col gap-2">

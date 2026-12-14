@@ -1,5 +1,6 @@
 "use client";
 
+import Link from "next/link";
 import { useState } from "react";
 import { useLiveQuery } from "dexie-react-hooks";
 import { useApp } from "@/components/AppProvider";
@@ -44,6 +45,18 @@ export default function BoardPage() {
           <div className="text-xl font-bold">{shop.name}</div>
           <div className="text-sm">{t("boardTitle")} · {fmtDate(today())}</div>
         </div>
+        {data.length === 0 && (
+          <div className="no-print py-6 text-center text-sm text-slate-600">
+            <p>{t("boardNoProducts")}</p>
+            <Link href="/catalog/" className="mt-3 inline-block rounded-lg bg-emerald-700 px-4 py-2 font-semibold text-white">{t("readyList")}</Link>
+          </div>
+        )}
+        {data.length > 0 && rows.length === 0 && (
+          <div className="no-print py-6 text-center text-sm text-slate-600">
+            <p>{t("boardNoStock")}</p>
+            <Link href="/purchase/" className="mt-3 inline-block rounded-lg bg-emerald-700 px-4 py-2 font-semibold text-white">{t("stockIn")}</Link>
+          </div>
+        )}
         {ORDER.map((c) => {
           const list = rows.filter((r) => r.p.category === c);
           if (!list.length) return null;
