@@ -10,7 +10,7 @@ import { db, today } from "@/lib/db";
 import { answerRequest, farmerLink, openRequests, paymentForRequest, requestScreenshot, requestTag, type FarmerRequest } from "@/lib/kisan";
 import { whatsappLink } from "@/lib/ops2";
 import type { Party } from "@/lib/types";
-import { savePayment } from "@/lib/ops";
+import { ledger, savePayment } from "@/lib/ops";
 
 /** Open requests for this shop, refreshed every minute while online. */
 export function useKisanRequests() {
@@ -95,7 +95,14 @@ function RequestRow({ r, reload, onShot }: { r: FarmerRequest; reload: () => voi
 
   const received = () =>
     run(async () => {
-      if (!confirm(fill("kcReceivedQ", { amt: money(r.amount), name: r.party_name, ref: r.ref }))) return;
+      // Paying more than the khata shows (often the same money sent twice): say so before it becomes advance.
+      const party = await db.parties.get(r.party_id);
+      const due = party ? Math.max((await ledger(party)).balance, 0) : 0;
+      const q =
+        party && r.amount > due + 0.004
+          ? fill("kcReceivedMoreQ", { amt: money(r.amount), name: r.party_name, ref: r.ref, due: money(due), extra: money(r.amount - due) })
+          : fill("kcReceivedQ", { amt: money(r.amount), name: r.party_name, ref: r.ref });
+      if (!confirm(q)) return;
       const id = await addPayment(r.amount, t("kisanApp"));
       await answerRequest(r.id, "received", "", id);
     });

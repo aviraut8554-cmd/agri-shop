@@ -67,7 +67,7 @@ function SalesList() {
                 <th className="ph-hide">{t("date")}</th>
                 <th>{t("name")}</th>
                 <th className="text-right">{t("total")}</th>
-                <th className="ph-hide text-right">{t("credit")}</th>
+                <th className="ph-hide text-right">{t("creditAtBill")}</th>
               </tr>
             </thead>
             <tbody>

@@ -1989,6 +1989,23 @@ function Pay({
           }
         />
       </div>
+      {amount > 0 && amount > Math.max(k.balance - k.waiting, 0) + 0.004 && (
+        <p
+          id="k-pay-more"
+          className="rounded-[10px] bg-amber-50 px-3 py-2 text-sm text-amber-900 ring-1 ring-amber-200"
+        >
+          {k.waiting > 0
+            ? t("payMoreWaiting", {
+                due: rs(Math.max(k.balance - k.waiting, 0)),
+                wait: rs(k.waiting),
+                extra: rs(amount - Math.max(k.balance - k.waiting, 0)),
+              })
+            : t("payMore", {
+                due: rs(Math.max(k.balance, 0)),
+                extra: rs(amount - Math.max(k.balance, 0)),
+              })}
+        </p>
+      )}
       {shop.upiId ? (
         <div>
           <a

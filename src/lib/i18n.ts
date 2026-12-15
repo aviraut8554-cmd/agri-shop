@@ -3,6 +3,8 @@ import type { Lang } from "./types";
 type Dict = Record<string, string>;
 
 const en: Dict = {
+  kcReceivedMoreQ: "{name} owes only {due}, but this payment is {amt} (ref {ref}). Check it is not the same money sent twice. If you add it, the extra {extra} becomes advance on the khata. Add it?",
+  creditAtBill: "Udhaar at bill time",
   kcShortName: "Name under the icon (up to 12 letters)",
   kcLoginTitle: "Farmer login",
   kcLoginLink: "Opens from the WhatsApp link",
@@ -1133,6 +1135,8 @@ const en: Dict = {
 };
 
 const hi: Dict = {
+  kcReceivedMoreQ: "{name} का बाकी सिर्फ {due} है, पर यह भुगतान {amt} है (रेफ {ref})। देख लें कि वही पैसा दो बार तो नहीं भेजा। जोड़ने पर ज़्यादा {extra} खाते में एडवांस बनेगा। जोड़ें?",
+  creditAtBill: "बिल के समय उधार",
   kcShortName: "आइकन के नीचे नाम (12 अक्षर तक)",
   kcLoginTitle: "किसान लॉगिन",
   kcLoginLink: "WhatsApp लिंक से खुलता है",
@@ -2263,6 +2267,8 @@ const hi: Dict = {
 };
 
 const mr: Dict = {
+  kcReceivedMoreQ: "{name} ची बाकी फक्त {due} आहे, पण हा भरणा {amt} आहे (रेफ {ref}). तेच पैसे दोनदा पाठवले नाहीत ना ते तपासा. जोडल्यास जास्तीचे {extra} खात्यात ॲडव्हान्स होतील. जोडायचे?",
+  creditAtBill: "बिलाच्या वेळी उधारी",
   kcShortName: "आयकॉनखालील नाव (12 अक्षरांपर्यंत)",
   kcLoginTitle: "शेतकरी लॉगिन",
   kcLoginLink: "WhatsApp लिंकने उघडते",

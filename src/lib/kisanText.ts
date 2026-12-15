@@ -3,6 +3,8 @@
 export type KLang = "en" | "hi" | "mr";
 
 const en = {
+  payMore: "You owe {due}. This is {extra} more: the shop will keep the extra as advance for your next bills.",
+  payMoreWaiting: "You owe {due} after the {wait} you already sent (waiting for the shop to check). This is {extra} more: the extra will be kept as advance.",
   notifErrWorker: "The app is still setting up on this phone. Close the app, open it again and tap Allow.",
   notifErrBrowser: "This browser could not set up notifications. Open the link in Chrome, add it to the home screen from there and try again. (In Brave: turn on 'Use Google services for push messaging'.)",
   notifErrSave: "Notifications are on in the phone, but the shop's server did not save it. Try again in a minute.",
@@ -216,6 +218,8 @@ export type KKey = keyof typeof en;
 type KDict = Record<KKey, string>;
 
 const hi: KDict = {
+  payMore: "आपका बाकी {due} है। यह {extra} ज़्यादा है: ज़्यादा रकम दुकान अगले बिलों के लिए एडवांस रखेगी।",
+  payMoreWaiting: "आपके भेजे {wait} (दुकान की जाँच बाकी) के बाद बाकी {due} है। यह {extra} ज़्यादा है: ज़्यादा रकम एडवांस में रहेगी।",
   notifErrWorker: "ऐप इस फोन पर अभी तैयार हो रहा है। ऐप बंद करके फिर खोलें और Allow दबाएँ।",
   notifErrBrowser: "यह ब्राउज़र नोटिफिकेशन चालू नहीं कर सका। लिंक Chrome में खोलें, वहीं से होम स्क्रीन पर जोड़ें और फिर कोशिश करें। (Brave में: 'Use Google services for push messaging' चालू करें।)",
   notifErrSave: "फोन में नोटिफिकेशन चालू हैं, पर दुकान का सर्वर इसे सेव नहीं कर सका। एक मिनट बाद फिर कोशिश करें।",
@@ -426,6 +430,8 @@ const hi: KDict = {
 };
 
 const mr: KDict = {
+  payMore: "तुमची बाकी {due} आहे. हे {extra} जास्त आहे: जास्तीची रक्कम दुकान पुढच्या बिलांसाठी ॲडव्हान्स ठेवेल.",
+  payMoreWaiting: "तुम्ही पाठवलेल्या {wait} (दुकानाची तपासणी बाकी) नंतर बाकी {due} आहे. हे {extra} जास्त आहे: जास्तीची रक्कम ॲडव्हान्समध्ये राहील.",
   notifErrWorker: "ॲप या फोनवर अजून तयार होत आहे. ॲप बंद करून पुन्हा उघडा आणि Allow दाबा.",
   notifErrBrowser: "हा ब्राउझर नोटिफिकेशन सुरू करू शकला नाही. लिंक Chrome मध्ये उघडा, तिथूनच होम स्क्रीनवर जोडा आणि पुन्हा प्रयत्न करा. (Brave मध्ये: 'Use Google services for push messaging' सुरू करा.)",
   notifErrSave: "फोनमध्ये नोटिफिकेशन सुरू आहेत, पण दुकानाच्या सर्वरने ते सेव केले नाही. एक मिनिटाने पुन्हा प्रयत्न करा.",
