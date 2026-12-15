@@ -233,6 +233,17 @@ export async function seenStats(shopId: string): Promise<SeenStats> {
 }
 
 /** Marker kept in a payment's note so a confirmed request is never entered twice. */
+/** A payment from the Kisan app was deleted on the khata: put the farmer's request back in "Waiting for you". */
+export async function reopenRequestFor(paymentId: string): Promise<void> {
+  if (typeof navigator !== "undefined" && !navigator.onLine) return;
+  const { error } = await supa()
+    .from("farmer_requests")
+    .update({ status: "new", payment_id: "", updated_at: new Date().toISOString() })
+    .eq("payment_id", paymentId)
+    .eq("status", "received");
+  if (error) throw error;
+}
+
 export function requestTag(id: string): string {
   return `kisan:${id.slice(0, 8)}`;
 }

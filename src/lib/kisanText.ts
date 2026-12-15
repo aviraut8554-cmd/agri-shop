@@ -3,6 +3,7 @@
 export type KLang = "en" | "hi" | "mr";
 
 const en = {
+  errDupRef: "This UPI ref number was already sent to the shop. If you paid again, enter the ref number of the new payment.",
   payMore: "You owe {due}. This is {extra} more: the shop will keep the extra as advance for your next bills.",
   payMoreWaiting: "You owe {due} after the {wait} you already sent (waiting for the shop to check). This is {extra} more: the extra will be kept as advance.",
   notifErrWorker: "The app is still setting up on this phone. Close the app, open it again and tap Allow.",
@@ -218,6 +219,7 @@ export type KKey = keyof typeof en;
 type KDict = Record<KKey, string>;
 
 const hi: KDict = {
+  errDupRef: "यह UPI रेफ नंबर दुकान को पहले ही भेजा जा चुका है। फिर से भुगतान किया है तो नए भुगतान का रेफ नंबर डालें।",
   payMore: "आपका बाकी {due} है। यह {extra} ज़्यादा है: ज़्यादा रकम दुकान अगले बिलों के लिए एडवांस रखेगी।",
   payMoreWaiting: "आपके भेजे {wait} (दुकान की जाँच बाकी) के बाद बाकी {due} है। यह {extra} ज़्यादा है: ज़्यादा रकम एडवांस में रहेगी।",
   notifErrWorker: "ऐप इस फोन पर अभी तैयार हो रहा है। ऐप बंद करके फिर खोलें और Allow दबाएँ।",
@@ -430,6 +432,7 @@ const hi: KDict = {
 };
 
 const mr: KDict = {
+  errDupRef: "हा UPI रेफ नंबर दुकानाला आधीच पाठवला आहे. पुन्हा भरणा केला असेल तर नवीन भरण्याचा रेफ नंबर टाका.",
   payMore: "तुमची बाकी {due} आहे. हे {extra} जास्त आहे: जास्तीची रक्कम दुकान पुढच्या बिलांसाठी ॲडव्हान्स ठेवेल.",
   payMoreWaiting: "तुम्ही पाठवलेल्या {wait} (दुकानाची तपासणी बाकी) नंतर बाकी {due} आहे. हे {extra} जास्त आहे: जास्तीची रक्कम ॲडव्हान्समध्ये राहील.",
   notifErrWorker: "ॲप या फोनवर अजून तयार होत आहे. ॲप बंद करून पुन्हा उघडा आणि Allow दाबा.",

@@ -478,7 +478,11 @@ function BillingPage() {
                 </div>
                 {party && (
                   <div className="mt-2 text-sm text-slate-600">
-                    {t("balance")}: <b className={partyBal > 0 ? "text-orange-700" : ""}>{money(partyBal)}</b>
+                    {partyBal < -0.004 ? (
+                      <>{t("advanceHeld")}: <b className="text-emerald-700">{money(-partyBal)}</b> · {t("advanceUseHint")}</>
+                    ) : (
+                      <>{t("balance")}: <b className={partyBal > 0 ? "text-orange-700" : ""}>{money(partyBal)}</b></>
+                    )}
                     {partyOverdue > 0.5 && <> · <b className="text-orange-700">{t("overdueAmt").replace("{amt}", money(partyOverdue))}</b></>}
                   </div>
                 )}

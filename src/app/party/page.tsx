@@ -5,6 +5,7 @@ import { useScreen } from "@/components/Screen";
 import Link from "next/link";
 import { useState } from "react";
 import { useRouter, useSearchParams } from "next/navigation";
+import { reopenRequestFor } from "@/lib/kisan";
 import { useLiveQuery } from "dexie-react-hooks";
 import { useApp } from "@/components/AppProvider";
 import { PartyForm } from "@/components/PartiesList";
@@ -98,8 +99,8 @@ function PartyView({ party }: { party: Party }) {
         <div className="mb-4 rounded-[14px] border border-slate-200 bg-white p-4">
           <div className="flex items-end justify-between gap-2">
             <div>
-              <div className="text-sm text-slate-500">{t(isFarmer ? "toCollect" : "toPay")}</div>
-              <div className={`text-[30px] font-bold leading-tight ${l.balance > 0 ? "text-slate-900" : "text-emerald-700"}`}>{money(l.balance).replace(/\.00$/, "")}</div>
+              <div className="text-sm text-slate-500">{l.balance < -0.004 ? t("advanceHeld") : t(isFarmer ? "toCollect" : "toPay")}</div>
+              <div className={`text-[30px] font-bold leading-tight ${l.balance > 0 ? "text-slate-900" : "text-emerald-700"}`}>{money(Math.abs(l.balance)).replace(/\.00$/, "")}</div>
             </div>
             {overdueAmt > 0.5 && (
               <div className="text-right">
@@ -127,7 +128,7 @@ function PartyView({ party }: { party: Party }) {
       </div>
 
       <div className="no-print ph-hide mb-4 grid grid-cols-2 gap-3 sm:grid-cols-3">
-        <Card><div className="text-xs uppercase text-slate-500">{t("balance")}</div><div className={`text-2xl font-bold ${l.balance > 0 ? "text-red-700" : "text-emerald-700"}`}>{money(l.balance)}</div></Card>
+        <Card><div className="text-xs uppercase text-slate-500">{l.balance < -0.004 ? t("advanceHeld") : t("balance")}</div><div className={`text-2xl font-bold ${l.balance > 0 ? "text-red-700" : "text-emerald-700"}`}>{money(Math.abs(l.balance))}</div></Card>
         <Card><div className="text-xs uppercase text-slate-500">{t("overdue")}</div><div className="text-2xl font-bold text-amber-700">{money(open.filter((d) => d.dueDate < td).reduce((s, d) => s + d.due, 0))}</div></Card>
         {isFarmer && party.creditLimit > 0 && <Card><div className="text-xs uppercase text-slate-500">{t("creditLimit")}</div><div className="text-2xl font-bold">{money(party.creditLimit)}</div></Card>}
       </div>
@@ -187,7 +188,7 @@ function PartyView({ party }: { party: Party }) {
             </div>
           </div>
           <LedgerTable rows={rows} opening={openingForRange} />
-          <div className="mt-2 text-right text-base font-bold">{t("balance")}: {money(l.balance)}</div>
+          <div className="mt-2 text-right text-base font-bold">{l.balance < -0.004 ? `${t("advanceHeld")}: ${money(-l.balance)}` : `${t("balance")}: ${money(l.balance)}`}</div>
         </div>
       </Card>
 
@@ -201,7 +202,16 @@ function PartyView({ party }: { party: Party }) {
                   <td>{p.mode.toUpperCase()} {p.reference}</td>
                   <td className="text-right">{money(p.amount)}</td>
                   <td className="text-right">
-                    <button className="text-red-600 underline" onClick={async () => { if (!confirm(`${t("delete")}?`)) return; try { await deletePayment(ctx, p); } catch (e) { alert(t((e as Error).message)); } }}>
+                    <button className="text-red-600 underline" onClick={async () => {
+                      const fromApp = (p.note ?? "").includes("kisan:");
+                      if (!confirm(fromApp ? t("kcDeleteKisanQ") : `${t("delete")}?`)) return;
+                      try {
+                        await deletePayment(ctx, p);
+                        if (fromApp) await reopenRequestFor(p.id).catch(() => undefined);
+                      } catch (e) {
+                        alert(t((e as Error).message));
+                      }
+                    }}>
                       {t("delete")}
                     </button>
                   </td>

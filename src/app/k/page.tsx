@@ -2159,6 +2159,7 @@ function Shot({
 function sendError(t: T, e: unknown): string {
   const m = (e as Error)?.message ?? "";
   if (m === "bad_ref") return t("errRef");
+  if (m === "dup_ref") return t("errDupRef");
   if (m === "bad_amount") return t("errAmount");
   if (m === "too_many") return t("errTooMany");
   if (m === "booking_closed") return t("errClosed");

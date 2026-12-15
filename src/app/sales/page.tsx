@@ -39,7 +39,14 @@ function SalesList() {
   const [from, setFrom] = useState(addDays(today(), -7));
   const [to, setTo] = useState(today());
   const [q, setQ] = useState("");
-  const sales = useLiveQuery(() => db.sales.where("date").between(from, to, true, true).reverse().sortBy("date"), [from, to]);
+  // Newest day first; on the same day, the bill made last comes first.
+  const sales = useLiveQuery(
+    async () =>
+      (await db.sales.where("date").between(from, to, true, true).toArray()).sort(
+        (a, b) => b.date.localeCompare(a.date) || (b.createdAt ?? "").localeCompare(a.createdAt ?? "") || b.billNo.localeCompare(a.billNo),
+      ),
+    [from, to],
+  );
   const list = useMemo(() => {
     const s = q.toLowerCase();
     return (sales ?? []).filter((x) => !s || x.billNo.toLowerCase().includes(s) || x.partyName.toLowerCase().includes(s));

@@ -103,6 +103,10 @@ function RequestRow({ r, reload, onShot }: { r: FarmerRequest; reload: () => voi
           ? fill("kcReceivedMoreQ", { amt: money(r.amount), name: r.party_name, ref: r.ref, due: money(due), extra: money(r.amount - due) })
           : fill("kcReceivedQ", { amt: money(r.amount), name: r.party_name, ref: r.ref });
       if (!confirm(q)) return;
+      // The same UPI ref already in the books means the same money came in before.
+      const ref = (r.ref ?? "").replace(/\s/g, "");
+      const same = ref ? await db.payments.filter((p) => !p.deleted && (p.reference ?? "").replace(/\s/g, "") === ref && !(p.note ?? "").includes(requestTag(r.id))).first() : undefined;
+      if (same && !confirm(fill("kcDupRefQ", { ref, amt: money(same.amount), date: fmtDate(same.date) }))) return;
       const id = await addPayment(r.amount, t("kisanApp"));
       await answerRequest(r.id, "received", "", id);
     });

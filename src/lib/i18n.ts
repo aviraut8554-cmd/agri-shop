@@ -3,6 +3,10 @@ import type { Lang } from "./types";
 type Dict = Record<string, string>;
 
 const en: Dict = {
+  advanceHeld: "Advance with the shop",
+  advanceUseHint: "put this bill on udhaar and the advance pays it",
+  kcDupRefQ: "A payment with the same UPI ref {ref} is already in the khata ({amt} on {date}). This may be the same money sent twice. Add it again anyway?",
+  kcDeleteKisanQ: "This payment came from the farmer's Kisan app. Deleting it puts his request back in 'Waiting for you'. Delete?",
   kcReceivedMoreQ: "{name} owes only {due}, but this payment is {amt} (ref {ref}). Check it is not the same money sent twice. If you add it, the extra {extra} becomes advance on the khata. Add it?",
   creditAtBill: "Udhaar at bill time",
   kcShortName: "Name under the icon (up to 12 letters)",
@@ -1135,6 +1139,10 @@ const en: Dict = {
 };
 
 const hi: Dict = {
+  advanceHeld: "दुकान के पास एडवांस",
+  advanceUseHint: "यह बिल उधार में रखें, एडवांस से भर जाएगा",
+  kcDupRefQ: "इसी UPI रेफ {ref} का भुगतान खाते में पहले से है ({date} को {amt})। हो सकता है वही पैसा दो बार भेजा गया हो। फिर भी जोड़ें?",
+  kcDeleteKisanQ: "यह भुगतान किसान ऐप से आया था। हटाने पर उसकी रिक्वेस्ट फिर 'आपके लिए बाकी' में आ जाएगी। हटाएँ?",
   kcReceivedMoreQ: "{name} का बाकी सिर्फ {due} है, पर यह भुगतान {amt} है (रेफ {ref})। देख लें कि वही पैसा दो बार तो नहीं भेजा। जोड़ने पर ज़्यादा {extra} खाते में एडवांस बनेगा। जोड़ें?",
   creditAtBill: "बिल के समय उधार",
   kcShortName: "आइकन के नीचे नाम (12 अक्षर तक)",
@@ -2267,6 +2275,10 @@ const hi: Dict = {
 };
 
 const mr: Dict = {
+  advanceHeld: "दुकानाकडे ॲडव्हान्स",
+  advanceUseHint: "हे बिल उधारीत ठेवा, ॲडव्हान्समधून भरले जाईल",
+  kcDupRefQ: "याच UPI रेफ {ref} चा भरणा खात्यात आधीच आहे ({date} ला {amt}). कदाचित तेच पैसे दोनदा पाठवले असतील. तरीही जोडायचे?",
+  kcDeleteKisanQ: "हा भरणा शेतकरी ॲपमधून आला होता. काढल्यावर त्याची रिक्वेस्ट पुन्हा 'तुमच्यासाठी बाकी' मध्ये येईल. काढायचा?",
   kcReceivedMoreQ: "{name} ची बाकी फक्त {due} आहे, पण हा भरणा {amt} आहे (रेफ {ref}). तेच पैसे दोनदा पाठवले नाहीत ना ते तपासा. जोडल्यास जास्तीचे {extra} खात्यात ॲडव्हान्स होतील. जोडायचे?",
   creditAtBill: "बिलाच्या वेळी उधारी",
   kcShortName: "आयकॉनखालील नाव (12 अक्षरांपर्यंत)",
