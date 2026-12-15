@@ -3,6 +3,12 @@ import type { Lang } from "./types";
 type Dict = Record<string, string>;
 
 const en: Dict = {
+  kcDropPic: "Drop a picture here, or click to upload",
+  kcWhenTapped: "When tapped, open (YouTube, Instagram or a website link)",
+  kcSentByUpi: "{name} sent {amt} by UPI",
+  kcBooked: "{name} booked {item} × {qty}",
+  kcCheckUpi: "check your UPI app",
+  kcAdvSentShort: "Advance {amt} sent",
   kcAgreedOffers: "agreed to offers",
   kcAddPostShort: "+ Add",
   kcUploadLogo: "Upload logo",
@@ -1102,6 +1108,12 @@ const en: Dict = {
 };
 
 const hi: Dict = {
+  kcDropPic: "फोटो यहां छोड़ें, या डालने के लिए क्लिक करें",
+  kcWhenTapped: "दबाने पर खुले (YouTube, Instagram या वेबसाइट लिंक)",
+  kcSentByUpi: "{name} ने UPI से {amt} भेजे",
+  kcBooked: "{name} ने {item} × {qty} बुक किया",
+  kcCheckUpi: "अपना UPI ऐप देखें",
+  kcAdvSentShort: "एडवांस {amt} भेजा",
   kcAgreedOffers: "ने ऑफर के लिए हां कहा",
   kcAddPostShort: "+ जोड़ें",
   kcUploadLogo: "लोगो डालें",
@@ -2201,6 +2213,12 @@ const hi: Dict = {
 };
 
 const mr: Dict = {
+  kcDropPic: "फोटो इथे सोडा, किंवा टाकण्यासाठी क्लिक करा",
+  kcWhenTapped: "दाबल्यावर उघडा (YouTube, Instagram किंवा वेबसाइट लिंक)",
+  kcSentByUpi: "{name} यांनी UPI ने {amt} पाठवले",
+  kcBooked: "{name} यांनी {item} × {qty} बुक केले",
+  kcCheckUpi: "तुमचे UPI ॲप तपासा",
+  kcAdvSentShort: "ॲडव्हान्स {amt} पाठवला",
   kcAgreedOffers: "नी ऑफरसाठी होकार दिला",
   kcAddPostShort: "+ जोडा",
   kcUploadLogo: "लोगो टाका",

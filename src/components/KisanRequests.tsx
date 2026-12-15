@@ -124,22 +124,20 @@ function RequestRow({ r, reload, onShot }: { r: FarmerRequest; reload: () => voi
 
   const isPay = r.kind === "payment";
   return (
-    <div id={`kreq-${r.id}`} className="rounded-xl border border-slate-200 bg-white p-3">
-      <div className="flex flex-wrap items-start gap-x-3 gap-y-1">
-        <span className={`rounded-full px-2 py-0.5 text-xs font-bold uppercase ${isPay ? "bg-emerald-100 text-emerald-800" : "bg-orange-100 text-orange-800"}`}>
-          {isPay ? t("kcPayment") : t("kcBooking")}
-        </span>
-        <span className="text-xs text-slate-500">{fmtDate(r.created_at.slice(0, 10))} {new Date(r.created_at).toLocaleTimeString("en-IN", { hour: "numeric", minute: "2-digit" })}</span>
-        {r.status !== "new" && <span className="rounded-full bg-sky-100 px-2 py-0.5 text-xs font-semibold text-sky-800">{t(r.status === "accepted" ? "kcAccept" : "kcReady")}</span>}
-      </div>
-      <div className="mt-1 font-semibold">
-        {r.party_name} · {isPay ? money(r.amount) : `${r.item} × ${r.qty}`}
-      </div>
-      <div className="text-sm text-slate-600">
+    <div id={`kreq-${r.id}`} className="flex gap-3 rounded-[14px] border border-slate-200 bg-white p-3.5 sm:p-4">
+      <span className="mt-1.5 h-2.5 w-2.5 shrink-0 rounded-full bg-sky-800" />
+      <div className="min-w-0 flex-1">
+      <div className="text-[15px] font-bold leading-snug">
         {isPay
-          ? [fill("kcRefCheck", { ref: r.ref }), r.screenshot ? t("kcShot") : ""].filter(Boolean).join(" · ")
-          : [r.advance > 0 ? fill("kcAdvSent", { amt: money(r.advance), ref: r.ref }) : t("kcNoAdv"), r.note ? `“${r.note}”` : ""].filter(Boolean).join(" · ")}
-        {isPay && r.note ? ` · “${r.note}”` : ""}
+          ? fill("kcSentByUpi", { name: r.party_name, amt: money(r.amount).replace(/\.00$/, "") })
+          : fill("kcBooked", { name: r.party_name, item: r.item, qty: r.qty })}
+        {r.status !== "new" && <span className="ml-2 rounded-full bg-sky-100 px-2 py-0.5 align-middle text-xs font-semibold text-sky-800">{t(r.status === "accepted" ? "kcAccept" : "kcReady")}</span>}
+      </div>
+      <div className="text-[13px] text-slate-500">
+        {isPay
+          ? [`Ref ${r.ref}`, r.screenshot ? t("kcShot") : "", t("kcCheckUpi"), r.note ? `“${r.note}”` : ""].filter(Boolean).join(" · ")
+          : [r.advance > 0 ? fill("kcAdvSentShort", { amt: money(r.advance).replace(/\.00$/, "") }) : t("kcNoAdv"), r.note ? `“${r.note}”` : ""].filter(Boolean).join(" · ")}
+        <span className="ml-1 text-xs text-slate-400">· {fmtDate(r.created_at.slice(0, 10))}</span>
       </div>
       {err && <p className="mt-1 text-sm text-red-600">{err}</p>}
       <div className="mt-2 flex flex-wrap gap-2">
@@ -159,6 +157,7 @@ function RequestRow({ r, reload, onShot }: { r: FarmerRequest; reload: () => voi
         {!isPay && r.status === "accepted" && <Button disabled={busy} onClick={() => step("ready")}>{t("kcReady")}</Button>}
         {!isPay && r.status === "ready" && <Button disabled={busy} onClick={() => step("done")}>{t("kcPickedUp")}</Button>}
         {r.screenshot && <Button variant="secondary" disabled={busy} onClick={onShot}>{t("kcViewShot")}</Button>}
+      </div>
       </div>
     </div>
   );

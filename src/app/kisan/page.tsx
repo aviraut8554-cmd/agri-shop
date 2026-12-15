@@ -284,16 +284,36 @@ function PostEditor({ start, onClose }: { start: Post | "new" | "booking"; onClo
           <Field label={t("kcTitleF")}><Input id="kc-post-title" value={title} maxLength={80} onChange={(e) => setTitle(e.target.value)} /></Field>
           <Field label={t("kcBody")}><Textarea rows={3} value={body} maxLength={500} onChange={(e) => setBody(e.target.value)} /></Field>
           {!booking && (
-            <Field label={t("kcPicture")}>
+            <div>
               <input ref={file} type="file" accept="image/*" className="hidden" onChange={(e) => upload(e.target.files?.[0])} />
-              <div className="flex flex-wrap items-center gap-2">
-                <Button variant="secondary" onClick={() => file.current?.click()}>{t("kcUploadPic")}</Button>
-                {image && <Button variant="ghost" onClick={() => setImage("")}>{t("kcRemovePic")}</Button>}
-              </div>
-              <p className="mt-1 text-xs text-slate-500">{t("kcPictureHint")}</p>
-            </Field>
+              {image ? (
+                <div className="relative overflow-hidden rounded-[14px] border border-slate-200">
+                  {/* eslint-disable-next-line @next/next/no-img-element */}
+                  <img src={image} alt="" className="aspect-[2/1] w-full object-cover" />
+                  <div className="absolute right-2 top-2 flex gap-1">
+                    <Button variant="secondary" onClick={() => file.current?.click()}>{t("kcUploadPic")}</Button>
+                    <Button variant="secondary" onClick={() => setImage("")}>{t("kcRemovePic")}</Button>
+                  </div>
+                </div>
+              ) : (
+                <button
+                  type="button"
+                  id="kc-drop"
+                  onClick={() => file.current?.click()}
+                  onDragOver={(e) => e.preventDefault()}
+                  onDrop={(e) => {
+                    e.preventDefault();
+                    upload(e.dataTransfer.files?.[0]);
+                  }}
+                  className="flex h-44 w-full flex-col items-center justify-center rounded-[14px] border-2 border-dashed border-emerald-300 bg-emerald-50 text-center"
+                >
+                  <span className="text-[15px] font-bold text-emerald-800">{t("kcDropPic")}</span>
+                  <span className="text-xs text-slate-500">{t("kcPictureHint")}</span>
+                </button>
+              )}
+            </div>
           )}
-          <Field label={t("kcLink")}><Input value={link} placeholder="https://youtube.com/…" onChange={(e) => setLink(e.target.value)} /></Field>
+          <Field label={t("kcWhenTapped")}><Input value={link} placeholder="https://youtube.com/…" onChange={(e) => setLink(e.target.value)} /></Field>
           <div className="grid gap-3 sm:grid-cols-2">
             <Field label={t("kcShowFrom")}><Input type="date" value={from} onChange={(e) => setFrom(e.target.value)} /></Field>
             <Field label={booking ? t("kcLastDate") : t("kcShowTill")}><Input type="date" value={till} onChange={(e) => setTill(e.target.value)} /></Field>

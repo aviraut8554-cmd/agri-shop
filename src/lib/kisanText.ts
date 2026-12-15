@@ -3,6 +3,17 @@
 export type KLang = "en" | "hi" | "mr";
 
 const en = {
+  myBills: "My bills",
+  billPdf: "Bill PDF",
+  statementPdf: "Full statement PDF",
+  date: "Date",
+  details: "Details",
+  opensInApp: "opens in its app",
+  bookItem: "Book {item}",
+  bringScreen: "bring this screen to the shop",
+  installTitle2: "Add “My khata” to your home screen",
+  installBody2: "Opens like an app. No Play Store, takes very little space.",
+  remindersWhatsapp: "Reminders still come on WhatsApp as before.",
   myKhata: "My khata",
   bills: "Bills",
   shop: "Shop",
@@ -148,6 +159,17 @@ export type KKey = keyof typeof en;
 type KDict = Record<KKey, string>;
 
 const hi: KDict = {
+  myBills: "मेरे बिल",
+  billPdf: "बिल PDF",
+  statementPdf: "पूरा खाता PDF",
+  date: "तारीख",
+  details: "विवरण",
+  opensInApp: "अपने ऐप में खुलेगा",
+  bookItem: "{item} बुक करें",
+  bringScreen: "यह स्क्रीन दुकान पर दिखाएं",
+  installTitle2: "“मेरा खाता” होम स्क्रीन पर जोड़ें",
+  installBody2: "ऐप की तरह खुलेगा। Play Store नहीं, बहुत कम जगह।",
+  remindersWhatsapp: "याद दिलाने के संदेश पहले की तरह WhatsApp पर आते रहेंगे।",
   myKhata: "मेरा खाता",
   bills: "बिल",
   shop: "दुकान",
@@ -290,6 +312,17 @@ const hi: KDict = {
 };
 
 const mr: KDict = {
+  myBills: "माझी बिले",
+  billPdf: "बिल PDF",
+  statementPdf: "पूर्ण खाते PDF",
+  date: "तारीख",
+  details: "तपशील",
+  opensInApp: "त्याच्या ॲपमध्ये उघडेल",
+  bookItem: "{item} बुक करा",
+  bringScreen: "ही स्क्रीन दुकानात दाखवा",
+  installTitle2: "“माझे खाते” होम स्क्रीनवर जोडा",
+  installBody2: "ॲपसारखे उघडेल. Play Store नाही, खूप कमी जागा.",
+  remindersWhatsapp: "आठवण करून देणारे संदेश आधीसारखे WhatsApp वर येत राहतील.",
   myKhata: "माझे खाते",
   bills: "बिले",
   shop: "दुकान",

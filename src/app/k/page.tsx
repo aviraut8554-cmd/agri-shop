@@ -166,28 +166,41 @@ export default function KisanApp() {
   return (
     <div className="min-h-screen bg-slate-100 text-slate-900" lang={lang}>
       <div className="mx-auto flex min-h-screen max-w-md flex-col bg-slate-50 shadow-sm">
-        <header className="sticky top-0 z-20 flex h-14 items-center gap-3 border-b border-slate-200 bg-white px-4">
-          {data?.shop.app?.logo ? (
-            // eslint-disable-next-line @next/next/no-img-element
-            <img src={data.shop.app.logo} alt="" className="h-9 w-9 shrink-0 rounded-[10px] object-cover ring-1 ring-slate-200" />
-          ) : null}
-          <div className="min-w-0 flex-1">
-            <div className="truncate text-[17px] font-bold leading-tight">{title}</div>
-            <div className="truncate text-xs text-slate-500">
-              {data ? [data.party.name, data.party.village].filter(Boolean).join(" · ") : t("myKhata")}
+        {(state === "ok" || state === "offline") && data && (tab === "bills" || tab === "pay" || tab === "book") ? (
+          <header id="k-inner-head" className="sticky top-0 z-20 flex h-14 items-center gap-2 border-b border-slate-200 bg-white px-2">
+            <button aria-label="Back" onClick={() => setTab("home")} className="flex h-11 w-11 items-center justify-center rounded-full">
+              <Icon name="back" size={22} />
+            </button>
+            <div className="min-w-0 flex-1 truncate text-[17px] font-bold">{tab === "bills" ? t("myBills") : tab === "pay" ? t("payUdhaar") : t("advanceBooking")}</div>
+          </header>
+        ) : (
+          <header className="sticky top-0 z-20 flex h-14 items-center gap-3 border-b border-slate-200 bg-white px-4">
+            {data?.shop.app?.logo ? (
+              // eslint-disable-next-line @next/next/no-img-element
+              <img src={data.shop.app.logo} alt="" className="h-9 w-9 shrink-0 rounded-[10px] object-cover ring-1 ring-slate-200" />
+            ) : null}
+            <div className="min-w-0 flex-1">
+              <div className="truncate text-[17px] font-bold leading-tight">{title}</div>
+              {tab !== "shop" && <div className="truncate text-xs text-slate-500">{data ? [data.party.name, data.party.village].filter(Boolean).join(" · ") : t("myKhata")}</div>}
             </div>
-          </div>
-          <select
-            aria-label="Language"
-            value={lang}
-            onChange={(e) => chooseLang(e.target.value as KLang)}
-            className="rounded-[10px] border border-slate-300 bg-white px-2 py-1.5 text-sm font-semibold text-slate-700 outline-none"
-          >
-            <option value="mr">मराठी</option>
-            <option value="hi">हिंदी</option>
-            <option value="en">English</option>
-          </select>
-        </header>
+            {tab === "shop" && data?.shop.phone ? (
+              <a href={`tel:${data.shop.phone}`} aria-label={t("callShop")} className="flex h-11 w-11 items-center justify-center" style={{ color }}>
+                <Icon name="phone" size={22} />
+              </a>
+            ) : (
+              <select
+                aria-label="Language"
+                value={lang}
+                onChange={(e) => chooseLang(e.target.value as KLang)}
+                className="rounded-[10px] border border-slate-300 bg-white px-2 py-1.5 text-sm font-semibold text-slate-700 outline-none"
+              >
+                <option value="mr">मराठी</option>
+                <option value="hi">हिंदी</option>
+                <option value="en">English</option>
+              </select>
+            )}
+          </header>
+        )}
 
         <main className="flex-1 px-4 pb-28 pt-3">
           {state === "loading" && (
@@ -358,38 +371,23 @@ function Notice({ text, action }: { text: string; action?: React.ReactNode }) {
   );
 }
 
-function Card({
-  children,
-  className = "",
-}: {
-  children: React.ReactNode;
-  className?: string;
-}) {
-  return (
-    <div
-      className={`rounded-2xl bg-white p-4 ring-1 ring-slate-200 ${className}`}
-    >
-      {children}
-    </div>
-  );
+function Card({ children, className = "" }: { children: React.ReactNode; className?: string }) {
+  return <div className={`rounded-[14px] border border-slate-200 bg-white p-4 ${className}`}>{children}</div>;
 }
 
-function Segs<V extends string>({
-  value,
-  onChange,
-  items,
-}: {
-  value: V;
-  onChange: (v: V) => void;
-  items: [V, string][];
-}) {
+/** Whole rupees when there are no paise (₹4,386), as in the design. */
+function rs(n: number): string {
+  return money(n).replace(/\.00$/, "");
+}
+
+function Segs<V extends string>({ value, onChange, items }: { value: V; onChange: (v: V) => void; items: [V, string][] }) {
   return (
-    <div className="mb-3 flex gap-1 rounded-xl bg-slate-100 p-1">
+    <div className="mb-3 flex flex-wrap gap-2">
       {items.map(([v, label]) => (
         <button
           key={v}
           onClick={() => onChange(v)}
-          className={`flex-1 rounded-lg px-2 py-2 text-sm font-semibold ${value === v ? "bg-white shadow-sm" : "text-slate-600"}`}
+          className={`h-9 rounded-full px-3.5 text-sm font-semibold ${value === v ? "bg-emerald-700 text-white" : "border border-slate-300 bg-white text-slate-900"}`}
         >
           {label}
         </button>
@@ -591,9 +589,7 @@ function InstallCard({ t }: { t: T }) {
   const [hidden, setHidden] = useState(true);
   const [help, setHelp] = useState("");
   useEffect(() => {
-    const standalone =
-      window.matchMedia?.("(display-mode: standalone)").matches ||
-      (navigator as unknown as { standalone?: boolean }).standalone;
+    const standalone = window.matchMedia?.("(display-mode: standalone)").matches || (navigator as unknown as { standalone?: boolean }).standalone;
     const later = Number(store("kisanInstallLater") || 0);
     if (standalone || Date.now() - later < 7 * 86400000) return;
     const onEvt = (e: Event) => {
@@ -616,22 +612,22 @@ function InstallCard({ t }: { t: T }) {
     } else setHelp(ios ? t("installIos") : t("installManual"));
   };
   return (
-    <Card className="bg-emerald-50 ring-emerald-200">
-      <div className="font-bold">{t("installTitle")}</div>
-      <p className="text-sm text-slate-700">{t("installBody")}</p>
-      {help && <p className="mt-2 rounded-lg bg-white p-2 text-sm">{help}</p>}
+    <Card>
+      <div className="flex gap-3">
+        <span className="flex h-12 w-12 shrink-0 items-center justify-center rounded-[12px] bg-emerald-700 text-white">
+          <Icon name="leaf" size={24} />
+        </span>
+        <div className="min-w-0">
+          <div className="text-[16px] font-bold leading-snug">{t("installTitle2")}</div>
+          <p className="text-[13px] text-slate-500">{t("installBody2")}</p>
+        </div>
+      </div>
+      {help && <p className="mt-2 rounded-[10px] bg-slate-50 p-2 text-sm">{help}</p>}
       <div className="mt-3 grid grid-cols-2 gap-2">
         <Btn onClick={install}>{t("installBtn")}</Btn>
-        <Btn
-          kind="light"
-          onClick={() => {
-            store("kisanInstallLater", String(Date.now()));
-            setHidden(true);
-          }}
-        >
-          {t("notNow")}
-        </Btn>
+        <Btn kind="light" onClick={() => { store("kisanInstallLater", String(Date.now())); setHidden(true); }}>{t("notNow")}</Btn>
       </div>
+      <p className="mt-2 text-xs text-slate-500">{t("remindersWhatsapp")}</p>
     </Card>
   );
 }
@@ -642,84 +638,71 @@ function Bills({ data, t }: { data: PortalData; t: T }) {
   const k = useKhata(data);
   const [seg, setSeg] = useState<"unpaid" | "all" | "pay">("unpaid");
   const [open, setOpen] = useState<Sale | null>(null);
+  const [pdfSale, setPdfSale] = useState<Sale | null>(null);
+  const [busy, setBusy] = useState("");
   const salesById = new Map(data.sales.map((s) => [s.id, s]));
   const td = todayLocal();
-  const sales = data.sales
-    .filter((s) => s.status === "active")
-    .sort(
-      (a, b) =>
-        b.date.localeCompare(a.date) || b.billNo.localeCompare(a.billNo),
-    );
-  const pays = data.payments
-    .filter((p) => p.direction === "in")
-    .sort((a, b) => b.date.localeCompare(a.date));
+  const sales = data.sales.filter((s) => s.status === "active").sort((a, b) => b.date.localeCompare(a.date) || b.billNo.localeCompare(a.billNo));
+  const pays = data.payments.filter((p) => p.direction === "in").sort((a, b) => b.date.localeCompare(a.date));
+  const tag = (dueDate: string, due: number) => {
+    if (due <= 0.004) return <span className="rounded-full bg-emerald-100 px-2 py-0.5 text-xs font-bold text-emerald-700">{t("paid")}</span>;
+    const days = daysBetween(td, dueDate);
+    if (dueDate < td) return <span className="rounded-full bg-orange-50 px-2 py-0.5 text-xs font-bold text-orange-700">{t("overdueTag")}</span>;
+    if (days <= 30) return <span className="rounded-full bg-amber-50 px-2 py-0.5 text-xs font-bold text-amber-800">{days === 0 ? t("dueToday") : t("dueInDays", { n: days })}</span>;
+    return <span className="rounded-full bg-emerald-100 px-2 py-0.5 text-xs font-bold text-emerald-700">{t("notDueYet")}</span>;
+  };
+  /** Bill or statement as a PDF, made on the phone from an off-screen copy. */
+  const makePdf = async (id: string, name: string) => {
+    setBusy(id);
+    try {
+      await new Promise((r) => setTimeout(r, 80));
+      const el = document.getElementById(id);
+      if (!el) return;
+      const { elementToPdf, shareOrDownload } = await import("@/lib/pdf");
+      const blob = await elementToPdf(el, { widthMm: 148 });
+      await shareOrDownload(blob, name, `${data.shop.name} · ${data.party.name}`);
+    } finally {
+      setBusy("");
+      setPdfSale(null);
+    }
+  };
+  const billPdf = (s: Sale) => {
+    setPdfSale(s);
+    void makePdf("k-bill-pdf", `bill-${s.billNo.replace(/\W+/g, "-")}.pdf`);
+  };
   return (
     <div>
-      <h1 className="mb-3 text-xl font-bold">{t("bills")}</h1>
-      <Segs
-        value={seg}
-        onChange={setSeg}
-        items={[
-          ["unpaid", t("unpaid", { n: k.open.length })],
-          ["all", t("allBills")],
-          ["pay", t("payments")],
-        ]}
-      />
+      <Segs value={seg} onChange={setSeg} items={[["unpaid", t("unpaid", { n: k.open.length })], ["all", t("allBills")], ["pay", t("payments")]]} />
       {seg === "unpaid" &&
         (k.open.length === 0 ? (
           <p className="text-slate-500">{t("noUdhaar")}</p>
         ) : (
-          <div className="flex flex-col gap-2">
+          <div className="flex flex-col gap-2.5">
             {[...k.open].reverse().map((d) => {
               const s = salesById.get(d.docId);
-              const late = d.dueDate < td;
-              const days = daysBetween(td, d.dueDate);
               return (
-                <Card key={d.docId}>
-                  <button
-                    className="w-full text-left"
-                    onClick={() => s && setOpen(s)}
-                  >
+                <Card key={d.docId} className="px-4 py-3.5">
+                  <button className="w-full text-left" onClick={() => s && setOpen(s)}>
                     <div className="flex items-start gap-2">
                       <div className="min-w-0 flex-1">
-                        <div className="font-bold">
-                          {s
-                            ? t("billNo", { no: shortNo(d.no) })
-                            : t("oldBalance")}
-                        </div>
-                        {s && (
-                          <div className="truncate text-sm text-slate-600">
-                            {itemsLine(s)}
-                          </div>
-                        )}
+                        <div className="text-[15px] font-bold">{s ? t("billNo", { no: shortNo(d.no) }) : t("oldBalance")}</div>
+                        {s && <div className="text-[13px] text-slate-600">{itemsLine(s)}</div>}
                         <div className="text-xs text-slate-500">
-                          {fmtDate(d.date)} ·{" "}
-                          {t("dueOn", { date: fmtDate(d.dueDate) })}
-                          {d.paid > 0
-                            ? ` · ${t("paidPart", { amt: money(d.paid) })}`
-                            : ""}
+                          {fmtDate(d.date)} · {t("dueOn", { date: fmtDate(d.dueDate) })}
+                          {d.paid > 0 ? ` · ${t("paidPart", { amt: rs(d.paid) })}` : ""}
                         </div>
                       </div>
-                      <div className="text-right">
-                        <div className="font-extrabold">
-                          {d.paid > 0
-                            ? t("left", { amt: money(d.due) })
-                            : money(d.due)}
-                        </div>
-                        <span
-                          className={`mt-1 inline-block rounded-full px-2 py-0.5 text-xs font-semibold ${late ? "bg-red-100 text-red-800" : days <= 7 ? "bg-amber-100 text-amber-900" : "bg-slate-100 text-slate-700"}`}
-                        >
-                          {late
-                            ? t("overdueTag")
-                            : days === 0
-                              ? t("dueToday")
-                              : days <= 30
-                                ? t("dueInDays", { n: days })
-                                : t("notDueYet")}
-                        </span>
+                      <div className="flex flex-col items-end gap-1">
+                        <div className="text-[17px] font-bold">{d.paid > 0 ? t("left", { amt: rs(d.due) }) : rs(d.due)}</div>
+                        {tag(d.dueDate, d.due)}
                       </div>
                     </div>
                   </button>
+                  {s && (
+                    <button onClick={() => billPdf(s)} disabled={!!busy} className="mt-3 flex h-11 w-full items-center justify-center gap-2 rounded-[10px] border border-slate-300 text-[15px] font-semibold disabled:opacity-50">
+                      <Icon name="receipt" size={18} /> {busy && pdfSale?.id === s.id ? "…" : t("billPdf")}
+                    </button>
+                  )}
                 </Card>
               );
             })}
@@ -729,68 +712,99 @@ function Bills({ data, t }: { data: PortalData; t: T }) {
         (sales.length === 0 ? (
           <p className="text-slate-500">{t("nothingYet")}</p>
         ) : (
-          <Card className="p-0">
+          <div className="flex flex-col gap-2.5">
             {sales.map((s) => {
               const d = k.docs.find((x) => x.docId === s.id);
               return (
-                <button
-                  key={s.id}
-                  onClick={() => setOpen(s)}
-                  className="flex w-full items-center gap-3 border-b border-slate-100 px-4 py-3 text-left last:border-0"
-                >
-                  <div className="min-w-0 flex-1">
-                    <div className="font-semibold">
-                      {t("billNo", { no: shortNo(s.billNo) })}{" "}
-                      <span className="font-normal text-slate-500">
-                        · {fmtDate(s.date)}
-                      </span>
+                <Card key={s.id} className="px-4 py-3.5">
+                  <button onClick={() => setOpen(s)} className="flex w-full items-start gap-2 text-left">
+                    <div className="min-w-0 flex-1">
+                      <div className="text-[15px] font-bold">{t("billNo", { no: shortNo(s.billNo) })}</div>
+                      <div className="text-[13px] text-slate-600">{itemsLine(s)}</div>
+                      <div className="text-xs text-slate-500">{fmtDate(s.date)}</div>
                     </div>
-                    <div className="truncate text-sm text-slate-600">
-                      {itemsLine(s)}
+                    <div className="flex flex-col items-end gap-1">
+                      <div className="text-[17px] font-bold">{rs(s.total)}</div>
+                      {d && d.due > 0.004 ? tag(d.dueDate, d.due) : tag("", 0)}
                     </div>
-                  </div>
-                  <div className="text-right">
-                    <div className="font-bold">{money(s.total)}</div>
-                    <div
-                      className={`text-xs ${d && d.due > 0 ? "text-amber-800" : "text-emerald-700"}`}
-                    >
-                      {d && d.due > 0
-                        ? t("left", { amt: money(d.due) })
-                        : t("paid")}
-                    </div>
-                  </div>
-                </button>
+                  </button>
+                </Card>
               );
             })}
-          </Card>
+          </div>
         ))}
       {seg === "pay" &&
         (pays.length === 0 ? (
           <p className="text-slate-500">{t("nothingYet")}</p>
         ) : (
-          <Card className="p-0">
+          <Card className="py-1">
             {pays.map((p) => (
-              <div
-                key={p.id}
-                className="flex items-center gap-3 border-b border-slate-100 px-4 py-3 last:border-0"
-              >
+              <div key={p.id} className="flex items-center gap-3 border-b border-slate-100 py-2.5 last:border-0">
+                <span className="flex h-[30px] w-[30px] shrink-0 items-center justify-center rounded-full bg-emerald-100 text-[13px] font-bold text-emerald-700">₹</span>
                 <div className="min-w-0 flex-1">
-                  <div className="font-semibold">
-                    {t("payment")} · {p.mode.toUpperCase()}
-                  </div>
-                  <div className="truncate text-xs text-slate-500">
-                    {fmtDate(p.date)}
-                    {p.reference ? ` · ${p.reference}` : ""}
-                  </div>
+                  <div className="text-sm font-semibold">{t("payment")} · {p.mode.toUpperCase()}</div>
+                  <div className="truncate text-xs text-slate-500">{fmtDate(p.date)}{p.reference ? ` · ${p.reference}` : ""}</div>
                 </div>
-                <div className="font-bold text-emerald-700">
-                  {money(p.amount)}
-                </div>
+                <div className="text-[15px] font-bold text-emerald-700">−{rs(p.amount)}</div>
               </div>
             ))}
           </Card>
         ))}
+      <button
+        onClick={() => makePdf("k-statement", `khata-${data.party.name.replace(/\W+/g, "-")}.pdf`)}
+        disabled={!!busy}
+        className="mt-3 flex h-12 w-full items-center justify-center gap-2 rounded-[14px] border-2 border-dashed border-emerald-300 text-[15px] font-bold text-emerald-700 disabled:opacity-50"
+      >
+        <Icon name="receipt" size={18} /> {busy === "k-statement" ? "…" : t("statementPdf")}
+      </button>
       {open && <BillSheet sale={open} t={t} onClose={() => setOpen(null)} />}
+      {/* Off-screen copies used only to make the PDFs. */}
+      <div className="pointer-events-none fixed -left-[2000px] top-0 w-[560px] bg-white text-slate-900" aria-hidden>
+        {pdfSale && <BillPrint id="k-bill-pdf" sale={pdfSale} data={data} t={t} />}
+        {busy === "k-statement" && <StatementPrint id="k-statement" data={data} t={t} />}
+      </div>
+    </div>
+  );
+}
+
+function BillPrint({ id, sale, data, t }: { id: string; sale: Sale; data: PortalData; t: T }) {
+  return (
+    <div id={id} className="bg-white p-5 text-sm">
+      <div className="text-center text-lg font-bold">{data.shop.name}</div>
+      {data.shop.address && <div className="text-center text-xs">{data.shop.address}</div>}
+      <div className="mt-2 flex justify-between border-y border-slate-300 py-1"><span>{t("billDetail")} {sale.billNo}</span><span>{fmtDate(sale.date)}</span></div>
+      <div className="py-1">{data.party.name}{data.party.village ? ` · ${data.party.village}` : ""}</div>
+      <table className="w-full">
+        <thead><tr className="border-b border-slate-300 text-left"><th>{t("item")}</th><th className="text-right">{t("qty")}</th><th className="text-right">{t("rate")}</th><th className="text-right">{t("amount")}</th></tr></thead>
+        <tbody>
+          {sale.items.map((i, n) => (
+            <tr key={n} className="border-b border-slate-100"><td>{i.name}</td><td className="text-right">{i.qty}</td><td className="text-right">{money(i.rate)}</td><td className="text-right">{money(i.amount)}</td></tr>
+          ))}
+        </tbody>
+      </table>
+      <div className="mt-2 flex justify-between text-base font-bold"><span>{t("total")}</span><span>{money(sale.total)}</span></div>
+      {sale.credit > 0 && <div className="flex justify-between"><span>{t("onUdhaar")}</span><span>{money(sale.credit)}</span></div>}
+      <div className="mt-2 text-xs">{t("gstIncl")}</div>
+    </div>
+  );
+}
+
+function StatementPrint({ id, data, t }: { id: string; data: PortalData; t: T }) {
+  const k = useKhata(data);
+  return (
+    <div id={id} className="bg-white p-5 text-sm">
+      <div className="text-center text-lg font-bold">{data.shop.name}</div>
+      <div className="text-center">{t("myKhata")} · {data.party.name}{data.party.village ? ` · ${data.party.village}` : ""}</div>
+      <table className="mt-3 w-full">
+        <thead><tr className="border-b border-slate-300 text-left"><th>{t("date")}</th><th>{t("details")}</th><th className="text-right">+</th><th className="text-right">−</th></tr></thead>
+        <tbody>
+          {k.rows.map((r) => (
+            <tr key={r.id} className="border-b border-slate-100"><td>{fmtDate(r.date)}</td><td>{r.kind === "sale" ? `${t("billDetail")} ${r.ref}` : kindLabel(t, r.kind)}</td><td className="text-right">{r.debit ? money(r.debit) : ""}</td><td className="text-right">{r.credit ? money(r.credit) : ""}</td></tr>
+          ))}
+        </tbody>
+      </table>
+      <div className="mt-2 flex justify-between text-base font-bold"><span>{t("youOwe")}</span><span>{money(k.balance)}</span></div>
+      <div className="mt-1 text-xs">{when(new Date().toISOString())}</div>
     </div>
   );
 }
@@ -886,156 +900,68 @@ function BillSheet({
 
 /* ---------------- Pay ---------------- */
 
-function Pay({
-  data,
-  t,
-  token,
-  offline,
-  onSent,
-}: {
-  data: PortalData;
-  t: T;
-  token: string;
-  offline: boolean;
-  onSent: () => void;
-}) {
+function Pay({ data, t, token, offline, onSent }: { data: PortalData; t: T; token: string; offline: boolean; onSent: () => void }) {
   const k = useKhata(data);
-  const [pick, setPick] = useState<"overdue" | "full" | "other">(
-    k.overdue > 0 ? "overdue" : "full",
-  );
+  const [pick, setPick] = useState<"overdue" | "full" | "other">(k.overdue > 0 ? "overdue" : "full");
   const [other, setOther] = useState("");
-  const amount =
-    pick === "overdue"
-      ? k.overdue
-      : pick === "full"
-        ? Math.max(k.balance, 0)
-        : Math.round(Number(other || 0) * 100) / 100;
+  const amount = pick === "overdue" ? k.overdue : pick === "full" ? Math.max(k.balance, 0) : Math.round(Number(other || 0) * 100) / 100;
   const shop = data.shop;
-  const uri =
-    shop.upiId && amount > 0
-      ? upiUri(shop.upiId, shop.name, amount, `${data.party.name} khata`)
-      : "";
+  const uri = shop.upiId && amount > 0 ? upiUri(shop.upiId, shop.name, amount, `${data.party.name} khata`) : "";
   const [qr, setQr] = useState("");
   useEffect(() => {
     let live = true;
-    if (uri)
-      QRCode.toDataURL(uri, { width: 240, margin: 1 }).then(
-        (d) => live && setQr(d),
-      );
+    if (uri) QRCode.toDataURL(uri, { width: 240, margin: 1 }).then((d) => live && setQr(d));
     return () => {
       live = false;
     };
   }, [uri]);
-  const pending = data.requests.filter(
-    (r) => r.kind === "payment" && r.status === "new",
-  );
+  const pending = data.requests.filter((r) => r.kind === "payment" && r.status === "new");
   return (
     <div className="flex flex-col gap-3">
-      <h1 className="text-xl font-bold">{t("payUdhaar")}</h1>
-      <Card>
-        <div className="mb-2 font-semibold">{t("howMuch")}</div>
-        <div className="flex flex-col gap-2">
-          {k.overdue > 0 && (
-            <Choice
-              on={pick === "overdue"}
-              onClick={() => setPick("overdue")}
-              label={t("overdueAmt")}
-              value={money(k.overdue)}
-            />
+      <div className="text-[15px] text-slate-500">{t("howMuch")}</div>
+      <div className="flex flex-col gap-2.5">
+        {k.overdue > 0 && <Choice on={pick === "overdue"} onClick={() => setPick("overdue")} label={t("overdueAmt")} value={rs(k.overdue)} />}
+        <Choice on={pick === "full"} onClick={() => setPick("full")} label={t("fullBalance")} value={rs(Math.max(k.balance, 0))} />
+        <Choice
+          on={pick === "other"}
+          onClick={() => setPick("other")}
+          label={t("otherAmt")}
+          value={<input inputMode="decimal" value={other} onFocus={() => setPick("other")} onChange={(e) => setOther(e.target.value.replace(/[^\d.]/g, ""))} placeholder="₹" className="w-24 rounded-[8px] border border-slate-300 px-2 py-1 text-right" />}
+        />
+      </div>
+      {shop.upiId ? (
+        <div>
+          <a href={uri || undefined} aria-disabled={!uri} className={!uri ? "pointer-events-none" : ""}>
+            <Btn disabled={!uri}>{t("payWithUpi", { amt: rs(amount) })}</Btn>
+          </a>
+          <p className="mt-1.5 text-center text-xs text-slate-500">{t("payHint")}</p>
+          {qr && (
+            <details className="mt-1 text-center text-sm">
+              <summary className="cursor-pointer text-slate-600">{t("orScan")}</summary>
+              {/* eslint-disable-next-line @next/next/no-img-element */}
+              <img src={qr} alt="UPI QR" className="mx-auto mt-2 h-48 w-48" />
+              <div className="text-xs text-slate-500">{t("upiId")}: {shop.upiId}</div>
+            </details>
           )}
-          <Choice
-            on={pick === "full"}
-            onClick={() => setPick("full")}
-            label={t("fullBalance")}
-            value={money(Math.max(k.balance, 0))}
-          />
-          <Choice
-            on={pick === "other"}
-            onClick={() => setPick("other")}
-            label={t("otherAmt")}
-            value={
-              <input
-                inputMode="decimal"
-                value={other}
-                onFocus={() => setPick("other")}
-                onChange={(e) =>
-                  setOther(e.target.value.replace(/[^\d.]/g, ""))
-                }
-                placeholder="₹"
-                className="w-28 rounded-lg border border-slate-300 px-2 py-1 text-right"
-              />
-            }
-          />
         </div>
-        {shop.upiId ? (
-          <div className="mt-3">
-            <a
-              href={uri || undefined}
-              aria-disabled={!uri}
-              className={!uri ? "pointer-events-none" : ""}
-            >
-              <Btn disabled={!uri}>
-                {t("payWithUpi", { amt: money(amount) })}
-              </Btn>
-            </a>
-            <p className="mt-1 text-center text-xs text-slate-500">
-              {t("payHint")}
-            </p>
-            {qr && (
-              <details className="mt-2 text-center text-sm">
-                <summary className="cursor-pointer text-slate-600">
-                  {t("orScan")}
-                </summary>
-                {/* eslint-disable-next-line @next/next/no-img-element */}
-                <img src={qr} alt="UPI QR" className="mx-auto mt-2 h-48 w-48" />
-                <div className="text-xs text-slate-500">
-                  {t("upiId")}: {shop.upiId}
-                </div>
-              </details>
-            )}
-          </div>
-        ) : (
-          <p className="mt-3 text-sm text-slate-600">{t("payAtShop")}</p>
-        )}
-      </Card>
-      <ProofForm
-        t={t}
-        token={token}
-        offline={offline}
-        amount={amount}
-        onSent={onSent}
-      />
+      ) : (
+        <p className="text-sm text-slate-600">{t("payAtShop")}</p>
+      )}
+      <ProofForm t={t} token={token} offline={offline} amount={amount} onSent={onSent} />
       {pending.length > 0 && (
         <Card>
           <div className="font-semibold">{t("waitConfirm")}</div>
           {pending.map((r) => (
-            <div key={r.id} className="text-sm text-slate-600">
-              {money(r.amount)} · {r.ref} · {fmtDate(r.createdAt.slice(0, 10))}
-            </div>
+            <div key={r.id} className="text-sm text-slate-600">{rs(r.amount)} · {r.ref} · {fmtDate(r.createdAt.slice(0, 10))}</div>
           ))}
         </Card>
       )}
-      <RequestList
-        t={t}
-        list={data.requests
-          .filter((r) => r.kind === "payment" && r.status !== "new")
-          .slice(0, 5)}
-      />
+      <RequestList t={t} list={data.requests.filter((r) => r.kind === "payment" && r.status !== "new").slice(0, 5)} />
     </div>
   );
 }
 
-function Choice({
-  on,
-  onClick,
-  label,
-  value,
-}: {
-  on: boolean;
-  onClick: () => void;
-  label: string;
-  value: React.ReactNode;
-}) {
+function Choice({ on, onClick, label, value }: { on: boolean; onClick: () => void; label: string; value: React.ReactNode }) {
   return (
     <div
       role="radio"
@@ -1043,13 +969,11 @@ function Choice({
       tabIndex={0}
       onClick={onClick}
       onKeyDown={(e) => e.key === "Enter" && onClick()}
-      className={`flex min-h-[50px] cursor-pointer items-center gap-3 rounded-xl px-3 ring-1 ${on ? "bg-emerald-50 ring-2 ring-emerald-600" : "ring-slate-300"}`}
+      className={`flex min-h-[50px] cursor-pointer items-center gap-3 rounded-[14px] px-4 ${on ? "border-2 border-emerald-700 bg-emerald-50" : "border border-slate-300 bg-white"}`}
     >
-      <span
-        className={`h-5 w-5 shrink-0 rounded-full border-2 ${on ? "border-emerald-600 bg-emerald-600 shadow-[inset_0_0_0_3px_white]" : "border-slate-400"}`}
-      />
-      <span className="flex-1">{label}</span>
-      <span className="font-bold">{value}</span>
+      <span className={`h-[22px] w-[22px] shrink-0 rounded-full border-2 ${on ? "border-emerald-700 bg-emerald-700 shadow-[inset_0_0_0_4px_white]" : "border-slate-400"}`} />
+      <span className="flex-1 text-[15px] font-semibold">{label}</span>
+      <span className="text-[16px] font-bold">{value}</span>
     </div>
   );
 }
@@ -1137,45 +1061,22 @@ function sendError(t: T, e: unknown): string {
   return t("errSend");
 }
 
-function ProofForm({
-  t,
-  token,
-  offline,
-  amount,
-  onSent,
-}: {
-  t: T;
-  token: string;
-  offline: boolean;
-  amount: number;
-  onSent: () => void;
-}) {
-  const [paid, setPaid] = useState("");
+function ProofForm({ t, token, offline, amount, onSent }: { t: T; token: string; offline: boolean; amount: number; onSent: () => void }) {
   const [ref, setRef] = useState("");
-  const [note, setNote] = useState("");
   const [shot, setShot] = useState("");
   const [err, setErr] = useState("");
   const [busy, setBusy] = useState(false);
   const [done, setDone] = useState(false);
-  const amt = paid ? Math.round(Number(paid) * 100) / 100 : amount;
   const send = async () => {
-    if (!(amt > 0)) return setErr(t("errAmount"));
+    if (!(amount > 0)) return setErr(t("errAmount"));
     if (!refLooksRight(ref)) return setErr(t("errRef"));
     setBusy(true);
     setErr("");
     try {
-      await submitRequest(token, {
-        kind: "payment",
-        amount: amt,
-        ref: cleanRef(ref),
-        note: note.trim(),
-        screenshot: shot || null,
-      });
+      await submitRequest(token, { kind: "payment", amount, ref: cleanRef(ref), note: "", screenshot: shot || null });
       setDone(true);
       setRef("");
-      setNote("");
       setShot("");
-      setPaid("");
       onSent();
     } catch (e) {
       setErr(sendError(t, e));
@@ -1183,56 +1084,44 @@ function ProofForm({
       setBusy(false);
     }
   };
-  if (done)
-    return (
-      <Card className="bg-emerald-50 ring-emerald-200">
-        <p className="font-semibold text-emerald-900">✓ {t("sentWait")}</p>
-      </Card>
-    );
+  const step = (n: number, on: boolean, doneStep = false) => (
+    <span className={`flex h-[26px] w-[26px] shrink-0 items-center justify-center rounded-full text-[13px] font-bold ${doneStep ? "bg-emerald-100 text-emerald-700" : on ? "bg-amber-50 text-amber-800" : "bg-slate-100 text-slate-500"}`}>
+      {doneStep ? <Icon name="check" size={14} stroke={2.6} /> : n}
+    </span>
+  );
   return (
     <Card>
-      <div className="text-xs font-bold uppercase tracking-wide text-slate-500">
-        {t("afterPay")}
+      <div className="text-[15px] font-bold">{t("afterPay")}</div>
+      <div className="mt-3 flex gap-3">
+        {step(1, !done, done)}
+        <div className="min-w-0 flex-1">
+          <div className="text-[15px] font-semibold">{t("addProof")}</div>
+          <p className="text-xs text-slate-500">{t("proofHint")}</p>
+          {!done && (
+            <div className="mt-2 flex flex-col gap-2">
+              <input
+                id="k-ref"
+                inputMode="text"
+                autoComplete="off"
+                aria-label={t("refNo")}
+                value={ref}
+                onChange={(e) => setRef(e.target.value)}
+                placeholder={t("refNo")}
+                className="h-12 w-full rounded-[10px] border border-slate-300 px-3 text-base tracking-wider"
+              />
+              <Shot t={t} value={shot} onChange={setShot} onError={setErr} />
+              {err && <p className="text-sm text-red-700">{err}</p>}
+              <Btn onClick={send} disabled={busy || offline}>{busy ? t("sending") : t("sendProof")}</Btn>
+            </div>
+          )}
+        </div>
       </div>
-      <div className="mt-1 font-semibold">{t("addProof")}</div>
-      <p className="text-sm text-slate-600">{t("proofHint")}</p>
-      <div className="mt-3 flex flex-col gap-3">
-        <label className="text-sm font-semibold">
-          {t("amountPaid")}
-          <input
-            inputMode="decimal"
-            value={paid}
-            placeholder={amount > 0 ? String(amount) : "₹"}
-            onChange={(e) => setPaid(e.target.value.replace(/[^\d.]/g, ""))}
-            className="mt-1 w-full rounded-xl border border-slate-300 px-3 py-3 text-base font-normal"
-          />
-        </label>
-        <label className="text-sm font-semibold">
-          {t("refNo")}
-          <input
-            id="k-ref"
-            inputMode="text"
-            autoComplete="off"
-            value={ref}
-            onChange={(e) => setRef(e.target.value)}
-            placeholder="6331 0042 1187"
-            className="mt-1 w-full rounded-xl border border-slate-300 px-3 py-3 text-base font-normal tracking-wider"
-          />
-        </label>
-        <Shot t={t} value={shot} onChange={setShot} onError={setErr} />
-        <label className="text-sm font-semibold">
-          {t("note")}
-          <input
-            value={note}
-            maxLength={200}
-            onChange={(e) => setNote(e.target.value)}
-            className="mt-1 w-full rounded-xl border border-slate-300 px-3 py-2 text-base font-normal"
-          />
-        </label>
-        {err && <p className="text-sm text-red-700">{err}</p>}
-        <Btn onClick={send} disabled={busy || offline}>
-          {busy ? t("sending") : t("sendProof")}
-        </Btn>
+      <div className="mt-3 flex gap-3">
+        {step(2, done)}
+        <div className="min-w-0 flex-1">
+          <div className="text-[15px] font-semibold">{t("waitConfirm")}</div>
+          <p className={`text-xs ${done ? "font-semibold text-emerald-700" : "text-slate-500"}`}>{t("sentWait")}</p>
+        </div>
       </div>
     </Card>
   );
@@ -1241,34 +1130,48 @@ function ProofForm({
 function RequestList({ t, list }: { t: T; list: PortalRequest[] }) {
   if (list.length === 0) return null;
   return (
-    <Card className="p-0">
+    <div className="flex flex-col gap-2.5">
       {list.map((r) => (
-        <div
-          key={r.id}
-          className="border-b border-slate-100 px-4 py-3 last:border-0"
-        >
+        <Card key={r.id} className="px-4 py-3.5">
           <div className="flex items-center gap-2">
-            <div className="min-w-0 flex-1 font-semibold">
-              {r.kind === "booking"
-                ? `${r.item} × ${r.qty}`
-                : `${money(r.amount)} · ${r.ref}`}
-            </div>
+            <div className="min-w-0 flex-1 text-[15px] font-bold">{r.kind === "booking" ? `${r.item} × ${r.qty}` : `${rs(r.amount)} · ${r.ref}`}</div>
             <StatusTag t={t} s={r.status} />
           </div>
-          <div className="text-xs text-slate-500">
-            {fmtDate(r.createdAt.slice(0, 10))}
-            {r.kind === "booking" && r.advance > 0
-              ? ` · ${t("advanceAmt", { amt: money(r.advance) })}`
-              : ""}
-          </div>
-          {r.reply && (
-            <div className="mt-1 rounded-lg bg-slate-50 px-2 py-1 text-sm">
-              {t("shopReply", { text: r.reply })}
-            </div>
-          )}
-        </div>
+          {r.kind === "booking" ? <Timeline t={t} r={r} /> : <div className="text-xs text-slate-500">{fmtDate(r.createdAt.slice(0, 10))}</div>}
+          {r.reply && <div className="mt-2 rounded-[10px] bg-slate-50 px-3 py-1.5 text-sm">{t("shopReply", { text: r.reply })}</div>}
+        </Card>
       ))}
-    </Card>
+    </div>
+  );
+}
+
+/** Booking steps. Dates show only where the app knows them: when it was sent, and the latest change. */
+function Timeline({ t, r }: { t: T; r: PortalRequest }) {
+  if (r.status === "rejected") return <div className="mt-1 text-xs text-slate-500">{fmtDate(r.createdAt.slice(0, 10))}</div>;
+  const reached = { new: 0, accepted: 1, ready: 2, done: 3 }[r.status as "new" | "accepted" | "ready" | "done"] ?? 0;
+  const steps: [KKey, string][] = [
+    ["st_new", fmtDate(r.createdAt.slice(0, 10))],
+    ["st_accepted", reached === 1 ? fmtDate(r.updatedAt.slice(0, 10)) : ""],
+    ["st_ready", reached === 2 ? `${fmtDate(r.updatedAt.slice(0, 10))} · ${t("bringScreen")}` : ""],
+  ];
+  return (
+    <div className="mt-2 flex flex-col gap-2">
+      {steps.map(([label, date], n) => {
+        const done = n < reached || reached === 3;
+        const current = n === reached;
+        return (
+          <div key={label} className="flex items-start gap-3">
+            <span className={`mt-0.5 flex h-[24px] w-[24px] shrink-0 items-center justify-center rounded-full text-xs font-bold ${done ? "bg-emerald-700 text-white" : current ? "bg-amber-50 text-amber-800" : "bg-slate-100 text-slate-500"}`}>
+              {done ? <Icon name="check" size={13} stroke={2.8} /> : n + 1}
+            </span>
+            <div>
+              <div className="text-sm font-semibold">{t(label)}</div>
+              {date && <div className="text-xs text-slate-500">{date}</div>}
+            </div>
+          </div>
+        );
+      })}
+    </div>
   );
 }
 
@@ -1292,131 +1195,96 @@ function StatusTag({ t, s }: { t: T; s: string }) {
 
 /* ---------------- Shop ---------------- */
 
-function ShopTab({
-  data,
-  t,
-  onBook,
-}: {
-  data: PortalData;
-  t: T;
-  onBook: (id: string) => void;
-}) {
+function ShopTab({ data, t, onBook }: { data: PortalData; t: T; onBook: (id: string) => void }) {
   const [seg, setSeg] = useState<"updates" | "stock" | "about">("updates");
-  const items: ["updates" | "stock" | "about", string][] = [
-    ["updates", t("updates")],
-  ];
+  const items: ["updates" | "stock" | "about", string][] = [["updates", t("updates")]];
   if (data.stock.length) items.push(["stock", t("stock")]);
   items.push(["about", t("aboutShop")]);
+  const stockCard = (
+    <Card className="py-3">
+      <div className="mb-1 text-[15px] font-bold">{t("stockToday")}</div>
+      {data.stock.map((s) => (
+        <div key={s.id} className="flex items-center gap-3 border-b border-slate-100 py-2 last:border-0">
+          <div className="min-w-0 flex-1 text-[15px]">{s.name}</div>
+          {s.rate != null && s.rate > 0 && <div className="text-sm text-slate-500">{rs(s.rate)}</div>}
+          <span className={`rounded-full px-2 py-0.5 text-xs font-bold ${s.inStock ? "bg-emerald-100 text-emerald-700" : "bg-orange-50 text-orange-700"}`}>{s.inStock ? t("inStock") : t("outStock")}</span>
+        </div>
+      ))}
+    </Card>
+  );
   return (
     <div>
-      <h1 className="mb-3 text-xl font-bold">{t("shop")}</h1>
       <Segs value={seg} onChange={setSeg} items={items} />
-      {seg === "updates" &&
-        (data.posts.length === 0 ? (
-          <p className="text-slate-500">{t("noUpdates")}</p>
-        ) : (
-          <div className="flex flex-col gap-3">
-            {data.posts.map((p) => (
-              <PostCard key={p.id} p={p} t={t} onBook={onBook} />
-            ))}
-          </div>
-        ))}
-      {seg === "stock" && (
-        <Card className="p-0">
-          <div className="border-b border-slate-100 px-4 py-2 text-xs font-bold uppercase tracking-wide text-slate-500">
-            {t("stockToday")}
-          </div>
-          {data.stock.map((s) => (
-            <div
-              key={s.id}
-              className="flex items-center gap-3 border-b border-slate-100 px-4 py-3 last:border-0"
-            >
-              <div className="min-w-0 flex-1 font-semibold">{s.name}</div>
-              {s.rate != null && s.rate > 0 && (
-                <div className="text-sm text-slate-600">{money(s.rate)}</div>
-              )}
-              <span
-                className={`rounded-full px-2 py-0.5 text-xs font-semibold ${s.inStock ? "bg-emerald-100 text-emerald-800" : "bg-slate-100 text-slate-600"}`}
-              >
-                {s.inStock ? t("inStock") : t("outStock")}
-              </span>
-            </div>
-          ))}
-        </Card>
+      {seg === "updates" && (
+        <div className="flex flex-col gap-2.5">
+          {data.posts.length === 0 && <p className="text-slate-500">{t("noUpdates")}</p>}
+          {data.posts.map((p) => <PostCard key={p.id} p={p} t={t} onBook={onBook} />)}
+          {data.stock.length > 0 && stockCard}
+        </div>
       )}
+      {seg === "stock" && stockCard}
       {seg === "about" && <About data={data} t={t} />}
     </div>
   );
 }
 
-function PostCard({
-  p,
-  t,
-  onBook,
-}: {
-  p: Post;
-  t: T;
-  onBook: (id: string) => void;
-}) {
+function PostCard({ p, t, onBook }: { p: Post; t: T; onBook: (id: string) => void }) {
   const thumb = !p.image && p.kind === "video" ? youtubeThumb(p.link) : "";
-  const pic = p.image || thumb;
-  const tone =
-    p.kind === "booking"
-      ? "bg-emerald-100 text-emerald-800"
-      : p.kind === "offer"
-        ? "bg-orange-100 text-orange-800"
-        : p.kind === "video"
-          ? "bg-red-100 text-red-800"
-          : p.kind === "notice"
-            ? "bg-sky-100 text-sky-800"
-            : "bg-violet-100 text-violet-800";
-  return (
-    <Card className="overflow-hidden p-0">
-      {pic && (
-        // eslint-disable-next-line @next/next/no-img-element
-        <img
-          src={pic}
-          alt=""
-          className="aspect-[2/1] w-full bg-slate-100 object-cover"
-          loading="lazy"
-        />
-      )}
-      <div className="p-4">
-        <div className="flex items-center gap-2 text-xs">
-          <span
-            className={`rounded-full px-2 py-0.5 font-bold uppercase ${tone}`}
-          >
-            {t(("k_" + p.kind) as KKey)}
-          </span>
-          <span className="text-slate-500">{ago(t, p.createdAt)}</span>
-          {p.till && (
-            <span className="text-slate-500">
-              · {t("till", { date: fmtDate(p.till) })}
-            </span>
-          )}
+  const look: Record<string, { icon: IconName; circle: string; text: string; label: KKey }> = {
+    booking: { icon: "calendar", circle: "bg-emerald-100 text-emerald-700", text: "text-emerald-700", label: "k_booking" },
+    banner: { icon: "store", circle: "bg-emerald-100 text-emerald-700", text: "text-emerald-700", label: "k_banner" },
+    notice: { icon: "store", circle: "bg-emerald-100 text-emerald-700", text: "text-emerald-700", label: "k_notice" },
+    offer: { icon: "tag", circle: "bg-amber-50 text-amber-800", text: "text-amber-800", label: "k_offer" },
+    video: { icon: "play", circle: "bg-sky-50 text-sky-800", text: "text-sky-800", label: "k_video" },
+  };
+  const l = look[p.kind] ?? look.notice;
+  const head = (
+    <div className="flex items-center justify-between gap-2">
+      <span className={`text-xs font-bold uppercase tracking-wide ${l.text}`}>{t(l.label)}</span>
+      <span className="text-xs text-slate-500">{ago(t, p.createdAt)}</span>
+    </div>
+  );
+  if (p.kind === "video" && p.link) {
+    return (
+      <a href={p.link} target="_blank" rel="noreferrer" className="block rounded-[14px] border border-slate-200 bg-white p-4">
+        {head}
+        <div className="mt-2 flex gap-3">
+          <div className="relative flex h-14 w-24 shrink-0 items-center justify-center overflow-hidden rounded-[10px] bg-slate-800 text-white">
+            {(p.image || thumb) && (
+              // eslint-disable-next-line @next/next/no-img-element
+              <img src={p.image || thumb} alt="" className="absolute inset-0 h-full w-full object-cover opacity-80" onError={(e) => ((e.target as HTMLImageElement).style.display = "none")} />
+            )}
+            <Icon name="play" size={18} className="relative" />
+          </div>
+          <div className="min-w-0">
+            <div className="text-[15px] font-bold leading-snug">{p.title}</div>
+            <div className="text-xs text-slate-500">{/instagram/i.test(p.link) ? "Instagram" : /youtu/i.test(p.link) ? "YouTube" : t("openLink")} · {t("opensInApp")}</div>
+          </div>
         </div>
-        <div className="mt-1 text-lg font-bold">{p.title}</div>
-        {p.body && (
-          <p className="whitespace-pre-line text-sm text-slate-700">{p.body}</p>
-        )}
-        <div className="mt-3 flex gap-2">
-          {p.kind === "booking" && (
-            <Btn onClick={() => onBook(p.id)}>{t("bookNow")}</Btn>
-          )}
-          {p.link && (
-            <a
-              href={p.link}
-              target="_blank"
-              rel="noreferrer"
-              className="flex-1"
-            >
-              <Btn kind={p.kind === "booking" ? "light" : "main"}>
-                {p.kind === "video" ? `▶ ${t("watchVideo")}` : t("openLink")}
-              </Btn>
-            </a>
-          )}
+      </a>
+    );
+  }
+  return (
+    <Card className="px-4 py-3.5">
+      <div className="flex gap-3">
+        <span className={`flex h-9 w-9 shrink-0 items-center justify-center rounded-full ${l.circle}`}><Icon name={l.icon} size={18} /></span>
+        <div className="min-w-0 flex-1">
+          {head}
+          <div className="text-[16px] font-bold leading-snug">{p.title}</div>
+          {p.body && <p className="whitespace-pre-line text-[13px] text-slate-600">{p.body}</p>}
+          {p.till && <p className="text-xs text-slate-500">{t("till", { date: fmtDate(p.till) })}</p>}
         </div>
       </div>
+      {p.image && (
+        // eslint-disable-next-line @next/next/no-img-element
+        <img src={p.image} alt="" className="mt-3 aspect-[2/1] w-full rounded-[10px] bg-slate-100 object-cover" loading="lazy" />
+      )}
+      {p.kind === "booking" && (
+        <div className="mt-3 pl-12"><Btn onClick={() => onBook(p.id)}>{t("bookItem", { item: (p.itemName || p.title).split(" ")[0] })}</Btn></div>
+      )}
+      {p.kind !== "booking" && p.link && (
+        <a href={p.link} target="_blank" rel="noreferrer" className="mt-2 block pl-12 text-sm font-semibold text-emerald-700 underline">{t("openLink")}</a>
+      )}
     </Card>
   );
 }
@@ -1473,58 +1341,17 @@ function Row({ k, v }: { k: string; v: React.ReactNode }) {
 
 /* ---------------- Booking ---------------- */
 
-function Book({
-  data,
-  t,
-  token,
-  offline,
-  postId,
-  setPostId,
-  onSent,
-}: {
-  data: PortalData;
-  t: T;
-  token: string;
-  offline: boolean;
-  postId: string;
-  setPostId: (id: string) => void;
-  onSent: () => void;
-}) {
+function Book({ data, t, token, offline, postId, setPostId, onSent }: { data: PortalData; t: T; token: string; offline: boolean; postId: string; setPostId: (id: string) => void; onSent: () => void }) {
   const open = data.posts.filter((p) => p.kind === "booking");
   const post = open.find((p) => p.id === postId) ?? open[0];
   const mine = data.requests.filter((r) => r.kind === "booking");
   return (
     <div className="flex flex-col gap-3">
-      <h1 className="text-xl font-bold">{t("advanceBooking")}</h1>
-      {open.length > 1 && (
-        <div className="flex flex-wrap gap-2">
-          {open.map((p) => (
-            <button
-              key={p.id}
-              onClick={() => setPostId(p.id)}
-              className={`rounded-full px-3 py-1.5 text-sm font-semibold ring-1 ${p.id === post?.id ? "bg-emerald-700 text-white ring-emerald-700" : "ring-slate-300"}`}
-            >
-              {p.itemName || p.title}
-            </button>
-          ))}
-        </div>
-      )}
-      {post ? (
-        <BookForm
-          key={post.id}
-          post={post}
-          data={data}
-          t={t}
-          token={token}
-          offline={offline}
-          onSent={onSent}
-        />
-      ) : (
-        <p className="text-slate-500">{t("noBookingOpen")}</p>
-      )}
+      {open.length > 1 && <Segs value={post?.id ?? ""} onChange={setPostId} items={open.map((p) => [p.id, p.itemName || p.title] as [string, string])} />}
+      {post ? <BookForm key={post.id} post={post} data={data} t={t} token={token} offline={offline} onSent={onSent} /> : <p className="text-slate-500">{t("noBookingOpen")}</p>}
       {mine.length > 0 && (
         <>
-          <h2 className="mt-2 text-base font-bold">{t("myBookings")}</h2>
+          <h2 className="mt-1 text-base font-bold">{t("myBookings")}</h2>
           <RequestList t={t} list={mine} />
         </>
       )}
@@ -1532,21 +1359,7 @@ function Book({
   );
 }
 
-function BookForm({
-  post,
-  data,
-  t,
-  token,
-  offline,
-  onSent,
-}: {
-  post: Post;
-  data: PortalData;
-  t: T;
-  token: string;
-  offline: boolean;
-  onSent: () => void;
-}) {
+function BookForm({ post, data, t, token, offline, onSent }: { post: Post; data: PortalData; t: T; token: string; offline: boolean; onSent: () => void }) {
   const max = post.maxQty && post.maxQty > 0 ? post.maxQty : 9999;
   const [qty, setQty] = useState(1);
   const [note, setNote] = useState("");
@@ -1559,31 +1372,15 @@ function BookForm({
   const rate = post.rate ?? 0;
   const advance = Math.round((qty * rate * pct) / 100);
   const shop = data.shop;
-  const uri =
-    advance > 0 && shop.upiId
-      ? upiUri(
-          shop.upiId,
-          shop.name,
-          advance,
-          `${data.party.name} booking ${post.itemName || post.title}`,
-        )
-      : "";
+  const uri = advance > 0 && shop.upiId ? upiUri(shop.upiId, shop.name, advance, `${data.party.name} booking ${post.itemName || post.title}`) : "";
+  const online = advance > 0 && !!shop.upiId; // without the shop's UPI the advance is paid at the shop
   const send = async () => {
     if (!(qty > 0) || qty > max) return setErr(t("errQty"));
-    const online = advance > 0 && !!shop.upiId; // without the shop's UPI the advance is paid at the shop
     if (online && !refLooksRight(ref)) return setErr(t("errRef"));
     setBusy(true);
     setErr("");
     try {
-      await submitRequest(token, {
-        kind: "booking",
-        amount: online ? advance : 0,
-        ref: online ? cleanRef(ref) : "",
-        note: note.trim(),
-        screenshot: online ? shot || null : null,
-        postId: post.id,
-        qty,
-      });
+      await submitRequest(token, { kind: "booking", amount: online ? advance : 0, ref: online ? cleanRef(ref) : "", note: note.trim(), screenshot: online ? shot || null : null, postId: post.id, qty });
       setDone(true);
       onSent();
     } catch (e) {
@@ -1594,108 +1391,40 @@ function BookForm({
   };
   if (done)
     return (
-      <Card className="bg-emerald-50 ring-emerald-200">
-        <p className="font-semibold text-emerald-900">✓ {t("bookSent")}</p>
+      <Card className="border-emerald-200 bg-emerald-50">
+        <p className="font-semibold text-emerald-800">✓ {t("bookSent")}</p>
       </Card>
     );
+  const unit = post.unitLabel || "";
   return (
     <Card>
-      <div className="text-xs font-bold uppercase tracking-wide text-emerald-800">
-        {post.till
-          ? t("bookingOpenTill", { date: fmtDate(post.till) })
-          : t("bookingOpen")}
+      <div className="text-xs font-bold uppercase tracking-wide text-emerald-700">{post.till ? t("bookingOpenTill", { date: fmtDate(post.till) }) : t("bookingOpen")}</div>
+      <div className="mt-0.5 text-[18px] font-bold">{post.itemName || post.title}</div>
+      <div className="text-[13px] text-slate-500">
+        {[post.pickupFrom ? t("pickupFrom", { date: fmtDate(post.pickupFrom) }) : "", post.maxQty ? t("upTo", { n: `${post.maxQty} ${unit}`.trim() }) : "", t("finalRate")].filter(Boolean).join(" · ")}
       </div>
-      <div className="mt-1 text-xl font-bold">
-        {post.itemName || post.title}
+      {post.body && <p className="mt-1 whitespace-pre-line text-[13px] text-slate-600">{post.body}</p>}
+      <div className="mt-3 flex items-center justify-between gap-3">
+        <div className="text-[15px] font-semibold">{t("howMany")}{unit ? ` (${unit})` : ""}</div>
+        <div className="flex h-12 items-center overflow-hidden rounded-[12px] border border-slate-300">
+          <button aria-label="−" className="h-12 w-11 bg-slate-100 text-xl" onClick={() => setQty((q) => Math.max(1, q - 1))}>−</button>
+          <input inputMode="numeric" aria-label={t("howMany")} value={qty} onChange={(e) => setQty(Math.max(0, Math.min(max, Number(e.target.value.replace(/\D/g, "")) || 0)))} className="h-12 w-14 text-center text-lg font-bold outline-none" />
+          <button aria-label="+" className="h-12 w-11 bg-slate-100 text-xl" onClick={() => setQty((q) => Math.min(max, q + 1))}>+</button>
+        </div>
       </div>
-      <div className="text-sm text-slate-600">
-        {[
-          post.pickupFrom
-            ? t("pickupFrom", { date: fmtDate(post.pickupFrom) })
-            : "",
-          post.maxQty ? t("upTo", { n: post.maxQty }) : "",
-          t("finalRate"),
-        ]
-          .filter(Boolean)
-          .join(" · ")}
-      </div>
-      {post.body && (
-        <p className="mt-1 whitespace-pre-line text-sm text-slate-700">
-          {post.body}
-        </p>
-      )}
-      <div className="mt-3 text-sm font-semibold">
-        {t("howMany")}
-        {post.unitLabel ? ` (${post.unitLabel})` : ""}
-      </div>
-      <div className="mt-1 flex items-center gap-3">
-        <button
-          aria-label="−"
-          className="h-12 w-12 rounded-xl text-2xl font-bold ring-1 ring-slate-300"
-          onClick={() => setQty((q) => Math.max(1, q - 1))}
-        >
-          −
-        </button>
-        <input
-          inputMode="numeric"
-          value={qty}
-          onChange={(e) =>
-            setQty(
-              Math.max(
-                0,
-                Math.min(max, Number(e.target.value.replace(/\D/g, "")) || 0),
-              ),
-            )
-          }
-          className="h-12 w-20 rounded-xl border border-slate-300 text-center text-xl font-bold"
-        />
-        <button
-          aria-label="+"
-          className="h-12 w-12 rounded-xl text-2xl font-bold ring-1 ring-slate-300"
-          onClick={() => setQty((q) => Math.min(max, q + 1))}
-        >
-          +
-        </button>
-      </div>
-      <label className="mt-3 block text-sm font-semibold">
+      <label className="mt-3 block text-[13px] text-slate-500">
         {t("note")}
-        <input
-          value={note}
-          maxLength={200}
-          onChange={(e) => setNote(e.target.value)}
-          className="mt-1 w-full rounded-xl border border-slate-300 px-3 py-2 text-base font-normal"
-        />
+        <input value={note} maxLength={200} onChange={(e) => setNote(e.target.value)} className="mt-1 h-11 w-full rounded-[10px] border border-slate-300 px-3 text-base text-slate-900" />
       </label>
       {advance > 0 && (
-        <div className="mt-3 rounded-xl bg-orange-50 p-3 ring-1 ring-orange-200">
-          <div className="flex items-center justify-between font-bold">
-            <span>{t("advance", { pct })}</span>
-            <span>{money(advance)}</span>
-          </div>
-          <p className="text-xs text-slate-600">
-            {t("atRate", { rate: money(rate) })}
-          </p>
+        <div className="mt-3 rounded-[12px] bg-slate-50 p-3">
+          <div className="flex items-center justify-between text-[15px] font-bold"><span>{t("advance", { pct })}</span><span>{rs(advance)}</span></div>
+          <p className="text-xs text-slate-500">{t("atRate", { rate: rs(rate) })}</p>
           {uri ? (
             <>
-              <a href={uri} className="mt-2 block">
-                <Btn kind="light">
-                  {t("payWithUpi", { amt: money(advance) })}
-                </Btn>
-              </a>
-              <label className="mt-3 block text-sm font-semibold">
-                {t("refNo")}
-                <input
-                  id="k-book-ref"
-                  value={ref}
-                  autoComplete="off"
-                  onChange={(e) => setRef(e.target.value)}
-                  placeholder="6331 0042 1187"
-                  className="mt-1 w-full rounded-xl border border-slate-300 px-3 py-3 text-base font-normal tracking-wider"
-                />
-              </label>
-              <div className="mt-2">
-                <Shot t={t} value={shot} onChange={setShot} onError={setErr} />
-              </div>
+              <a href={uri} className="mt-2 block"><Btn kind="light">{t("payWithUpi", { amt: rs(advance) })}</Btn></a>
+              <input id="k-book-ref" value={ref} autoComplete="off" aria-label={t("refNo")} onChange={(e) => setRef(e.target.value)} placeholder={t("refNo")} className="mt-2 h-12 w-full rounded-[10px] border border-slate-300 px-3 text-base tracking-wider" />
+              <div className="mt-2"><Shot t={t} value={shot} onChange={setShot} onError={setErr} /></div>
             </>
           ) : (
             <p className="mt-2 text-sm text-slate-600">{t("payAtShop")}</p>
@@ -1703,15 +1432,7 @@ function BookForm({
         </div>
       )}
       {err && <p className="mt-2 text-sm text-red-700">{err}</p>}
-      <div className="mt-3">
-        <Btn onClick={send} disabled={busy || offline}>
-          {busy
-            ? t("sending")
-            : advance > 0 && uri
-              ? t("bookPay", { amt: money(advance) })
-              : t("book")}
-        </Btn>
-      </div>
+      <div className="mt-3"><Btn onClick={send} disabled={busy || offline}>{busy ? t("sending") : advance > 0 && uri ? t("bookPay", { amt: rs(advance) }) : t("book")}</Btn></div>
     </Card>
   );
 }

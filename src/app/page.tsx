@@ -6,7 +6,7 @@ import { useLiveQuery } from "dexie-react-hooks";
 import { useApp } from "@/components/AppProvider";
 import { Button, Card, cx } from "@/components/ui";
 import { GetStarted } from "@/components/StartSetup";
-import { KisanToday } from "@/components/KisanRequests";
+import { KisanRequests, useKisanRequests } from "@/components/KisanRequests";
 import { fmtDate, money } from "@/lib/calc";
 import { db, today } from "@/lib/db";
 import { loadToday } from "@/lib/today";
@@ -25,6 +25,9 @@ export default function Dashboard() {
   const d = useLiveQuery(() => loadToday({ owner, staff, has, canPurchase }), [owner, staff, canPurchase, has]);
   // A shop with no bills yet sees the setup steps instead of "All good".
   const fresh = useLiveQuery(async () => (await db.sales.count()) === 0, []);
+  // What farmers sent from the Kisan app sits at the top of the to-do list (needs internet).
+  const kisan = useKisanRequests();
+  const fromApp = kisan.list?.length ?? 0;
   const fill = (s: string, p: Record<string, string | number>) => s.replace(/\{(\w+)\}/g, (_, k) => (k === "amt" ? money(Number(p[k])) : String(p[k] ?? "")));
   const actions: { href: string; icon: IconName; label: string; show: boolean }[] = [
     { href: "/billing/", icon: "plus", label: t("newBill"), show: true },
@@ -85,11 +88,22 @@ export default function Dashboard() {
           </div>
 
           <GetStarted />
-          <KisanToday />
 
-          {!(fresh && !staff && d.tasks.length === 0) && <h2 className="mb-2 mt-5 text-base font-bold">{t("tdTasks")}</h2>}
+          {!(fresh && !staff && d.tasks.length === 0 && !fromApp) && (
+            <div className="mb-2 mt-5 flex items-center justify-between gap-2">
+              <h2 className="text-base font-bold">{t("tdTasks")}</h2>
+              {fromApp > 0 && <span className="rounded-full bg-emerald-100 px-2.5 py-0.5 text-xs font-bold text-emerald-700">{t("kcFromApp").replace("{n}", String(fromApp))}</span>}
+            </div>
+          )}
+          {fromApp > 0 && kisan.list && (
+            <div id="kisan-today" className="mb-2.5">
+              <KisanRequests list={kisan.list} reload={kisan.reload} />
+            </div>
+          )}
           {fresh && !staff && d.tasks.length === 0 ? null : d.tasks.length === 0 ? (
+            fromApp > 0 ? null : (
             <Card><p className="flex items-center justify-center gap-2 py-4 text-slate-600"><Icon name="check" className="text-emerald-700" /> {t("tdAllGood")}</p></Card>
+            )
           ) : (
             <div className="flex flex-col gap-2">
               {d.tasks.map((task) => (

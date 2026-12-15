@@ -77,6 +77,8 @@ const PATHS: Record<string, ReactNode> = {
     </>
   ),
   chevron: <path d="M6 9l6 6 6-6" />,
+  leaf: <path d="M5 19c0-8 5-13 14-14-1 9-6 14-14 14zM5 19l7-7" />,
+  play: <path d="M8 5v14l11-7z" />,
   printer: (
     <>
       <path d="M6 9V3h12v6" />
