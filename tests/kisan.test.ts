@@ -29,3 +29,17 @@ test("farmer app words exist in all three languages with the same blanks", () =>
   }
   assert.equal(kt("en", "overdue", { amt: "₹5" }), "₹5 overdue");
 });
+
+test("PIN hash made in the shop app matches the server's check", async () => {
+  const { pinHash } = await import("../src/lib/kisan");
+  // Same as SQL: encode(extensions.digest('party-123:4821', 'sha256'), 'hex')
+  assert.equal(await pinHash("party-123", "4821"), "b7faff730f8c544e1fe91e85e73b78a19cd99b031d5cd58dee0c3ba5609a79c6");
+});
+
+test("server copy of the dues maths is the same as the app's", async () => {
+  const fs = await import("node:fs");
+  const app = fs.readFileSync("src/lib/khata.ts", "utf8");
+  const srv = fs.readFileSync("supabase/functions/kisan-push/khata.ts", "utf8");
+  const part = (s: string) => s.slice(s.indexOf("export function openDocsFrom"), s.indexOf("return docs;"));
+  assert.equal(part(srv), part(app), "run: python3 scripts/copy-khata.py, then redeploy kisan-push");
+});

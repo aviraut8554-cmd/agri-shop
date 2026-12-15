@@ -25,7 +25,7 @@ export interface PortalRequest {
 export type RequestStatus = "new" | "received" | "not_received" | "accepted" | "ready" | "done" | "rejected";
 
 export interface PortalData {
-  shop: { name: string; phone: string; address: string; upiId: string; app: KisanAppSettings };
+  shop: { id: string; name: string; phone: string; address: string; upiId: string; app: KisanAppSettings };
   party: Party;
   sales: Sale[];
   payments: Payment[];
@@ -35,17 +35,39 @@ export interface PortalData {
   stock: { id: string; name: string; rate: number | null; inStock: boolean }[];
   requests: PortalRequest[];
 }
-export type PortalResult = { ok: true; data: PortalData } | { ok: false; error: string; shop?: { name: string; phone: string } };
+export type PinReason = "pin_needed" | "pin_wrong" | "pin_locked" | "pin_not_set";
+export interface PinShop {
+  id?: string;
+  name: string;
+  phone: string;
+  logo?: string;
+  color?: string;
+  lang?: string;
+}
+export type PortalResult =
+  | { ok: true; data: PortalData }
+  | { ok: false; error: string; reason?: PinReason; shop?: PinShop; party?: { name: string } };
 
-export async function loadPortal(token: string, installed: boolean): Promise<PortalResult> {
-  const { data, error } = await supa().rpc("farmer_portal", { p_token: token, p_installed: installed });
+export async function loadPortal(token: string, installed: boolean, pin = ""): Promise<PortalResult> {
+  const { data, error } = await supa().rpc("farmer_portal", { p_token: token, p_installed: installed, p_pin: pin || null });
   if (error) throw error;
-  const d = data as PortalData & { error?: string; shop?: { name: string; phone: string } };
-  if (d.error) return { ok: false, error: d.error, shop: d.shop };
+  const d = data as PortalData & { error?: string; reason?: PinReason; shop?: PinShop; party?: { name: string } };
+  if (d.error) return { ok: false, error: d.error, reason: d.reason, shop: d.shop, party: d.party };
   return { ok: true, data: d };
 }
 
-export async function submitRequest(token: string, r: { kind: "payment" | "booking"; amount: number; ref: string; note: string; screenshot: string | null; postId?: string; qty?: number }): Promise<string> {
+/** Public key for phone notifications (the private one stays on the server). */
+export const PUSH_PUBLIC_KEY = "BKfirI8LrW-_uQje5AHSQf68SNkQrSM4q78sY80suUWIHUGdARdasurwIYinvmGgI3JtbJ1U9EQTKlJHQLn-_-A";
+
+/** The farmer turns notifications on (or off) for this phone. */
+export async function farmerPush(token: string, pin: string, sub: PushSubscriptionJSON, on: boolean, lang: string): Promise<void> {
+  const { data, error } = await supa().rpc("farmer_push", { p_token: token, p_pin: pin || null, p_sub: sub, p_on: on, p_lang: lang });
+  if (error) throw error;
+  const d = data as { ok?: boolean; error?: string };
+  if (d.error) throw new Error(d.error);
+}
+
+export async function submitRequest(token: string, pin: string, r: { kind: "payment" | "booking"; amount: number; ref: string; note: string; screenshot: string | null; postId?: string; qty?: number }): Promise<string> {
   const { data, error } = await supa().rpc("farmer_submit", {
     p_token: token,
     p_kind: r.kind,
@@ -55,6 +77,7 @@ export async function submitRequest(token: string, r: { kind: "payment" | "booki
     p_screenshot: r.screenshot,
     p_post_id: r.postId ?? "",
     p_qty: r.qty ?? 0,
+    p_pin: pin || null,
   });
   if (error) throw error;
   const d = data as { id?: string; error?: string };
@@ -165,6 +188,12 @@ export async function requestScreenshot(id: string): Promise<string> {
 }
 
 export async function answerRequest(id: string, status: RequestStatus, reply = "", paymentId = ""): Promise<void> {
+  await saveAnswer(id, status, reply, paymentId);
+  // Tell the farmer on his phone (if he allowed notifications). Never blocks the shop.
+  if (status === "received" || status === "accepted" || status === "ready") void notifyFarmers({ kind: "request", requestId: id }).catch(() => undefined);
+}
+
+async function saveAnswer(id: string, status: RequestStatus, reply: string, paymentId: string): Promise<void> {
   const { data: u } = await supa().auth.getUser();
   const patch: Record<string, string> = { status, updated_at: new Date().toISOString(), updated_by: u.user?.id ?? "" };
   if (reply) patch.reply = reply;
@@ -246,4 +275,96 @@ export async function seenByParty(shopId: string): Promise<Map<string, string>> 
   const { data, error } = await supa().from("farmer_app_seen").select("party_id, last_seen").eq("shop_id", shopId);
   if (error) throw error;
   return new Map((data ?? []).map((r) => [r.party_id as string, r.last_seen as string]));
+}
+
+/* ---------------- Phone notifications (shop side) ---------------- */
+
+let lastShopId = "";
+/** Ask the server to send a notification. The shop is taken from the request or post itself. */
+export async function notifyFarmers(e: { kind: "request"; requestId: string } | { kind: "post"; postId: string; shopId: string }): Promise<number> {
+  if (typeof navigator !== "undefined" && !navigator.onLine) return 0;
+  let shopId = e.kind === "post" ? e.shopId : lastShopId;
+  if (e.kind === "request") {
+    const { data } = await supa().from("farmer_requests").select("shop_id").eq("id", e.requestId).maybeSingle();
+    shopId = (data?.shop_id as string) ?? "";
+  }
+  if (!shopId) return 0;
+  lastShopId = shopId;
+  if (e.kind === "post") await pushSoon(shopId); // the post must be in the cloud first
+  const { data, error } = await supa().functions.invoke("kisan-push", { body: { mode: "event", shopId, ...e } });
+  if (error) throw error;
+  return Number((data as { sent?: number })?.sent ?? 0);
+}
+
+/** How many farmers allowed notifications on at least one phone. */
+export async function pushFarmerCount(shopId: string): Promise<number> {
+  const { data, error } = await supa().from("push_subs").select("party_id").eq("shop_id", shopId);
+  if (error) throw error;
+  return new Set((data ?? []).map((r) => r.party_id as string)).size;
+}
+
+/* ---------------- Farmer PIN ---------------- */
+
+/** Only a hash is kept: sha256 of "<farmer id>:<pin>", checked on the server. */
+export async function pinHash(partyId: string, pin: string): Promise<string> {
+  const buf = await crypto.subtle.digest("SHA-256", new TextEncoder().encode(`${partyId}:${pin}`));
+  return Array.from(new Uint8Array(buf), (b) => b.toString(16).padStart(2, "0")).join("");
+}
+
+/** A new random 4-digit PIN for the farmer; returns it once so the shop can tell him. */
+export async function setFarmerPin(party: Party): Promise<string> {
+  const n = new Uint32Array(1);
+  crypto.getRandomValues(n);
+  let pin = String(n[0] % 10000).padStart(4, "0");
+  if (/^(\d)\1{3}$/.test(pin) || pin === "1234") pin = String((Number(pin) + 1379) % 10000).padStart(4, "0");
+  await db.parties.update(party.id, { portalPin: await pinHash(party.id, pin), updatedAt: nowIso() });
+  await pushSoon(party.shopId);
+  return pin;
+}
+
+/* ---------------- Home-screen icon ---------------- */
+
+/** Square PNG icons (192 and 512) from the shop's logo, or its initials on the shop colour. */
+export async function makeAppIcons(name: string, color: string, logo?: string): Promise<{ s192: string; s512: string }> {
+  let img: HTMLImageElement | null = null;
+  if (logo) {
+    img = await new Promise<HTMLImageElement | null>((res) => {
+      const i = new Image();
+      i.onload = () => res(i);
+      i.onerror = () => res(null);
+      i.src = logo;
+    });
+  }
+  const initials =
+    name
+      .split(/\s+/)
+      .filter(Boolean)
+      .slice(0, 2)
+      .map((w) => w[0]?.toUpperCase() ?? "")
+      .join("") || "K";
+  const draw = (size: number) => {
+    const c = document.createElement("canvas");
+    c.width = c.height = size;
+    const g = c.getContext("2d")!;
+    g.fillStyle = color || "#1f6f43";
+    g.fillRect(0, 0, size, size);
+    if (img) {
+      // Logo centred with a margin, so round or square launcher masks never cut it.
+      const box = size * 0.76;
+      const k = Math.min(box / img.width, box / img.height);
+      const w = img.width * k;
+      const h = img.height * k;
+      g.fillStyle = "#ffffff";
+      g.fillRect(0, 0, size, size);
+      g.drawImage(img, (size - w) / 2, (size - h) / 2, w, h);
+    } else {
+      g.fillStyle = "#ffffff";
+      g.font = `700 ${Math.round(size * (initials.length > 1 ? 0.38 : 0.46))}px "Noto Sans", sans-serif`;
+      g.textAlign = "center";
+      g.textBaseline = "middle";
+      g.fillText(initials, size / 2, size / 2 + size * 0.02);
+    }
+    return c.toDataURL("image/png");
+  };
+  return { s192: draw(192), s512: draw(512) };
 }

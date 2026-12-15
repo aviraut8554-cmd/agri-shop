@@ -1,19 +1,25 @@
 "use client";
 
-// Kisan app: the farmer's own khata with his shop, opened from a private link.
-// No login: the link carries a long secret (after "#", so it never reaches any server log).
-// Data comes from the cloud in one call and is kept on the phone for when there is no internet.
+// Kisan app: the farmer's app from his own shop, opened from a private link.
+// Home is news from the shop (offers, new stock, bookings, videos); his bills and payments
+// live in "My account". Reminders come as phone notifications, not as a tracker on screen.
+// The link carries a long secret (after "#", so it never reaches any server log). The shop
+// can also ask for a 4-digit PIN; it is checked on the server and kept on this phone.
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import QRCode from "qrcode";
 import { daysBetween, fmtDate, money } from "@/lib/calc";
 import { ledgerFrom, openDocsFrom } from "@/lib/khata";
 import {
   cleanRef,
+  farmerPush,
   loadPortal,
+  PUSH_PUBLIC_KEY,
   refLooksRight,
   shrinkImage,
   submitRequest,
   youtubeThumb,
+  type PinReason,
+  type PinShop,
   type PortalData,
   type PortalRequest,
 } from "@/lib/kisan";
@@ -23,10 +29,14 @@ import { upiUri } from "@/lib/ops2";
 import type { Post, Sale } from "@/lib/types";
 
 const TOKEN_KEY = "kisanToken";
+const PIN_KEY = "kisanPin";
 const DATA_KEY = "kisanData";
 const LANG_KEY = "kisanLang";
 
-type Tab = "home" | "bills" | "shop" | "book" | "pay";
+type Tab = "home" | "book" | "account" | "pay" | "shop";
+
+/** Who this phone is, for sending payments and bookings (set by the app once it opens). */
+const AUTH = { token: "", pin: "" };
 
 function todayLocal(): string {
   const d = new Date();
@@ -48,59 +58,84 @@ interface BeforeInstall extends Event {
   prompt: () => Promise<void>;
 }
 
+/** The home-screen name and icon come from the shop (served per shop by the server). */
+function useShopIdentity(shopId: string | undefined, name: string) {
+  useEffect(() => {
+    if (!shopId) return;
+    const link = document.querySelector<HTMLLinkElement>('link[rel="manifest"]');
+    if (link) link.href = `/k/m/${encodeURIComponent(shopId)}`;
+    let apple = document.querySelector<HTMLLinkElement>('link[rel="apple-touch-icon"]');
+    if (!apple) {
+      apple = document.createElement("link");
+      apple.rel = "apple-touch-icon";
+      document.head.appendChild(apple);
+    }
+    apple.href = `/k/i/${encodeURIComponent(shopId)}/192.png`;
+    if (name) {
+      document.title = name;
+      let meta = document.querySelector<HTMLMetaElement>('meta[name="apple-mobile-web-app-title"]');
+      if (!meta) {
+        meta = document.createElement("meta");
+        meta.name = "apple-mobile-web-app-title";
+        document.head.appendChild(meta);
+      }
+      meta.content = name;
+    }
+  }, [shopId, name]);
+}
+
 export default function KisanApp() {
   const [token, setToken] = useState("");
   const [lang, setLang] = useState<KLang>("mr");
   const [data, setData] = useState<PortalData | null>(null);
   const [savedAt, setSavedAt] = useState("");
-  const [state, setState] = useState<
-    "loading" | "ok" | "bad" | "off" | "offline" | "offlineNone"
-  >("loading");
-  const [offShop, setOffShop] = useState<{
-    name: string;
-    phone: string;
-  } | null>(null);
+  const [state, setState] = useState<"loading" | "ok" | "bad" | "off" | "offline" | "offlineNone" | "pin">("loading");
+  const [offShop, setOffShop] = useState<{ name: string; phone: string } | null>(null);
+  const [pinInfo, setPinInfo] = useState<{ reason: PinReason; shop: PinShop; name: string } | null>(null);
   const [tab, setTab] = useState<Tab>("home");
   const [bookPostId, setBookPostId] = useState("");
+  const [notifyOpen, setNotifyOpen] = useState(false);
   const langChosen = useRef(false);
 
-  const t = useCallback(
-    (k: KKey, p?: Record<string, string | number>) => kt(lang, k, p),
-    [lang],
-  );
+  const t = useCallback((k: KKey, p?: Record<string, string | number>) => kt(lang, k, p), [lang]);
 
-  const load = useCallback(async (tok: string) => {
+  const load = useCallback(async (tok: string, pin: string) => {
     if (!tok) {
       setState("bad");
       return;
     }
-    const standalone =
-      typeof window !== "undefined" &&
-      window.matchMedia?.("(display-mode: standalone)").matches;
+    AUTH.token = tok;
+    AUTH.pin = pin;
+    const standalone = typeof window !== "undefined" && window.matchMedia?.("(display-mode: standalone)").matches;
     try {
-      const r = await loadPortal(tok, !!standalone);
+      const r = await loadPortal(tok, !!standalone, pin);
       if (!r.ok) {
-        if (r.error === "off") {
+        if (r.error === "pin" && r.reason) {
+          // A saved PIN that no longer works (the shop set a new one): forget it and the saved copy.
+          if (r.reason !== "pin_needed") store(PIN_KEY, "");
+          store(DATA_KEY, "");
+          setData(null);
+          setPinInfo({ reason: r.reason, shop: r.shop ?? { name: "", phone: "" }, name: r.party?.name ?? "" });
+          if (!langChosen.current && r.shop?.lang && r.shop.lang in KTEXT) setLang(r.shop.lang as KLang);
+          setState("pin");
+        } else if (r.error === "off") {
           setOffShop(r.shop ?? null);
           setState("off");
         } else setState("bad");
         return;
       }
+      if (pin) store(PIN_KEY, pin);
+      setPinInfo(null);
       setData(r.data);
       const at = new Date().toISOString();
       setSavedAt(at);
       store(DATA_KEY, JSON.stringify({ token: tok, at, data: r.data }));
-      if (!langChosen.current && r.data.shop.app?.lang)
-        setLang(r.data.shop.app.lang);
+      if (!langChosen.current && r.data.shop.app?.lang) setLang(r.data.shop.app.lang);
       setState("ok");
     } catch {
       // No internet (or the cloud is down): show what was saved last time.
       try {
-        const saved = JSON.parse(store(DATA_KEY) || "null") as {
-          token: string;
-          at: string;
-          data: PortalData;
-        } | null;
+        const saved = JSON.parse(store(DATA_KEY) || "null") as { token: string; at: string; data: PortalData } | null;
         if (saved && saved.token === tok) {
           setData(saved.data);
           setSavedAt(saved.at);
@@ -117,7 +152,6 @@ export default function KisanApp() {
   useEffect(() => {
     // Take the secret from the link once, keep it on the phone, and clear it from the address bar.
     // (Run just after the first paint: the page is built ahead of time without these values.)
-    // Same offline worker as the shop app: the khata opens without internet and the app can be installed.
     if ("serviceWorker" in navigator && process.env.NODE_ENV === "production") navigator.serviceWorker.register("/sw.js").catch(() => {});
     const id = window.setTimeout(() => start(), 0);
     // A new link opened while the app is already open only changes the part after "#".
@@ -132,8 +166,9 @@ export default function KisanApp() {
       let tok = store(TOKEN_KEY);
       if (fromHash) {
         if (fromHash !== tok) {
-          // A different farmer's link on this phone: never show the old khata.
+          // A different farmer's link on this phone: never show the old account.
           store(DATA_KEY, "");
+          store(PIN_KEY, "");
           setData(null);
           setState("loading");
         }
@@ -147,7 +182,7 @@ export default function KisanApp() {
         setLang(l);
       }
       setToken(tok);
-      void load(tok);
+      void load(tok, store(PIN_KEY));
     }
   }, [load]);
 
@@ -157,62 +192,75 @@ export default function KisanApp() {
     store(LANG_KEY, l);
   };
 
-  const refresh = () => load(token);
+  const refresh = () => load(token, AUTH.pin);
+  const logout = () => {
+    store(PIN_KEY, "");
+    store(DATA_KEY, "");
+    setData(null);
+    setTab("home");
+    void load(token, "");
+  };
 
-  const color = data?.shop.app?.color || "#1f6f43";
-  const title =
-    data?.shop.app?.name || data?.shop.name || offShop?.name || t("myKhata");
+  const color = data?.shop.app?.color || pinInfo?.shop.color || "#1f6f43";
+  const title = data?.shop.app?.name || data?.shop.name || pinInfo?.shop.name || offShop?.name || t("myKhata");
+  const logo = data?.shop.app?.logo || pinInfo?.shop.logo || "";
+  useShopIdentity(data?.shop.id || pinInfo?.shop.id, data?.shop.app?.shortName || title);
+  const live = (state === "ok" || state === "offline") && !!data;
+  const book = (id: string) => {
+    setBookPostId(id);
+    setTab("book");
+  };
+
+  const shopHead = (sub: string) => (
+    <header className="sticky top-0 z-20 flex h-[60px] items-center gap-2.5 border-b border-slate-200 bg-white pl-4 pr-2">
+      <ShopLogo logo={logo} name={title} color={color} />
+      <div className="min-w-0 flex-1 leading-tight">
+        <div className="truncate text-[17px] font-bold">{title}</div>
+        <div className="truncate text-xs text-slate-500">{sub}</div>
+      </div>
+      <button id="k-bell" aria-label={t("notifTitle")} onClick={() => setNotifyOpen(true)} className="flex h-11 w-11 items-center justify-center">
+        <Icon name="bell" size={22} />
+      </button>
+    </header>
+  );
+  const plainHead = (label: string, back?: Tab) => (
+    <header id="k-inner-head" className="sticky top-0 z-20 flex h-14 items-center gap-2 border-b border-slate-200 bg-white px-2">
+      {back ? (
+        <button aria-label="Back" onClick={() => setTab(back)} className="flex h-11 w-11 items-center justify-center rounded-full">
+          <Icon name="back" size={22} />
+        </button>
+      ) : (
+        <span className="w-2" />
+      )}
+      <div className="min-w-0 flex-1 truncate text-[17px] font-bold">{label}</div>
+    </header>
+  );
 
   return (
     <div className="min-h-screen bg-slate-100 text-slate-900" lang={lang}>
       <div className="mx-auto flex min-h-screen max-w-md flex-col bg-slate-50 shadow-sm">
-        {(state === "ok" || state === "offline") && data && (tab === "bills" || tab === "pay" || tab === "book") ? (
-          <header id="k-inner-head" className="sticky top-0 z-20 flex h-14 items-center gap-2 border-b border-slate-200 bg-white px-2">
-            <button aria-label="Back" onClick={() => setTab("home")} className="flex h-11 w-11 items-center justify-center rounded-full">
-              <Icon name="back" size={22} />
-            </button>
-            <div className="min-w-0 flex-1 truncate text-[17px] font-bold">{tab === "bills" ? t("myBills") : tab === "pay" ? t("payUdhaar") : t("advanceBooking")}</div>
-          </header>
-        ) : (
-          <header className="sticky top-0 z-20 flex h-14 items-center gap-3 border-b border-slate-200 bg-white px-4">
-            {data?.shop.app?.logo ? (
-              // eslint-disable-next-line @next/next/no-img-element
-              <img src={data.shop.app.logo} alt="" className="h-9 w-9 shrink-0 rounded-[10px] object-cover ring-1 ring-slate-200" />
-            ) : null}
-            <div className="min-w-0 flex-1">
-              <div className="truncate text-[17px] font-bold leading-tight">{title}</div>
-              {tab !== "shop" && <div className="truncate text-xs text-slate-500">{data ? [data.party.name, data.party.village].filter(Boolean).join(" · ") : t("myKhata")}</div>}
-            </div>
-            {tab === "shop" && data?.shop.phone ? (
-              <a href={`tel:${data.shop.phone}`} aria-label={t("callShop")} className="flex h-11 w-11 items-center justify-center" style={{ color }}>
-                <Icon name="phone" size={22} />
-              </a>
-            ) : (
-              <select
-                aria-label="Language"
-                value={lang}
-                onChange={(e) => chooseLang(e.target.value as KLang)}
-                className="rounded-[10px] border border-slate-300 bg-white px-2 py-1.5 text-sm font-semibold text-slate-700 outline-none"
-              >
-                <option value="mr">मराठी</option>
-                <option value="hi">हिंदी</option>
-                <option value="en">English</option>
-              </select>
+        {live
+          ? tab === "home"
+            ? shopHead(t("hello", { name: (data!.party.name || "").split(" ")[0] }))
+            : tab === "shop"
+              ? shopHead(t("shopDetails"))
+              : tab === "pay"
+                ? plainHead(t("payUdhaar"), "account")
+                : plainHead(tab === "book" ? t("tabBooking") : t("tabAccount"))
+          : state !== "pin" && (
+              <header className="sticky top-0 z-20 flex h-14 items-center gap-3 border-b border-slate-200 bg-white px-4">
+                <div className="min-w-0 flex-1 truncate text-[17px] font-bold">{title}</div>
+                <LangSelect lang={lang} onChange={chooseLang} />
+              </header>
             )}
-          </header>
-        )}
 
-        <main className="flex-1 px-4 pb-28 pt-3">
-          {state === "loading" && (
-            <p className="mt-16 text-center text-slate-500">{t("loading")}</p>
-          )}
+        <main className={`flex-1 px-4 pt-3 ${live ? "pb-28" : "pb-8"}`}>
+          {state === "loading" && <p className="mt-16 text-center text-slate-500">{t("loading")}</p>}
           {state === "bad" && <Notice text={t("linkBad")} />}
-          {state === "offlineNone" && (
-            <Notice
-              text={t("noInternetNone")}
-              action={<Btn onClick={refresh}>{t("refresh")}</Btn>}
-            />
+          {state === "pin" && pinInfo && (
+            <PinScreen info={pinInfo} t={t} lang={lang} onLang={chooseLang} color={color} title={title} logo={logo} onPin={(p) => load(token, p)} />
           )}
+          {state === "offlineNone" && <Notice text={t("noInternetNone")} action={<Btn onClick={refresh}>{t("refresh")}</Btn>} />}
           {state === "off" && (
             <Notice
               text={t("appOff")}
@@ -227,61 +275,21 @@ export default function KisanApp() {
               }
             />
           )}
-          {(state === "ok" || state === "offline") && data && (
+          {live && (
             <>
               {state === "offline" && (
                 <div className="mb-3 flex items-center gap-2 rounded-xl bg-amber-50 p-3 text-sm text-amber-900 ring-1 ring-amber-200">
-                  <span className="flex-1">
-                    {t("noInternet", { time: when(savedAt) })}
-                  </span>
+                  <span className="flex-1">{t("noInternet", { time: when(savedAt) })}</span>
                   <button className="font-semibold underline" onClick={refresh}>
                     {t("refresh")}
                   </button>
                 </div>
               )}
-              {tab === "home" && (
-                <Home
-                  data={data}
-                  t={t}
-                  go={setTab}
-                  offline={state === "offline"}
-                  onBook={(id) => {
-                    setBookPostId(id);
-                    setTab("book");
-                  }}
-                />
-              )}
-              {tab === "bills" && <Bills data={data} t={t} />}
-              {tab === "pay" && (
-                <Pay
-                  data={data}
-                  t={t}
-                  token={token}
-                  offline={state === "offline"}
-                  onSent={refresh}
-                />
-              )}
-              {tab === "shop" && (
-                <ShopTab
-                  data={data}
-                  t={t}
-                  onBook={(id) => {
-                    setBookPostId(id);
-                    setTab("book");
-                  }}
-                />
-              )}
-              {tab === "book" && (
-                <Book
-                  data={data}
-                  t={t}
-                  token={token}
-                  offline={state === "offline"}
-                  postId={bookPostId}
-                  setPostId={setBookPostId}
-                  onSent={refresh}
-                />
-              )}
+              {tab === "home" && <Home data={data!} t={t} onBook={book} title={title} lang={lang} />}
+              {tab === "account" && <Account data={data!} t={t} go={setTab} offline={state === "offline"} />}
+              {tab === "pay" && <Pay data={data!} t={t} offline={state === "offline"} onSent={refresh} />}
+              {tab === "shop" && <ShopTab data={data!} t={t} lang={lang} onLang={chooseLang} onNotify={() => setNotifyOpen(true)} onLogout={AUTH.pin ? logout : undefined} />}
+              {tab === "book" && <Book data={data!} t={t} offline={state === "offline"} postId={bookPostId} setPostId={setBookPostId} onSent={refresh} />}
               {state === "ok" && (
                 <p className="mt-6 text-center text-xs text-slate-400">
                   {t("updatedAt", { time: when(savedAt) })} ·{" "}
@@ -290,29 +298,27 @@ export default function KisanApp() {
                   </button>
                 </p>
               )}
-              <p className="mt-1 text-center text-xs text-slate-400">
-                {t("privateLink")}
-              </p>
             </>
           )}
         </main>
 
-        {(state === "ok" || state === "offline") && data && (
+        {live && (
           <nav className="fixed bottom-0 left-1/2 z-20 grid w-full max-w-md -translate-x-1/2 grid-cols-4 border-t border-slate-200 bg-white pb-[env(safe-area-inset-bottom)]">
             {(
               [
-                ["home", "home", t("myKhata")],
-                ["bills", "receipt", t("bills")],
-                ["shop", "store", t("shop")],
-                ["book", "calendar", t("booking")],
+                ["home", "home", t("tabHome")],
+                ["book", "calendar", t("tabBooking")],
+                ["account", "receipt", t("tabAccount")],
+                ["shop", "store", t("tabShop")],
               ] as [Tab, IconName, string][]
             ).map(([id, icon, label]) => {
-              const on = tab === id || (id === "home" && tab === "pay");
+              const on = tab === id || (id === "account" && tab === "pay");
               return (
                 <button
                   key={id}
+                  id={`k-tab-${id}`}
                   onClick={() => setTab(id)}
-                  className={`flex flex-col items-center gap-1 pb-2 pt-2.5 text-xs font-semibold ${on ? "" : "text-slate-600"}`}
+                  className={`flex min-h-[60px] flex-col items-center justify-center gap-1 text-xs font-semibold ${on ? "" : "text-slate-600"}`}
                   style={on ? { color } : undefined}
                 >
                   <Icon name={icon} size={22} />
@@ -322,6 +328,7 @@ export default function KisanApp() {
             })}
           </nav>
         )}
+        {notifyOpen && live && <NotifySheet t={t} lang={lang} onClose={() => setNotifyOpen(false)} />}
       </div>
     </div>
   );
@@ -380,6 +387,43 @@ function rs(n: number): string {
   return money(n).replace(/\.00$/, "");
 }
 
+function initials(name: string): string {
+  return (
+    name
+      .split(/\s+/)
+      .filter(Boolean)
+      .slice(0, 2)
+      .map((w) => w[0]?.toUpperCase() ?? "")
+      .join("") || "K"
+  );
+}
+
+function ShopLogo({ logo, name, color, size = 36 }: { logo: string; name: string; color: string; size?: number }) {
+  if (logo)
+    // eslint-disable-next-line @next/next/no-img-element
+    return <img src={logo} alt="" style={{ width: size, height: size }} className="shrink-0 rounded-[10px] object-cover ring-1 ring-slate-200" />;
+  return (
+    <span style={{ width: size, height: size, background: color, fontSize: Math.round(size * 0.38) }} className="flex shrink-0 items-center justify-center rounded-[10px] font-bold text-white">
+      {initials(name)}
+    </span>
+  );
+}
+
+function LangSelect({ lang, onChange }: { lang: KLang; onChange: (l: KLang) => void }) {
+  return (
+    <select
+      aria-label="Language"
+      value={lang}
+      onChange={(e) => onChange(e.target.value as KLang)}
+      className="rounded-[10px] border border-slate-300 bg-white px-2 py-1.5 text-sm font-semibold text-slate-700 outline-none"
+    >
+      <option value="mr">मराठी</option>
+      <option value="hi">हिंदी</option>
+      <option value="en">English</option>
+    </select>
+  );
+}
+
 function Segs<V extends string>({ value, onChange, items }: { value: V; onChange: (v: V) => void; items: [V, string][] }) {
   return (
     <div className="mb-3 flex flex-wrap gap-2">
@@ -396,54 +440,301 @@ function Segs<V extends string>({ value, onChange, items }: { value: V; onChange
   );
 }
 
+/* ---------------- PIN ---------------- */
+
+function PinScreen({
+  info,
+  t,
+  lang,
+  onLang,
+  color,
+  title,
+  logo,
+  onPin,
+}: {
+  info: { reason: PinReason; shop: PinShop; name: string };
+  t: T;
+  lang: KLang;
+  onLang: (l: KLang) => void;
+  color: string;
+  title: string;
+  logo: string;
+  onPin: (pin: string) => Promise<void>;
+}) {
+  const [pin, setPin] = useState("");
+  const [busy, setBusy] = useState(false);
+  const input = useRef<HTMLInputElement>(null);
+  const blocked = info.reason === "pin_locked" || info.reason === "pin_not_set";
+  const msg = info.reason === "pin_wrong" ? t("pinWrong") : info.reason === "pin_locked" ? t("pinLocked") : info.reason === "pin_not_set" ? t("pinNotSet") : t("pinEnter");
+  const go = async () => {
+    if (!/^\d{4}$/.test(pin)) return;
+    setBusy(true);
+    try {
+      await onPin(pin);
+    } finally {
+      setBusy(false);
+      setPin("");
+    }
+  };
+  return (
+    <div className="flex flex-col items-center pt-6 text-center">
+      <ShopLogo logo={logo} name={title} color={color} size={72} />
+      <div className="mt-3 text-[21px] font-bold">{title}</div>
+      <div className="text-sm text-slate-500">{info.name ? t("hello", { name: info.name }) : ""}</div>
+      <p id="k-pin-msg" className={`mt-4 text-[15px] ${info.reason === "pin_wrong" || blocked ? "font-semibold text-red-700" : "text-slate-600"}`}>
+        {msg}
+      </p>
+      {!blocked && (
+        <>
+          <label className="relative mt-4 block w-full" onClick={() => input.current?.focus()}>
+            <span className="sr-only">{t("pinTitle")}</span>
+            <input
+              ref={input}
+              id="k-pin"
+              inputMode="numeric"
+              autoComplete="one-time-code"
+              maxLength={4}
+              value={pin}
+              autoFocus
+              onChange={(e) => setPin(e.target.value.replace(/\D/g, "").slice(0, 4))}
+              onKeyDown={(e) => e.key === "Enter" && go()}
+              className="absolute inset-0 h-full w-full opacity-0"
+            />
+            <span className="grid grid-cols-4 gap-2.5" aria-hidden>
+              {[0, 1, 2, 3].map((i) => (
+                <span
+                  key={i}
+                  className={`flex h-14 items-center justify-center rounded-[12px] bg-white text-2xl font-bold ${i === pin.length ? "border-2" : "border border-slate-300"}`}
+                  style={i === pin.length ? { borderColor: color } : undefined}
+                >
+                  {i < pin.length ? "•" : ""}
+                </span>
+              ))}
+            </span>
+          </label>
+          <div className="mt-4 w-full">
+            <Btn onClick={go} disabled={busy || pin.length !== 4}>
+              <span className="inline-flex items-center gap-2">
+                <Icon name="lock" size={18} />
+                {busy ? "…" : t("pinLogin")}
+              </span>
+            </Btn>
+          </div>
+        </>
+      )}
+      <p className="mt-4 text-[13px] text-slate-500">{t("pinForgot")}</p>
+      {info.shop.phone && (
+        <a href={`tel:${info.shop.phone}`} className="mt-3 w-full">
+          <Btn kind="light">
+            <span className="inline-flex items-center gap-2">
+              <Icon name="phone" size={18} />
+              {t("callShop")}
+            </span>
+          </Btn>
+        </a>
+      )}
+      <div className="mt-5">
+        <LangSelect lang={lang} onChange={onLang} />
+      </div>
+    </div>
+  );
+}
+
+/* ---------------- Notifications ---------------- */
+
+function b64ToBytes(b64: string): Uint8Array<ArrayBuffer> {
+  const pad = "=".repeat((4 - (b64.length % 4)) % 4);
+  const raw = atob((b64 + pad).replace(/-/g, "+").replace(/_/g, "/"));
+  const out = new Uint8Array(new ArrayBuffer(raw.length));
+  for (let i = 0; i < raw.length; i++) out[i] = raw.charCodeAt(i);
+  return out;
+}
+
+type PushState = "checking" | "unsupported" | "ios" | "blocked" | "off" | "on";
+
+function usePush(lang: KLang) {
+  const [state, setState] = useState<PushState>("checking");
+  const [busy, setBusy] = useState(false);
+  const [err, setErr] = useState(false);
+  useEffect(() => {
+    let live = true;
+    (async () => {
+      const ios = /iphone|ipad|ipod/i.test(navigator.userAgent);
+      const standalone = window.matchMedia?.("(display-mode: standalone)").matches || (navigator as unknown as { standalone?: boolean }).standalone;
+      if (!("serviceWorker" in navigator) || !("PushManager" in window) || !("Notification" in window)) {
+        if (live) setState(ios && !standalone ? "ios" : "unsupported");
+        return;
+      }
+      if (Notification.permission === "denied") {
+        if (live) setState("blocked");
+        return;
+      }
+      const reg = await navigator.serviceWorker.getRegistration();
+      const sub = await reg?.pushManager.getSubscription();
+      if (live) setState(sub && Notification.permission === "granted" ? "on" : "off");
+    })().catch(() => live && setState("unsupported"));
+    return () => {
+      live = false;
+    };
+  }, []);
+  // Keep the server's language for this phone in step with the app's.
+  useEffect(() => {
+    if (state !== "on") return;
+    navigator.serviceWorker
+      .getRegistration()
+      .then((reg) => reg?.pushManager.getSubscription())
+      .then((sub) => sub && farmerPush(AUTH.token, AUTH.pin, sub.toJSON(), true, lang))
+      .catch(() => undefined);
+  }, [state, lang]);
+  const enable = async () => {
+    setBusy(true);
+    setErr(false);
+    try {
+      const perm = await Notification.requestPermission();
+      if (perm !== "granted") {
+        setState(perm === "denied" ? "blocked" : "off");
+        return;
+      }
+      const reg = await Promise.race([
+        navigator.serviceWorker.ready,
+        new Promise<never>((_, rej) => setTimeout(() => rej(new Error("no worker")), 8000)),
+      ]);
+      const sub = (await reg.pushManager.getSubscription()) ?? (await reg.pushManager.subscribe({ userVisibleOnly: true, applicationServerKey: b64ToBytes(PUSH_PUBLIC_KEY) }));
+      await farmerPush(AUTH.token, AUTH.pin, sub.toJSON(), true, lang);
+      setState("on");
+    } catch {
+      setErr(true);
+    } finally {
+      setBusy(false);
+    }
+  };
+  const disable = async () => {
+    setBusy(true);
+    try {
+      const reg = await navigator.serviceWorker.getRegistration();
+      const sub = await reg?.pushManager.getSubscription();
+      if (sub) {
+        await farmerPush(AUTH.token, AUTH.pin, sub.toJSON(), false, lang).catch(() => undefined);
+        await sub.unsubscribe();
+      }
+      setState("off");
+    } finally {
+      setBusy(false);
+    }
+  };
+  return { state, busy, err, enable, disable };
+}
+
+function NotifySheet({ t, lang, onClose }: { t: T; lang: KLang; onClose: () => void }) {
+  const p = usePush(lang);
+  return (
+    <div className="fixed inset-0 z-40 flex items-end justify-center bg-black/40" onClick={onClose}>
+      <div id="k-notify" className="w-full max-w-md rounded-t-2xl bg-white p-5 pb-[max(20px,env(safe-area-inset-bottom))]" onClick={(e) => e.stopPropagation()}>
+        <div className="flex items-center justify-between">
+          <h2 className="text-lg font-bold">{t("notifTitle")}</h2>
+          <button onClick={onClose} className="rounded-lg px-3 py-1 text-sm font-semibold ring-1 ring-slate-300">
+            {t("close")}
+          </button>
+        </div>
+        <p className="mt-2 text-sm text-slate-600">{t("notifBody")}</p>
+        <div className="mt-4">
+          <PushControl p={p} t={t} />
+        </div>
+      </div>
+    </div>
+  );
+}
+
+function PushControl({ p, t }: { p: ReturnType<typeof usePush>; t: T }) {
+  if (p.state === "checking") return null;
+  if (p.state === "unsupported") return <p className="text-sm text-slate-600">{t("notifNoSupport")}</p>;
+  if (p.state === "ios") return <p className="text-sm text-slate-600">{t("notifIosInstall")}</p>;
+  if (p.state === "blocked") return <p className="text-sm text-slate-600">{t("notifBlocked")}</p>;
+  if (p.state === "on")
+    return (
+      <div className="flex items-center gap-3">
+        <span className="flex h-9 w-9 items-center justify-center rounded-full bg-emerald-100 text-emerald-700">
+          <Icon name="check" size={18} stroke={2.6} />
+        </span>
+        <span className="flex-1 text-[15px] font-semibold">{t("notifOn")}</span>
+        <button onClick={p.disable} disabled={p.busy} className="rounded-[10px] px-3 py-2 text-sm font-semibold ring-1 ring-slate-300">
+          {t("notifOffBtn")}
+        </button>
+      </div>
+    );
+  return (
+    <div>
+      <Btn onClick={p.enable} disabled={p.busy}>
+        <span className="inline-flex items-center gap-2">
+          <Icon name="bell" size={18} />
+          {p.busy ? "…" : t("notifAllow")}
+        </span>
+      </Btn>
+      {p.err && <p className="mt-2 text-sm text-red-700">{t("notifErr")}</p>}
+    </div>
+  );
+}
+
+/** A small card on Home asking once for notifications; hidden for a month after "Not now". */
+function NotifyCard({ t, lang }: { t: T; lang: KLang }) {
+  const p = usePush(lang);
+  const [later, setLater] = useState(true);
+  useEffect(() => {
+    const id = window.setTimeout(() => setLater(Date.now() - Number(store("kisanNotifyLater") || 0) < 30 * 86400000), 0);
+    return () => window.clearTimeout(id);
+  }, []);
+  if (later || p.state !== "off") return null;
+  return (
+    <Card>
+      <div className="flex gap-3">
+        <span className="flex h-10 w-10 shrink-0 items-center justify-center rounded-full bg-emerald-100 text-emerald-700">
+          <Icon name="bell" size={20} />
+        </span>
+        <div className="min-w-0">
+          <div className="text-[15px] font-bold">{t("notifCardTitle")}</div>
+          <p className="text-[13px] text-slate-500">{t("notifCardBody")}</p>
+        </div>
+      </div>
+      {p.err && <p className="mt-2 text-sm text-red-700">{t("notifErr")}</p>}
+      <div className="mt-3 grid grid-cols-2 gap-2">
+        <Btn onClick={p.enable} disabled={p.busy}>
+          {p.busy ? "…" : t("notifAllowShort")}
+        </Btn>
+        <Btn
+          kind="light"
+          onClick={() => {
+            store("kisanNotifyLater", String(Date.now()));
+            setLater(true);
+          }}
+        >
+          {t("notNow")}
+        </Btn>
+      </div>
+    </Card>
+  );
+}
+
 /* ---------------- Khata maths (same as the shop's) ---------------- */
 
 function useKhata(data: PortalData) {
   return useMemo(() => {
     const party = data.party;
-    const d = {
-      payments: data.payments,
-      sales: data.sales,
-      purchases: [],
-      returns: data.returns,
-      adjustments: data.adjustments,
-    };
+    const d = { payments: data.payments, sales: data.sales, purchases: [], returns: data.returns, adjustments: data.adjustments };
     const { rows, balance } = ledgerFrom(party, d);
     const docs = openDocsFrom(party, d);
     const td = todayLocal();
     const open = docs.filter((x) => x.due > 0.004);
-    const overdue = open
-      .filter((x) => x.dueDate < td)
-      .reduce((s, x) => s + x.due, 0);
-    const next =
-      open
-        .filter((x) => x.dueDate >= td)
-        .map((x) => x.dueDate)
-        .sort()[0] ?? "";
-    const waiting = data.requests
-      .filter((r) => r.kind === "payment" && r.status === "new")
-      .reduce((s, r) => s + r.amount, 0);
-    return {
-      rows,
-      balance,
-      docs,
-      open,
-      overdue: Math.round(overdue * 100) / 100,
-      next,
-      waiting,
-    };
+    const overdue = open.filter((x) => x.dueDate < td).reduce((s, x) => s + x.due, 0);
+    const next = open.map((x) => x.dueDate).filter((x) => x >= td).sort()[0] ?? "";
+    const waiting = data.requests.filter((r) => r.kind === "payment" && r.status === "new").reduce((s, r) => s + r.amount, 0);
+    return { rows, balance, docs, open, overdue: Math.round(overdue * 100) / 100, next, waiting };
   }, [data]);
 }
 
 function itemsLine(s: Sale | undefined): string {
   if (!s) return "";
-  const names = s.items.map(
-    (i) => `${i.name}${i.qty !== 1 ? ` ×${i.qty}` : ""}`,
-  );
-  return (
-    names.slice(0, 3).join(", ") +
-    (names.length > 3 ? ` +${names.length - 3}` : "")
-  );
+  const names = s.items.map((i) => `${i.name}${i.qty !== 1 ? ` ×${i.qty}` : ""}`);
+  return names.slice(0, 3).join(", ") + (names.length > 3 ? ` +${names.length - 3}` : "");
 }
 
 function kindLabel(t: T, kind: string): string {
@@ -463,111 +754,6 @@ function kindLabel(t: T, kind: string): string {
   return t(m[kind] ?? "other");
 }
 
-/* ---------------- Home ---------------- */
-
-function Home({ data, t, go, onBook, offline }: { data: PortalData; t: T; go: (t: Tab) => void; onBook: (id: string) => void; offline: boolean }) {
-  const k = useKhata(data);
-  const post = data.posts[0];
-  const bookings = data.posts.filter((p) => p.kind === "booking");
-  const salesById = new Map(data.sales.map((s) => [s.id, s]));
-  const color = data.shop.app?.color || "#1f6f43";
-  const whole = (n: number) => money(n).replace(/\.00$/, "");
-  return (
-    <div className="flex flex-col gap-3">
-      {/* Balance card in the shop's colour, as in the design. */}
-      <div id="k-balance" className="rounded-[18px] p-[18px] text-white" style={{ background: color }}>
-        {k.balance > 0.004 ? (
-          <>
-            <div className="flex items-start justify-between gap-2">
-              <div>
-                <div className="text-sm opacity-85">{t("youOwe")}</div>
-                <div className="text-[32px] font-bold leading-tight">{whole(k.balance)}</div>
-              </div>
-              <div className="text-right">
-                {k.overdue > 0 && <div className="rounded-full bg-orange-50 px-2.5 py-1 text-xs font-bold text-orange-700">{t("overdue", { amt: whole(k.overdue) })}</div>}
-                {k.next && <div className="mt-1.5 text-xs opacity-85">{t("nextDue", { date: fmtDate(k.next) })}</div>}
-              </div>
-            </div>
-            {k.waiting > 0 && <div className="mt-2 rounded-[10px] bg-white/15 px-3 py-2 text-sm">{t("waitingConfirm", { amt: whole(k.waiting) })}</div>}
-            <div className="mt-3.5">
-              {data.shop.upiId ? (
-                <button onClick={() => go("pay")} disabled={offline} className="h-[50px] w-full rounded-[12px] bg-white text-base font-bold disabled:opacity-60" style={{ color }}>
-                  {t("payNow")}
-                </button>
-              ) : (
-                <p className="text-sm opacity-90">{t("payAtShop")}</p>
-              )}
-            </div>
-          </>
-        ) : k.balance < -0.004 ? (
-          <>
-            <div className="text-sm opacity-85">{t("advanceWithShop")}</div>
-            <div className="text-[32px] font-bold leading-tight">{whole(-k.balance)}</div>
-          </>
-        ) : (
-          <div className="py-2 text-lg font-bold">{t("noUdhaar")}</div>
-        )}
-      </div>
-
-      {post && (
-        <button onClick={() => go("shop")} className="flex gap-3 rounded-[14px] border border-slate-200 bg-white p-4 text-left">
-          <span className="flex h-9 w-9 shrink-0 items-center justify-center rounded-full bg-amber-50 text-amber-800"><Icon name="tag" size={18} /></span>
-          <span className="min-w-0">
-            <span className="block text-xs font-bold uppercase tracking-wide text-amber-800">{t("fromShop")} · {ago(t, post.createdAt)}</span>
-            <span className="mt-0.5 block text-[15px] font-bold">{post.title}</span>
-            {post.body && <span className="line-clamp-2 block text-sm text-slate-600">{post.body}</span>}
-            <span className="mt-1 block text-sm font-semibold underline" style={{ color }}>{t("seeUpdates")}</span>
-          </span>
-        </button>
-      )}
-
-      <div className="grid grid-cols-2 gap-2.5">
-        {bookings.length > 0 ? (
-          <Btn kind="light" onClick={() => onBook(bookings[0].id)}><span className="inline-flex items-center gap-2"><Icon name="calendar" size={18} />{t("bookItems")}</span></Btn>
-        ) : (
-          <Btn kind="light" onClick={() => go("bills")}><span className="inline-flex items-center gap-2"><Icon name="receipt" size={18} />{t("bills")}</span></Btn>
-        )}
-        {data.shop.phone ? (
-          <a href={`tel:${data.shop.phone}`}><Btn kind="light"><span className="inline-flex items-center gap-2"><Icon name="phone" size={18} />{t("callShop")}</span></Btn></a>
-        ) : (
-          <Btn kind="light" onClick={() => go("shop")}><span className="inline-flex items-center gap-2"><Icon name="store" size={18} />{t("aboutShop")}</span></Btn>
-        )}
-      </div>
-
-      <div className="rounded-[14px] border border-slate-200 bg-white px-4 pb-1 pt-3">
-        <div className="flex items-center justify-between">
-          <h2 className="text-base font-bold">{t("recent")}</h2>
-          <button className="text-sm font-semibold underline" style={{ color }} onClick={() => go("bills")}>{t("allBills")}</button>
-        </div>
-        {k.rows.length === 0 ? (
-          <p className="py-3 text-sm text-slate-500">{t("nothingYet")}</p>
-        ) : (
-          [...k.rows].reverse().filter((r) => r.kind !== "paid_at_bill").slice(0, 5).map((r) => {
-            const sale = r.kind === "sale" ? salesById.get(r.id) : undefined;
-            const reduce = r.credit > 0 && r.debit === 0;
-            return (
-              <div key={r.id} className="flex items-center gap-3 border-b border-slate-100 py-2.5 last:border-0">
-                <div className="min-w-0 flex-1">
-                  <div className="truncate text-sm font-semibold">
-                    {r.kind === "sale" ? t("billNo", { no: shortNo(r.ref) }) : kindLabel(t, r.kind)}
-                    {sale ? ` · ${itemsLine(sale)}` : r.kind === "payment" && r.ref ? ` · ${r.ref.split(" ")[0]}` : ""}
-                  </div>
-                  <div className="text-xs text-slate-500">
-                    {fmtDate(r.date)}
-                    {sale && sale.credit > 0 ? ` · ${t("onUdhaar")}` : ""}
-                  </div>
-                </div>
-                <div className={`whitespace-nowrap text-[15px] font-bold ${reduce ? "text-emerald-700" : "text-orange-700"}`}>{reduce ? "−" : "+"}{whole(reduce ? r.credit : r.debit)}</div>
-              </div>
-            );
-          })
-        )}
-      </div>
-      <InstallCard t={t} />
-    </div>
-  );
-}
-
 function shortNo(no: string): string {
   const m = no.match(/(\d+)$/);
   return m ? m[1] : no;
@@ -582,9 +768,144 @@ function ago(t: T, iso: string): string {
   return t("daysAgo", { n });
 }
 
+/* ---------------- Home: only news from the shop ---------------- */
+
+const KIND_LOOK: Record<string, { icon: IconName; circle: string; text: string; label: KKey }> = {
+  booking: { icon: "calendar", circle: "bg-emerald-100 text-emerald-700", text: "text-emerald-700", label: "k_booking" },
+  banner: { icon: "box", circle: "bg-emerald-100 text-emerald-700", text: "text-emerald-700", label: "k_banner" },
+  notice: { icon: "store", circle: "bg-slate-100 text-slate-700", text: "text-slate-700", label: "k_notice" },
+  offer: { icon: "tag", circle: "bg-amber-50 text-amber-800", text: "text-amber-800", label: "k_offer" },
+  video: { icon: "play", circle: "bg-sky-50 text-sky-800", text: "text-sky-800", label: "k_video" },
+};
+
+function Home({ data, t, onBook, title, lang }: { data: PortalData; t: T; onBook: (id: string) => void; title: string; lang: KLang }) {
+  const posts = data.posts;
+  // Big cards on top: offers first, then banners with a picture.
+  const hero = posts.filter((p) => p.kind === "offer" || (p.kind === "banner" && p.image)).slice(0, 4);
+  const heroIds = new Set(hero.map((p) => p.id));
+  const news = posts.filter((p) => p.kind !== "video" && !heroIds.has(p.id));
+  const videos = posts.filter((p) => p.kind === "video" && p.link);
+  const color = data.shop.app?.color || "#1f6f43";
+  return (
+    <div className="flex flex-col gap-3.5">
+      {hero.length > 0 && <Hero posts={hero} t={t} color={color} onBook={onBook} />}
+      {news.length > 0 && (
+        <section className="flex flex-col gap-2.5">
+          <h2 className="text-base font-bold">{t("newAtShop")}</h2>
+          {news.map((p) => (
+            <PostCard key={p.id} p={p} t={t} onBook={onBook} />
+          ))}
+        </section>
+      )}
+      {videos.length > 0 && (
+        <section>
+          <h2 className="mb-2 text-base font-bold">{t("videosFromShop")}</h2>
+          <div className="-mx-4 flex snap-x gap-2.5 overflow-x-auto px-4 pb-1">
+            {videos.map((p) => (
+              <VideoTile key={p.id} p={p} t={t} />
+            ))}
+          </div>
+        </section>
+      )}
+      {posts.length === 0 && (
+        <Card className="text-center">
+          <p className="text-[15px] text-slate-600">{t("nothingShared")}</p>
+          {data.shop.phone && (
+            <a href={`tel:${data.shop.phone}`} className="mt-3 block">
+              <Btn kind="light">
+                <span className="inline-flex items-center gap-2">
+                  <Icon name="phone" size={18} />
+                  {t("callShop")}
+                </span>
+              </Btn>
+            </a>
+          )}
+        </Card>
+      )}
+      <NotifyCard t={t} lang={lang} />
+      <InstallCard t={t} name={title} />
+    </div>
+  );
+}
+
+function Hero({ posts, t, color, onBook }: { posts: Post[]; t: T; color: string; onBook: (id: string) => void }) {
+  const [at, setAt] = useState(0);
+  const box = useRef<HTMLDivElement>(null);
+  const onScroll = () => {
+    const el = box.current;
+    if (el) setAt(Math.round(el.scrollLeft / Math.max(1, el.clientWidth)));
+  };
+  return (
+    <div>
+      <div ref={box} onScroll={onScroll} className="flex snap-x snap-mandatory overflow-x-auto rounded-[16px]" style={{ scrollbarWidth: "none" }}>
+        {posts.map((p) => (
+          <div
+            key={p.id}
+            id={`k-hero-${p.id}`}
+            className="relative flex min-h-[150px] w-full shrink-0 snap-start flex-col justify-end overflow-hidden rounded-[16px] p-[18px] text-white"
+            style={{ background: p.image ? "#1b2a22" : `linear-gradient(135deg, ${color}, ${color}cc)` }}
+          >
+            {p.image && (
+              // eslint-disable-next-line @next/next/no-img-element
+              <img src={p.image} alt="" className="absolute inset-0 h-full w-full object-cover" />
+            )}
+            {p.image && <div className="absolute inset-0 bg-gradient-to-t from-black/75 via-black/30 to-transparent" />}
+            <div className="relative">
+              <div className="text-[11px] font-bold uppercase tracking-wide opacity-90">
+                {t(KIND_LOOK[p.kind]?.label ?? "k_offer")}
+                {p.till ? ` · ${t("till", { date: fmtDate(p.till) })}` : ""}
+              </div>
+              <div className="mt-1 text-[20px] font-bold leading-tight">{p.title}</div>
+              {p.body && <div className="mt-1 line-clamp-2 text-[13px] opacity-90">{p.body}</div>}
+              {p.link && (
+                <a href={p.link} target="_blank" rel="noreferrer" className="mt-2 inline-block text-sm font-bold underline">
+                  {t("openLink")}
+                </a>
+              )}
+              {p.kind === "booking" && (
+                <button onClick={() => onBook(p.id)} className="mt-2 text-sm font-bold underline">
+                  {t("bookNow")}
+                </button>
+              )}
+            </div>
+          </div>
+        ))}
+      </div>
+      {posts.length > 1 && (
+        <div className="mt-2 flex justify-center gap-1.5" aria-hidden>
+          {posts.map((p, i) => (
+            <span key={p.id} className={`h-1.5 rounded-full ${i === at ? "w-4" : "w-1.5 bg-slate-300"}`} style={i === at ? { background: color } : undefined} />
+          ))}
+        </div>
+      )}
+    </div>
+  );
+}
+
+function VideoTile({ p, t }: { p: Post; t: T }) {
+  const thumb = p.image || youtubeThumb(p.link);
+  return (
+    <a href={p.link} target="_blank" rel="noreferrer" className="w-[200px] shrink-0 snap-start">
+      <div className="relative flex h-[112px] items-center justify-center overflow-hidden rounded-[12px] bg-slate-800 text-white">
+        {thumb && (
+          // eslint-disable-next-line @next/next/no-img-element
+          <img src={thumb} alt="" className="absolute inset-0 h-full w-full object-cover opacity-85" onError={(e) => ((e.target as HTMLImageElement).style.display = "none")} />
+        )}
+        <span className="relative flex h-10 w-10 items-center justify-center rounded-full bg-black/45">
+          <Icon name="play" size={20} />
+        </span>
+      </div>
+      <div className="mt-1.5 line-clamp-2 text-[13px] font-semibold leading-snug">{p.title}</div>
+      <div className="text-[11px] text-slate-500">
+        {/instagram/i.test(p.link) ? "Instagram" : /youtu/i.test(p.link) ? "YouTube" : t("openLink")} · {ago(t, p.createdAt)}
+      </div>
+    </a>
+  );
+}
+
 /* ---------------- Install ---------------- */
 
-function InstallCard({ t }: { t: T }) {
+function InstallCard({ t, name }: { t: T; name: string }) {
   const [evt, setEvt] = useState<BeforeInstall | null>(null);
   const [hidden, setHidden] = useState(true);
   const [help, setHelp] = useState("");
@@ -618,39 +939,40 @@ function InstallCard({ t }: { t: T }) {
           <Icon name="leaf" size={24} />
         </span>
         <div className="min-w-0">
-          <div className="text-[16px] font-bold leading-snug">{t("installTitle2")}</div>
+          <div className="text-[16px] font-bold leading-snug">{t("installTitle2", { name })}</div>
           <p className="text-[13px] text-slate-500">{t("installBody2")}</p>
         </div>
       </div>
       {help && <p className="mt-2 rounded-[10px] bg-slate-50 p-2 text-sm">{help}</p>}
       <div className="mt-3 grid grid-cols-2 gap-2">
         <Btn onClick={install}>{t("installBtn")}</Btn>
-        <Btn kind="light" onClick={() => { store("kisanInstallLater", String(Date.now())); setHidden(true); }}>{t("notNow")}</Btn>
+        <Btn
+          kind="light"
+          onClick={() => {
+            store("kisanInstallLater", String(Date.now()));
+            setHidden(true);
+          }}
+        >
+          {t("notNow")}
+        </Btn>
       </div>
-      <p className="mt-2 text-xs text-slate-500">{t("remindersWhatsapp")}</p>
     </Card>
   );
 }
 
-/* ---------------- Bills ---------------- */
+/* ---------------- My account: balance, bills, payments ---------------- */
 
-function Bills({ data, t }: { data: PortalData; t: T }) {
+function Account({ data, t, go, offline }: { data: PortalData; t: T; go: (t: Tab) => void; offline: boolean }) {
   const k = useKhata(data);
-  const [seg, setSeg] = useState<"unpaid" | "all" | "pay">("unpaid");
+  const [seg, setSeg] = useState<"bills" | "pay">("bills");
   const [open, setOpen] = useState<Sale | null>(null);
   const [pdfSale, setPdfSale] = useState<Sale | null>(null);
   const [busy, setBusy] = useState("");
-  const salesById = new Map(data.sales.map((s) => [s.id, s]));
-  const td = todayLocal();
+  const docById = new Map(k.docs.map((d) => [d.docId, d]));
   const sales = data.sales.filter((s) => s.status === "active").sort((a, b) => b.date.localeCompare(a.date) || b.billNo.localeCompare(a.billNo));
   const pays = data.payments.filter((p) => p.direction === "in").sort((a, b) => b.date.localeCompare(a.date));
-  const tag = (dueDate: string, due: number) => {
-    if (due <= 0.004) return <span className="rounded-full bg-emerald-100 px-2 py-0.5 text-xs font-bold text-emerald-700">{t("paid")}</span>;
-    const days = daysBetween(td, dueDate);
-    if (dueDate < td) return <span className="rounded-full bg-orange-50 px-2 py-0.5 text-xs font-bold text-orange-700">{t("overdueTag")}</span>;
-    if (days <= 30) return <span className="rounded-full bg-amber-50 px-2 py-0.5 text-xs font-bold text-amber-800">{days === 0 ? t("dueToday") : t("dueInDays", { n: days })}</span>;
-    return <span className="rounded-full bg-emerald-100 px-2 py-0.5 text-xs font-bold text-emerald-700">{t("notDueYet")}</span>;
-  };
+  const opening = k.open.find((d) => d.docId.startsWith("opening:"));
+  const others = k.open.filter((d) => !d.docId.startsWith("opening:") && !data.sales.some((s) => s.id === d.docId));
   /** Bill or statement as a PDF, made on the phone from an off-screen copy. */
   const makePdf = async (id: string, name: string) => {
     setBusy(id);
@@ -670,69 +992,90 @@ function Bills({ data, t }: { data: PortalData; t: T }) {
     setPdfSale(s);
     void makePdf("k-bill-pdf", `bill-${s.billNo.replace(/\W+/g, "-")}.pdf`);
   };
+  const owed = k.balance > 0.004;
   return (
-    <div>
-      <Segs value={seg} onChange={setSeg} items={[["unpaid", t("unpaid", { n: k.open.length })], ["all", t("allBills")], ["pay", t("payments")]]} />
-      {seg === "unpaid" &&
-        (k.open.length === 0 ? (
-          <p className="text-slate-500">{t("noUdhaar")}</p>
-        ) : (
-          <div className="flex flex-col gap-2.5">
-            {[...k.open].reverse().map((d) => {
-              const s = salesById.get(d.docId);
-              return (
-                <Card key={d.docId} className="px-4 py-3.5">
-                  <button className="w-full text-left" onClick={() => s && setOpen(s)}>
-                    <div className="flex items-start gap-2">
-                      <div className="min-w-0 flex-1">
-                        <div className="text-[15px] font-bold">{s ? t("billNo", { no: shortNo(d.no) }) : t("oldBalance")}</div>
-                        {s && <div className="text-[13px] text-slate-600">{itemsLine(s)}</div>}
-                        <div className="text-xs text-slate-500">
-                          {fmtDate(d.date)} · {t("dueOn", { date: fmtDate(d.dueDate) })}
-                          {d.paid > 0 ? ` · ${t("paidPart", { amt: rs(d.paid) })}` : ""}
-                        </div>
-                      </div>
-                      <div className="flex flex-col items-end gap-1">
-                        <div className="text-[17px] font-bold">{d.paid > 0 ? t("left", { amt: rs(d.due) }) : rs(d.due)}</div>
-                        {tag(d.dueDate, d.due)}
-                      </div>
-                    </div>
-                  </button>
-                  {s && (
-                    <button onClick={() => billPdf(s)} disabled={!!busy} className="mt-3 flex h-11 w-full items-center justify-center gap-2 rounded-[10px] border border-slate-300 text-[15px] font-semibold disabled:opacity-50">
-                      <Icon name="receipt" size={18} /> {busy && pdfSale?.id === s.id ? "…" : t("billPdf")}
-                    </button>
-                  )}
-                </Card>
-              );
-            })}
-          </div>
-        ))}
-      {seg === "all" &&
-        (sales.length === 0 ? (
+    <div className="flex flex-col gap-3">
+      <Card>
+        <div id="k-balance">
+          {owed ? (
+            <>
+              <div className="text-[13px] text-slate-500">{t("balanceWithShop")}</div>
+              <div className="text-[28px] font-bold leading-tight">{rs(k.balance)}</div>
+              <div className="text-[13px] text-slate-500">
+                {[t("billsCount", { n: k.open.length }), k.next ? t("nextDate", { date: fmtDate(k.next) }) : ""].filter(Boolean).join(" · ")}
+              </div>
+            </>
+          ) : k.balance < -0.004 ? (
+            <>
+              <div className="text-[13px] text-slate-500">{t("advanceWithShop")}</div>
+              <div className="text-[28px] font-bold leading-tight">{rs(-k.balance)}</div>
+            </>
+          ) : (
+            <div className="py-1 text-[17px] font-bold">{t("noUdhaar")}</div>
+          )}
+        </div>
+        {k.waiting > 0 && <div className="mt-2 rounded-[10px] bg-slate-50 px-3 py-2 text-sm text-slate-700">{t("waitingConfirm", { amt: rs(k.waiting) })}</div>}
+        <div className="mt-3 grid grid-cols-2 gap-2">
+          {owed && data.shop.upiId ? (
+            <button id="k-pay" onClick={() => go("pay")} disabled={offline} className="h-11 rounded-[10px] border border-slate-300 bg-white text-[15px] font-semibold disabled:opacity-50">
+              {t("payByUpi")}
+            </button>
+          ) : (
+            <span />
+          )}
+          <button
+            id="k-statement-btn"
+            onClick={() => makePdf("k-statement", `khata-${data.party.name.replace(/\W+/g, "-")}.pdf`)}
+            disabled={!!busy}
+            className="flex h-11 items-center justify-center gap-2 rounded-[10px] border border-slate-300 bg-white text-[15px] font-semibold disabled:opacity-50"
+          >
+            <Icon name="receipt" size={18} /> {busy === "k-statement" ? "…" : t("statement")}
+          </button>
+        </div>
+        {owed && !data.shop.upiId && <p className="mt-2 text-sm text-slate-600">{t("payAtShop")}</p>}
+      </Card>
+
+      <Segs value={seg} onChange={setSeg} items={[["bills", t("bills")], ["pay", t("payments")]]} />
+
+      {seg === "bills" &&
+        (sales.length === 0 && !opening && others.length === 0 ? (
           <p className="text-slate-500">{t("nothingYet")}</p>
         ) : (
-          <div className="flex flex-col gap-2.5">
+          <Card className="px-4 py-1">
             {sales.map((s) => {
-              const d = k.docs.find((x) => x.docId === s.id);
+              const d = docById.get(s.id);
+              const left = d && d.due > 0.004 ? d.due : 0;
               return (
-                <Card key={s.id} className="px-4 py-3.5">
-                  <button onClick={() => setOpen(s)} className="flex w-full items-start gap-2 text-left">
-                    <div className="min-w-0 flex-1">
-                      <div className="text-[15px] font-bold">{t("billNo", { no: shortNo(s.billNo) })}</div>
-                      <div className="text-[13px] text-slate-600">{itemsLine(s)}</div>
-                      <div className="text-xs text-slate-500">{fmtDate(s.date)}</div>
+                <button key={s.id} onClick={() => setOpen(s)} className="flex w-full items-center gap-3 border-b border-slate-100 py-3 text-left last:border-0">
+                  <div className="min-w-0 flex-1">
+                    <div className="truncate text-sm font-semibold">
+                      {t("billNo", { no: shortNo(s.billNo) })} · {itemsLine(s)}
                     </div>
-                    <div className="flex flex-col items-end gap-1">
-                      <div className="text-[17px] font-bold">{rs(s.total)}</div>
-                      {d && d.due > 0.004 ? tag(d.dueDate, d.due) : tag("", 0)}
+                    <div className="text-xs text-slate-500">
+                      {fmtDate(s.date)}
+                      {d && d.paid > 0 && left > 0 ? ` · ${t("paidPart", { amt: rs(d.paid) })}` : ""}
                     </div>
-                  </button>
-                </Card>
+                  </div>
+                  <div className="text-right">
+                    <div className="text-[15px] font-bold">{rs(left || s.total)}</div>
+                    <div className="text-[11px] text-slate-500">{left ? t("dateOn", { date: fmtDate(d!.dueDate) }) : t("paid")}</div>
+                  </div>
+                </button>
               );
             })}
-          </div>
+            {[...(opening ? [opening] : []), ...others].map((d) => (
+              <div key={d.docId} className="flex items-center gap-3 border-b border-slate-100 py-3 last:border-0">
+                <div className="min-w-0 flex-1">
+                  <div className="text-sm font-semibold">{d.docId.startsWith("opening:") ? t("oldBalance") : kindLabel(t, d.no)}</div>
+                  <div className="text-xs text-slate-500">{fmtDate(d.date)}</div>
+                </div>
+                <div className="text-[15px] font-bold">{rs(d.due)}</div>
+              </div>
+            ))}
+            <div className="py-2.5 text-center text-[13px] text-slate-500">{t("tapBill")}</div>
+          </Card>
         ))}
+
       {seg === "pay" &&
         (pays.length === 0 ? (
           <p className="text-slate-500">{t("nothingYet")}</p>
@@ -742,22 +1085,22 @@ function Bills({ data, t }: { data: PortalData; t: T }) {
               <div key={p.id} className="flex items-center gap-3 border-b border-slate-100 py-2.5 last:border-0">
                 <span className="flex h-[30px] w-[30px] shrink-0 items-center justify-center rounded-full bg-emerald-100 text-[13px] font-bold text-emerald-700">₹</span>
                 <div className="min-w-0 flex-1">
-                  <div className="text-sm font-semibold">{t("payment")} · {p.mode.toUpperCase()}</div>
-                  <div className="truncate text-xs text-slate-500">{fmtDate(p.date)}{p.reference ? ` · ${p.reference}` : ""}</div>
+                  <div className="text-sm font-semibold">
+                    {t("payment")} · {p.mode.toUpperCase()}
+                  </div>
+                  <div className="truncate text-xs text-slate-500">
+                    {fmtDate(p.date)}
+                    {p.reference ? ` · ${p.reference}` : ""}
+                  </div>
                 </div>
-                <div className="text-[15px] font-bold text-emerald-700">−{rs(p.amount)}</div>
+                <div className="text-[15px] font-bold">{rs(p.amount)}</div>
               </div>
             ))}
           </Card>
         ))}
-      <button
-        onClick={() => makePdf("k-statement", `khata-${data.party.name.replace(/\W+/g, "-")}.pdf`)}
-        disabled={!!busy}
-        className="mt-3 flex h-12 w-full items-center justify-center gap-2 rounded-[14px] border-2 border-dashed border-emerald-300 text-[15px] font-bold text-emerald-700 disabled:opacity-50"
-      >
-        <Icon name="receipt" size={18} /> {busy === "k-statement" ? "…" : t("statementPdf")}
-      </button>
-      {open && <BillSheet sale={open} t={t} onClose={() => setOpen(null)} />}
+      <p className="px-2 text-center text-xs leading-relaxed text-slate-500">{t("onlyYou")}</p>
+
+      {open && <BillSheet sale={open} t={t} onClose={() => setOpen(null)} onPdf={() => billPdf(open)} busy={!!busy} />}
       {/* Off-screen copies used only to make the PDFs. */}
       <div className="pointer-events-none fixed -left-[2000px] top-0 w-[560px] bg-white text-slate-900" aria-hidden>
         {pdfSale && <BillPrint id="k-bill-pdf" sale={pdfSale} data={data} t={t} />}
@@ -803,7 +1146,7 @@ function StatementPrint({ id, data, t }: { id: string; data: PortalData; t: T })
           ))}
         </tbody>
       </table>
-      <div className="mt-2 flex justify-between text-base font-bold"><span>{t("youOwe")}</span><span>{money(k.balance)}</span></div>
+      <div className="mt-2 flex justify-between text-base font-bold"><span>{t("balanceWithShop")}</span><span>{money(k.balance)}</span></div>
       <div className="mt-1 text-xs">{when(new Date().toISOString())}</div>
     </div>
   );
@@ -813,10 +1156,14 @@ function BillSheet({
   sale,
   t,
   onClose,
+  onPdf,
+  busy,
 }: {
   sale: Sale;
   t: T;
   onClose: () => void;
+  onPdf: () => void;
+  busy: boolean;
 }) {
   return (
     <div
@@ -893,14 +1240,18 @@ function BillSheet({
           </div>
         )}
         <p className="mt-2 text-xs text-slate-500">{t("gstIncl")}</p>
+        <button id="k-bill-pdf-btn" onClick={onPdf} disabled={busy} className="mt-3 flex h-11 w-full items-center justify-center gap-2 rounded-[10px] border border-slate-300 text-[15px] font-semibold disabled:opacity-50">
+          <Icon name="receipt" size={18} /> {busy ? "…" : t("billPdf")}
+        </button>
       </div>
     </div>
   );
 }
 
+
 /* ---------------- Pay ---------------- */
 
-function Pay({ data, t, token, offline, onSent }: { data: PortalData; t: T; token: string; offline: boolean; onSent: () => void }) {
+function Pay({ data, t, offline, onSent }: { data: PortalData; t: T; offline: boolean; onSent: () => void }) {
   const k = useKhata(data);
   const [pick, setPick] = useState<"overdue" | "full" | "other">(k.overdue > 0 ? "overdue" : "full");
   const [other, setOther] = useState("");
@@ -947,7 +1298,7 @@ function Pay({ data, t, token, offline, onSent }: { data: PortalData; t: T; toke
       ) : (
         <p className="text-sm text-slate-600">{t("payAtShop")}</p>
       )}
-      <ProofForm t={t} token={token} offline={offline} amount={amount} onSent={onSent} />
+      <ProofForm t={t} offline={offline} amount={amount} onSent={onSent} />
       {pending.length > 0 && (
         <Card>
           <div className="font-semibold">{t("waitConfirm")}</div>
@@ -1058,10 +1409,11 @@ function sendError(t: T, e: unknown): string {
   if (m === "booking_closed") return t("errClosed");
   if (m === "bad_qty") return t("errQty");
   if (m === "bad_screenshot") return t("errPicture");
+  if (m === "pin") return t("pinEnter");
   return t("errSend");
 }
 
-function ProofForm({ t, token, offline, amount, onSent }: { t: T; token: string; offline: boolean; amount: number; onSent: () => void }) {
+function ProofForm({ t, offline, amount, onSent }: { t: T; offline: boolean; amount: number; onSent: () => void }) {
   const [ref, setRef] = useState("");
   const [shot, setShot] = useState("");
   const [err, setErr] = useState("");
@@ -1073,7 +1425,7 @@ function ProofForm({ t, token, offline, amount, onSent }: { t: T; token: string;
     setBusy(true);
     setErr("");
     try {
-      await submitRequest(token, { kind: "payment", amount, ref: cleanRef(ref), note: "", screenshot: shot || null });
+      await submitRequest(AUTH.token, AUTH.pin, { kind: "payment", amount, ref: cleanRef(ref), note: "", screenshot: shot || null });
       setDone(true);
       setRef("");
       setShot("");
@@ -1193,51 +1545,119 @@ function StatusTag({ t, s }: { t: T; s: string }) {
   );
 }
 
-/* ---------------- Shop ---------------- */
+/* ---------------- Shop: details, stock today, UPI, settings ---------------- */
 
-function ShopTab({ data, t, onBook }: { data: PortalData; t: T; onBook: (id: string) => void }) {
-  const [seg, setSeg] = useState<"updates" | "stock" | "about">("updates");
-  const items: ["updates" | "stock" | "about", string][] = [["updates", t("updates")]];
-  if (data.stock.length) items.push(["stock", t("stock")]);
-  items.push(["about", t("aboutShop")]);
-  const stockCard = (
-    <Card className="py-3">
-      <div className="mb-1 text-[15px] font-bold">{t("stockToday")}</div>
-      {data.stock.map((s) => (
-        <div key={s.id} className="flex items-center gap-3 border-b border-slate-100 py-2 last:border-0">
-          <div className="min-w-0 flex-1 text-[15px]">{s.name}</div>
-          {s.rate != null && s.rate > 0 && <div className="text-sm text-slate-500">{rs(s.rate)}</div>}
-          <span className={`rounded-full px-2 py-0.5 text-xs font-bold ${s.inStock ? "bg-emerald-100 text-emerald-700" : "bg-orange-50 text-orange-700"}`}>{s.inStock ? t("inStock") : t("outStock")}</span>
-        </div>
-      ))}
-    </Card>
-  );
+function ShopTab({
+  data,
+  t,
+  lang,
+  onLang,
+  onNotify,
+  onLogout,
+}: {
+  data: PortalData;
+  t: T;
+  lang: KLang;
+  onLang: (l: KLang) => void;
+  onNotify: () => void;
+  onLogout?: () => void;
+}) {
+  const s = data.shop;
+  const [qr, setQr] = useState("");
+  useEffect(() => {
+    let live = true;
+    if (s.upiId) QRCode.toDataURL(upiUri(s.upiId, s.name, 0, ""), { width: 220, margin: 1 }).then((d) => live && setQr(d));
+    return () => {
+      live = false;
+    };
+  }, [s.upiId, s.name]);
+  const maps = s.address ? `https://www.google.com/maps/search/?api=1&query=${encodeURIComponent(`${s.name} ${s.address}`)}` : "";
   return (
-    <div>
-      <Segs value={seg} onChange={setSeg} items={items} />
-      {seg === "updates" && (
-        <div className="flex flex-col gap-2.5">
-          {data.posts.length === 0 && <p className="text-slate-500">{t("noUpdates")}</p>}
-          {data.posts.map((p) => <PostCard key={p.id} p={p} t={t} onBook={onBook} />)}
-          {data.stock.length > 0 && stockCard}
-        </div>
+    <div className="flex flex-col gap-3">
+      <Card>
+        <div className="text-[16px] font-bold">{s.app?.name || s.name}</div>
+        {(s.address || s.app?.timings) && (
+          <div className="mt-1 whitespace-pre-line text-[13px] text-slate-500">{[s.address, s.app?.timings].filter(Boolean).join("\n")}</div>
+        )}
+        {(s.phone || maps) && (
+          <div className="mt-3 grid grid-cols-2 gap-2">
+            {s.phone ? (
+              <a href={`tel:${s.phone}`}>
+                <Btn>
+                  <span className="inline-flex items-center gap-2">
+                    <Icon name="phone" size={18} />
+                    {t("callShop")}
+                  </span>
+                </Btn>
+              </a>
+            ) : (
+              <span />
+            )}
+            {maps && (
+              <a href={maps} target="_blank" rel="noreferrer">
+                <Btn kind="light">{t("directions")}</Btn>
+              </a>
+            )}
+          </div>
+        )}
+      </Card>
+
+      {data.stock.length > 0 && (
+        <Card className="py-3">
+          <div className="mb-1 text-[15px] font-bold">{t("stockToday")}</div>
+          {data.stock.map((x) => (
+            <div key={x.id} className="flex items-center gap-3 border-b border-slate-100 py-2 last:border-0">
+              <div className="min-w-0 flex-1 text-[15px]">{x.name}</div>
+              {x.rate != null && x.rate > 0 && <div className="text-sm text-slate-500">{rs(x.rate)}</div>}
+              <span className={`rounded-full px-2 py-0.5 text-xs font-bold ${x.inStock ? "bg-emerald-100 text-emerald-700" : "bg-orange-50 text-orange-700"}`}>
+                {x.inStock ? t("inStock") : t("outStock")}
+              </span>
+            </div>
+          ))}
+        </Card>
       )}
-      {seg === "stock" && stockCard}
-      {seg === "about" && <About data={data} t={t} />}
+
+      {s.upiId && (
+        <Card>
+          <div className="text-[15px] font-bold">{t("payShopUpi")}</div>
+          <div className="mt-2 flex items-center gap-3">
+            {qr && (
+              // eslint-disable-next-line @next/next/no-img-element
+              <img src={qr} alt="UPI QR" className="h-24 w-24 rounded-[8px] ring-1 ring-slate-200" />
+            )}
+            <div className="text-[13px] text-slate-500">
+              <div className="font-semibold text-slate-800">{s.upiId}</div>
+              {t("anyUpi")}
+            </div>
+          </div>
+        </Card>
+      )}
+
+      <Card className="py-1">
+        <div className="flex items-center gap-3 border-b border-slate-100 py-3">
+          <span className="flex-1 text-[15px] font-semibold">{t("language")}</span>
+          <LangSelect lang={lang} onChange={onLang} />
+        </div>
+        <button onClick={onNotify} className="flex w-full items-center gap-3 py-3 text-left">
+          <Icon name="bell" size={20} />
+          <span className="flex-1 text-[15px] font-semibold">{t("notifTitle")}</span>
+          <Icon name="chevron" size={18} className="-rotate-90 text-slate-400" />
+        </button>
+        {onLogout && (
+          <button id="k-logout" onClick={onLogout} className="flex w-full items-center gap-3 border-t border-slate-100 py-3 text-left text-slate-700">
+            <Icon name="lock" size={20} />
+            <span className="flex-1 text-[15px] font-semibold">{t("logout")}</span>
+          </button>
+        )}
+      </Card>
+      <p className="text-center text-xs text-slate-400">{t("privateLink")}</p>
     </div>
   );
 }
 
 function PostCard({ p, t, onBook }: { p: Post; t: T; onBook: (id: string) => void }) {
   const thumb = !p.image && p.kind === "video" ? youtubeThumb(p.link) : "";
-  const look: Record<string, { icon: IconName; circle: string; text: string; label: KKey }> = {
-    booking: { icon: "calendar", circle: "bg-emerald-100 text-emerald-700", text: "text-emerald-700", label: "k_booking" },
-    banner: { icon: "store", circle: "bg-emerald-100 text-emerald-700", text: "text-emerald-700", label: "k_banner" },
-    notice: { icon: "store", circle: "bg-emerald-100 text-emerald-700", text: "text-emerald-700", label: "k_notice" },
-    offer: { icon: "tag", circle: "bg-amber-50 text-amber-800", text: "text-amber-800", label: "k_offer" },
-    video: { icon: "play", circle: "bg-sky-50 text-sky-800", text: "text-sky-800", label: "k_video" },
-  };
-  const l = look[p.kind] ?? look.notice;
+  const l = KIND_LOOK[p.kind] ?? KIND_LOOK.notice;
   const head = (
     <div className="flex items-center justify-between gap-2">
       <span className={`text-xs font-bold uppercase tracking-wide ${l.text}`}>{t(l.label)}</span>
@@ -1280,7 +1700,7 @@ function PostCard({ p, t, onBook }: { p: Post; t: T; onBook: (id: string) => voi
         <img src={p.image} alt="" className="mt-3 aspect-[2/1] w-full rounded-[10px] bg-slate-100 object-cover" loading="lazy" />
       )}
       {p.kind === "booking" && (
-        <div className="mt-3 pl-12"><Btn onClick={() => onBook(p.id)}>{t("bookItem", { item: (p.itemName || p.title).split(" ")[0] })}</Btn></div>
+        <button onClick={() => onBook(p.id)} className="mt-2 pl-12 text-sm font-bold text-emerald-700 underline">{t("bookNow")}</button>
       )}
       {p.kind !== "booking" && p.link && (
         <a href={p.link} target="_blank" rel="noreferrer" className="mt-2 block pl-12 text-sm font-semibold text-emerald-700 underline">{t("openLink")}</a>
@@ -1289,66 +1709,16 @@ function PostCard({ p, t, onBook }: { p: Post; t: T; onBook: (id: string) => voi
   );
 }
 
-function About({ data, t }: { data: PortalData; t: T }) {
-  const s = data.shop;
-  const [qr, setQr] = useState("");
-  useEffect(() => {
-    let live = true;
-    if (s.upiId)
-      QRCode.toDataURL(upiUri(s.upiId, s.name, 0, ""), {
-        width: 220,
-        margin: 1,
-      }).then((d) => live && setQr(d));
-    return () => {
-      live = false;
-    };
-  }, [s.upiId, s.name]);
-  return (
-    <Card>
-      <div className="text-lg font-bold">{s.app?.name || s.name}</div>
-      {s.address && <Row k={t("address")} v={s.address} />}
-      {s.app?.timings && <Row k={t("timings")} v={s.app.timings} />}
-      {s.phone && (
-        <Row
-          k={t("phone")}
-          v={
-            <a
-              className="font-semibold text-emerald-700"
-              href={`tel:${s.phone}`}
-            >
-              {s.phone}
-            </a>
-          }
-        />
-      )}
-      {s.upiId && <Row k={t("upiId")} v={s.upiId} />}
-      {qr && (
-        // eslint-disable-next-line @next/next/no-img-element
-        <img src={qr} alt="UPI QR" className="mx-auto mt-3 h-44 w-44" />
-      )}
-    </Card>
-  );
-}
-
-function Row({ k, v }: { k: string; v: React.ReactNode }) {
-  return (
-    <div className="mt-2 text-sm">
-      <div className="text-slate-500">{k}</div>
-      <div className="whitespace-pre-line">{v}</div>
-    </div>
-  );
-}
-
 /* ---------------- Booking ---------------- */
 
-function Book({ data, t, token, offline, postId, setPostId, onSent }: { data: PortalData; t: T; token: string; offline: boolean; postId: string; setPostId: (id: string) => void; onSent: () => void }) {
+function Book({ data, t, offline, postId, setPostId, onSent }: { data: PortalData; t: T; offline: boolean; postId: string; setPostId: (id: string) => void; onSent: () => void }) {
   const open = data.posts.filter((p) => p.kind === "booking");
   const post = open.find((p) => p.id === postId) ?? open[0];
   const mine = data.requests.filter((r) => r.kind === "booking");
   return (
     <div className="flex flex-col gap-3">
       {open.length > 1 && <Segs value={post?.id ?? ""} onChange={setPostId} items={open.map((p) => [p.id, p.itemName || p.title] as [string, string])} />}
-      {post ? <BookForm key={post.id} post={post} data={data} t={t} token={token} offline={offline} onSent={onSent} /> : <p className="text-slate-500">{t("noBookingOpen")}</p>}
+      {post ? <BookForm key={post.id} post={post} data={data} t={t} offline={offline} onSent={onSent} /> : <p className="text-slate-500">{t("noBookingOpen")}</p>}
       {mine.length > 0 && (
         <>
           <h2 className="mt-1 text-base font-bold">{t("myBookings")}</h2>
@@ -1359,7 +1729,7 @@ function Book({ data, t, token, offline, postId, setPostId, onSent }: { data: Po
   );
 }
 
-function BookForm({ post, data, t, token, offline, onSent }: { post: Post; data: PortalData; t: T; token: string; offline: boolean; onSent: () => void }) {
+function BookForm({ post, data, t, offline, onSent }: { post: Post; data: PortalData; t: T; offline: boolean; onSent: () => void }) {
   const max = post.maxQty && post.maxQty > 0 ? post.maxQty : 9999;
   const [qty, setQty] = useState(1);
   const [note, setNote] = useState("");
@@ -1380,7 +1750,7 @@ function BookForm({ post, data, t, token, offline, onSent }: { post: Post; data:
     setBusy(true);
     setErr("");
     try {
-      await submitRequest(token, { kind: "booking", amount: online ? advance : 0, ref: online ? cleanRef(ref) : "", note: note.trim(), screenshot: online ? shot || null : null, postId: post.id, qty });
+      await submitRequest(AUTH.token, AUTH.pin, { kind: "booking", amount: online ? advance : 0, ref: online ? cleanRef(ref) : "", note: note.trim(), screenshot: online ? shot || null : null, postId: post.id, qty });
       setDone(true);
       onSent();
     } catch (e) {

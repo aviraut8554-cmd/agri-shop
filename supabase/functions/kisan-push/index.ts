@@ -1,0 +1,233 @@
+// Kisan app phone notifications (web push).
+// - mode "event": the shop app asks to tell one farmer (payment received, booking ready)
+//   or all farmers who agreed to offers (a new post with "Send a notification" ticked).
+//   Needs the shop member's login; checked here.
+// - mode "cron": the daily job (9 am India time) sends bill-date reminders:
+//   3 days before a bill's date and on the day. Never more than 2 per bill.
+// Every notification is written to push_log first, so it never goes twice.
+import { createClient, type SupabaseClient } from "npm:@supabase/supabase-js@2.49.4";
+import webpush from "npm:web-push@3.6.7";
+import { openDocsFrom } from "./khata.ts";
+
+type Lang = "en" | "hi" | "mr";
+type Msg = { title: string; body: string };
+
+const URL_ = Deno.env.get("SUPABASE_URL")!;
+const SERVICE = Deno.env.get("SUPABASE_SERVICE_ROLE_KEY")!;
+const ANON = Deno.env.get("SUPABASE_ANON_KEY")!;
+const APP = "https://agri-shop-psi.vercel.app";
+
+const cors = {
+  "Access-Control-Allow-Origin": "*",
+  "Access-Control-Allow-Headers": "authorization, x-client-info, apikey, content-type",
+  "Access-Control-Allow-Methods": "POST, OPTIONS",
+};
+const json = (b: unknown, status = 200) =>
+  new Response(JSON.stringify(b), { status, headers: { ...cors, "Content-Type": "application/json" } });
+
+const rupees = (n: number) => "₹" + Math.round(n).toLocaleString("en-IN");
+function niceDate(d: string, lang: Lang): string {
+  const [y, m, day] = d.split("-").map(Number);
+  const dt = new Date(Date.UTC(y, m - 1, day));
+  return dt.toLocaleDateString(lang === "en" ? "en-IN" : lang === "hi" ? "hi-IN" : "mr-IN", { day: "numeric", month: "short", timeZone: "UTC" });
+}
+const shortNo = (no: string) => (no.match(/(\d+)$/)?.[1] ?? no);
+
+const TEXT: Record<Lang, Record<string, (p: Record<string, string>) => Msg>> = {
+  en: {
+    dueSoon: (p) => ({ title: "Bill date coming up", body: `Bill ${p.no}: ${p.amt} is due on ${p.date}. Pay by UPI or at the shop.` }),
+    dueToday: (p) => ({ title: "Bill date is today", body: `Bill ${p.no}: ${p.amt} is due today. Pay by UPI or at the shop.` }),
+    received: (p) => ({ title: "Payment received", body: `The shop got your ${p.amt} by UPI. Thank you!` }),
+    accepted: (p) => ({ title: "Booking accepted", body: `The shop accepted your booking: ${p.item}.` }),
+    ready: (p) => ({ title: "Your booking is ready", body: `${p.item} is ready. Pick it up from the shop.` }),
+  },
+  hi: {
+    dueSoon: (p) => ({ title: "बिल की तारीख आ रही है", body: `बिल ${p.no}: ${p.amt} की तारीख ${p.date} है। UPI से या दुकान पर भरें।` }),
+    dueToday: (p) => ({ title: "आज बिल की तारीख है", body: `बिल ${p.no}: ${p.amt} की तारीख आज है। UPI से या दुकान पर भरें।` }),
+    received: (p) => ({ title: "भुगतान मिल गया", body: `दुकान को आपके ${p.amt} UPI से मिल गए। धन्यवाद!` }),
+    accepted: (p) => ({ title: "बुकिंग मंज़ूर", body: `दुकान ने आपकी बुकिंग मंज़ूर की: ${p.item}।` }),
+    ready: (p) => ({ title: "आपकी बुकिंग तैयार है", body: `${p.item} तैयार है। दुकान से ले जाएँ।` }),
+  },
+  mr: {
+    dueSoon: (p) => ({ title: "बिलाची तारीख जवळ आली", body: `बिल ${p.no}: ${p.amt} ची तारीख ${p.date} आहे. UPI ने किंवा दुकानात भरा.` }),
+    dueToday: (p) => ({ title: "आज बिलाची तारीख आहे", body: `बिल ${p.no}: ${p.amt} ची तारीख आज आहे. UPI ने किंवा दुकानात भरा.` }),
+    received: (p) => ({ title: "पैसे मिळाले", body: `दुकानाला तुमचे ${p.amt} UPI ने मिळाले. धन्यवाद!` }),
+    accepted: (p) => ({ title: "बुकिंग मंजूर", body: `दुकानाने तुमची बुकिंग मंजूर केली: ${p.item}.` }),
+    ready: (p) => ({ title: "तुमची बुकिंग तयार आहे", body: `${p.item} तयार आहे. दुकानातून घेऊन जा.` }),
+  },
+};
+
+interface Sub { endpoint: string; p256dh: string; auth: string; lang: Lang; party_id: string }
+
+let keysReady = false;
+async function setupKeys(db: SupabaseClient) {
+  if (keysReady) return;
+  const [{ data: pub }, { data: priv }] = await Promise.all([
+    db.rpc("kisan_secret", { p_name: "kisan_vapid_public" }),
+    db.rpc("kisan_secret", { p_name: "kisan_vapid_private" }),
+  ]);
+  if (!pub || !priv) throw new Error("push keys missing");
+  webpush.setVapidDetails(APP, pub as string, priv as string);
+  keysReady = true;
+}
+
+/** Marks the notification as sent; false when it was already sent before. */
+async function claim(db: SupabaseClient, shopId: string, key: string): Promise<boolean> {
+  const { data, error } = await db.from("push_log").upsert({ shop_id: shopId, key }, { onConflict: "shop_id,key", ignoreDuplicates: true }).select("key");
+  if (error) throw error;
+  return (data ?? []).length > 0;
+}
+
+async function sendTo(db: SupabaseClient, shopId: string, subs: Sub[], make: (lang: Lang) => Msg, tag: string): Promise<number> {
+  let sent = 0;
+  for (const s of subs) {
+    const m = make(s.lang);
+    const payload = JSON.stringify({ title: m.title, body: m.body, tag, url: "/k/", icon: `/k/i/${shopId}/192.png` });
+    try {
+      await webpush.sendNotification({ endpoint: s.endpoint, keys: { p256dh: s.p256dh, auth: s.auth } }, payload, { TTL: 2 * 86400, urgency: "normal" });
+      sent++;
+    } catch (e) {
+      const code = (e as { statusCode?: number }).statusCode;
+      // The phone turned notifications off or the app was removed: forget this phone.
+      if (code === 404 || code === 410) await db.from("push_subs").delete().eq("endpoint", s.endpoint);
+      else console.error("push failed", code, String(e).slice(0, 200));
+    }
+  }
+  return sent;
+}
+
+async function shopApp(db: SupabaseClient, shopId: string): Promise<Record<string, unknown> | null> {
+  const { data } = await db.from("records").select("data").eq("shop_id", shopId).eq("table_name", "shops").eq("id", shopId).maybeSingle();
+  const app = (data?.data as { kisanApp?: Record<string, unknown> } | undefined)?.kisanApp;
+  const { data: on } = await db.rpc("kisan_on", { p_shop: shopId });
+  return on ? app ?? {} : null;
+}
+
+async function subsFor(db: SupabaseClient, shopId: string, partyIds?: string[]): Promise<Sub[]> {
+  let q = db.from("push_subs").select("endpoint,p256dh,auth,lang,party_id").eq("shop_id", shopId);
+  if (partyIds) q = q.in("party_id", partyIds);
+  const { data, error } = await q;
+  if (error) throw error;
+  return (data ?? []) as Sub[];
+}
+
+/* ---------------- Events from the shop app ---------------- */
+
+async function onEvent(req: Request, db: SupabaseClient, body: Record<string, string>) {
+  const jwt = (req.headers.get("Authorization") ?? "").replace(/^Bearer\s+/i, "");
+  const shopId = String(body.shopId ?? "");
+  if (!jwt || !shopId) return json({ error: "bad_request" }, 400);
+  const user = createClient(URL_, ANON, { global: { headers: { Authorization: `Bearer ${jwt}` } }, auth: { persistSession: false } });
+  const { data: member } = await user.rpc("is_shop_member", { p_shop: shopId });
+  if (member !== true) return json({ error: "not_allowed" }, 403);
+  const app = await shopApp(db, shopId);
+  if (!app) return json({ sent: 0, why: "off" });
+  await setupKeys(db);
+
+  if (body.kind === "request") {
+    if (app.notifyRequests === false) return json({ sent: 0, why: "setting_off" });
+    const { data: r } = await db.from("farmer_requests").select("id,party_id,kind,status,amount,item,qty").eq("shop_id", shopId).eq("id", body.requestId).maybeSingle();
+    if (!r) return json({ error: "not_found" }, 404);
+    const which = r.kind === "payment" && r.status === "received" ? "received" : r.kind === "booking" && (r.status === "ready" || r.status === "accepted") ? r.status : "";
+    if (!which) return json({ sent: 0, why: "nothing_to_tell" });
+    if (!(await claim(db, shopId, `req:${r.id}:${r.status}`))) return json({ sent: 0, why: "already_sent" });
+    const subs = await subsFor(db, shopId, [r.party_id]);
+    const item = `${r.item}${Number(r.qty) > 0 ? ` × ${Number(r.qty)}` : ""}`;
+    const sent = await sendTo(db, shopId, subs, (l) => TEXT[l][which]({ amt: rupees(Number(r.amount)), item }), `req-${r.id}`);
+    return json({ sent });
+  }
+
+  if (body.kind === "post") {
+    if (app.notifyOffers === false) return json({ sent: 0, why: "setting_off" });
+    const { data: p } = await db.from("records").select("data").eq("shop_id", shopId).eq("table_name", "posts").eq("id", body.postId).eq("deleted", false).maybeSingle();
+    const post = p?.data as { id: string; title?: string; body?: string; status?: string; notify?: boolean; kind?: string } | undefined;
+    if (!post || post.status !== "live" || !post.notify) return json({ sent: 0, why: "not_live_or_not_ticked" });
+    // Only farmers who agreed to offers and news from the shop.
+    const { data: parties } = await db.from("records").select("id,data").eq("shop_id", shopId).eq("table_name", "parties").eq("deleted", false).eq("data->>marketingOk", "1");
+    const ids = (parties ?? []).map((x) => x.id as string);
+    if (!ids.length) return json({ sent: 0, why: "no_one_agreed" });
+    if (!(await claim(db, shopId, `post:${post.id}`))) return json({ sent: 0, why: "already_sent" });
+    const subs = await subsFor(db, shopId, ids);
+    const title = String(post.title ?? "").slice(0, 80);
+    const text = String(post.body ?? "").slice(0, 160);
+    const sent = await sendTo(db, shopId, subs, () => ({ title, body: text }), `post-${post.id}`);
+    return json({ sent });
+  }
+  return json({ error: "bad_kind" }, 400);
+}
+
+/* ---------------- Daily bill-date reminders ---------------- */
+
+function todayIST(): string {
+  return new Date(Date.now() + 5.5 * 3600000).toISOString().slice(0, 10);
+}
+function addDays(d: string, n: number): string {
+  const t = new Date(d + "T00:00:00Z");
+  t.setUTCDate(t.getUTCDate() + n);
+  return t.toISOString().slice(0, 10);
+}
+
+async function rows(db: SupabaseClient, shopId: string, table: string, partyId: string) {
+  const { data } = await db.from("records").select("data").eq("shop_id", shopId).eq("table_name", table).eq("deleted", false).eq("data->>partyId", partyId);
+  return (data ?? []).map((x) => x.data);
+}
+
+async function onCron(db: SupabaseClient) {
+  await setupKeys(db);
+  const today = todayIST();
+  const soon = addDays(today, 3);
+  const { data: all, error } = await db.from("push_subs").select("endpoint,p256dh,auth,lang,party_id,shop_id");
+  if (error) throw error;
+  const byShop = new Map<string, Map<string, Sub[]>>();
+  for (const s of all ?? []) {
+    const m = byShop.get(s.shop_id) ?? new Map<string, Sub[]>();
+    m.set(s.party_id, [...(m.get(s.party_id) ?? []), s as Sub]);
+    byShop.set(s.shop_id, m);
+  }
+  let sent = 0;
+  for (const [shopId, parties] of byShop) {
+    const app = await shopApp(db, shopId);
+    if (!app || app.notifyDue === false) continue;
+    for (const [partyId, subs] of parties) {
+      const { data: pr } = await db.from("records").select("data").eq("shop_id", shopId).eq("table_name", "parties").eq("id", partyId).eq("deleted", false).maybeSingle();
+      if (!pr) continue;
+      const [sales, payments, returns, adjustments] = await Promise.all(["sales", "payments", "returns", "adjustments"].map((t) => rows(db, shopId, t, partyId)));
+      const party = { ...pr.data, type: "farmer", openingBalance: Number(pr.data.openingBalance ?? 0), createdAt: pr.data.createdAt ?? today };
+      const docs = openDocsFrom(party, { sales, payments, returns, adjustments, purchases: [] });
+      const saleById = new Map(sales.map((s: { id: string }) => [s.id, s]));
+      for (const d of docs) {
+        const sale = saleById.get(d.docId) as { dueDate?: string; date: string } | undefined;
+        // Only bills given on udhaar with a real later date (not cash-day bills).
+        if (!sale || !sale.dueDate || sale.dueDate <= sale.date || d.due <= 0.5) continue;
+        const stage = d.dueDate === soon ? "dueSoon" : d.dueDate === today ? "dueToday" : "";
+        if (!stage) continue;
+        if (!(await claim(db, shopId, `due:${d.docId}:${stage}`))) continue;
+        sent += await sendTo(db, shopId, subs, (l) => TEXT[l][stage]({ no: shortNo(d.no), amt: rupees(d.due), date: niceDate(d.dueDate, l) }), `due-${d.docId}`);
+      }
+    }
+  }
+  return json({ sent, today });
+}
+
+Deno.serve(async (req) => {
+  if (req.method === "OPTIONS") return new Response("ok", { headers: cors });
+  if (req.method !== "POST") return json({ error: "post_only" }, 405);
+  const db = createClient(URL_, SERVICE, { auth: { persistSession: false } });
+  let body: Record<string, string> = {};
+  try {
+    body = await req.json();
+  } catch {
+    return json({ error: "bad_json" }, 400);
+  }
+  try {
+    if (body.mode === "cron") {
+      const { data: key } = await db.rpc("kisan_secret", { p_name: "kisan_cron_key" });
+      if (!key || body.key !== key) return json({ error: "not_allowed" }, 403);
+      return await onCron(db);
+    }
+    return await onEvent(req, db, body);
+  } catch (e) {
+    console.error(e);
+    return json({ error: "server" }, 500);
+  }
+});

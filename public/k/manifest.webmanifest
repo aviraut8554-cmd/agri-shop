@@ -1,7 +1,7 @@
 {
-  "name": "My khata",
-  "short_name": "My khata",
-  "description": "Your khata, bills and payments with your agri input shop",
+  "name": "Kisan app",
+  "short_name": "Kisan app",
+  "description": "News, offers, bookings and your account with your agri input shop",
   "id": "/k/",
   "start_url": "/k/",
   "scope": "/k/",

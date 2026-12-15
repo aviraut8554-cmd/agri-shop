@@ -52,6 +52,12 @@ export interface KisanAppSettings {
   stockIds?: string[]; // products shown in the stock list
   advancePct?: number; // default advance for bookings, % (default 10)
   timings?: string; // shop timings shown under "About shop"
+  shortName?: string; // name under the icon on the farmer's home screen (up to 12 letters)
+  icons?: { s192?: string; s512?: string }; // home-screen icons made from the logo (PNG data URLs)
+  askPin?: boolean; // farmers also type a 4-digit PIN the shop gave them
+  notifyDue?: boolean; // bill-date reminders on the phone (default on)
+  notifyRequests?: boolean; // "payment received" and "booking ready" (default on)
+  notifyOffers?: boolean; // posts with "Send a notification" ticked (default on)
 }
 
 /** Something the shop shows in the Kisan app: banner, offer, video, notice or a booking. */
@@ -65,6 +71,7 @@ export interface Post extends SyncFields {
   from: string; // yyyy-mm-dd ("" = from now)
   till: string; // yyyy-mm-dd ("" = no end)
   status: "live" | "draft" | "stopped";
+  notify?: boolean; // also send a phone notification to farmers who agreed to offers (once)
   // Booking only
   productId?: string;
   itemName?: string; // what is booked, e.g. "DAP 50kg"
@@ -162,6 +169,7 @@ export interface Party extends SyncFields {
   followUpNote?: string; // what the farmer said
   promiseAmount?: number;
   portalToken?: string; // farmer: secret part of his Kisan app link
+  portalPin?: string; // farmer: hash of his 4-digit Kisan app PIN (never the PIN itself)
 }
 
 export interface LineItem {

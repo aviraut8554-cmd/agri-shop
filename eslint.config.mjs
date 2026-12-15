@@ -12,6 +12,8 @@ const eslintConfig = defineConfig([
     "out/**",
     "build/**",
     "next-env.d.ts",
+    // Server functions run on Deno (Supabase), not in the app.
+    "supabase/functions/**",
   ]),
 ]);
 
