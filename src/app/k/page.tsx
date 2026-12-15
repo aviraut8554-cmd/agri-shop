@@ -800,7 +800,7 @@ function Home({ data, t, onBook, title, lang }: { data: PortalData; t: T; onBook
       {videos.length > 0 && (
         <section>
           <h2 className="mb-2 text-base font-bold">{t("videosFromShop")}</h2>
-          <div className="-mx-4 flex snap-x gap-2.5 overflow-x-auto px-4 pb-1">
+          <div className="-mx-4 flex snap-x scroll-px-4 gap-2.5 overflow-x-auto px-4 pb-1">
             {videos.map((p) => (
               <VideoTile key={p.id} p={p} t={t} />
             ))}
