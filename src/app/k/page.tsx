@@ -63,7 +63,7 @@ function useShopIdentity(shopId: string | undefined, name: string) {
   useEffect(() => {
     if (!shopId) return;
     const link = document.querySelector<HTMLLinkElement>('link[rel="manifest"]');
-    if (link) link.href = `/k/m/${encodeURIComponent(shopId)}`;
+    if (link) link.href = `/k/m/${encodeURIComponent(shopId)}.webmanifest`;
     let apple = document.querySelector<HTMLLinkElement>('link[rel="apple-touch-icon"]');
     if (!apple) {
       apple = document.createElement("link");

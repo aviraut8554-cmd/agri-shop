@@ -2,7 +2,7 @@ import type { Metadata, Viewport } from "next";
 
 // The farmer's app has its own install file, so farmers install their shop's app,
 // not the shop's billing app. Once the app knows the shop, it points to that shop's
-// own install file (/k/m/<shop>): the shop's name and icon on the home screen.
+// own install file (/k/m/<shop>.webmanifest): the shop's name and icon on the home screen.
 export const metadata: Metadata = {
   title: "Kisan app",
   description: "News, offers, bookings and your account with your agri input shop",

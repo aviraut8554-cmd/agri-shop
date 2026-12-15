@@ -1,6 +1,6 @@
 // The farmer app's home-screen name and icon, per shop.
 // Served on the app's own address through Vercel rewrites:
-//   /k/m/<shopId>          -> this function ?s=<shopId>&f=manifest
+//   /k/m/<shopId>.webmanifest -> this function ?s=<shopId>&f=manifest
 //   /k/i/<shopId>/<n>.png  -> this function ?s=<shopId>&f=<n>   (n = 192 or 512)
 // Only the shop's public face (name, short name, colour, icon) is shown here; no farmer data.
 import { createClient } from "npm:@supabase/supabase-js@2.49.4";

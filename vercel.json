@@ -1,6 +1,6 @@
 {
   "rewrites": [
-    { "source": "/k/m/:shop", "destination": "https://ifkxdgfciesiwkycicmy.supabase.co/functions/v1/kisan-app?s=:shop&f=manifest" },
+    { "source": "/k/m/:shop.webmanifest", "destination": "https://ifkxdgfciesiwkycicmy.supabase.co/functions/v1/kisan-app?s=:shop&f=manifest" },
     { "source": "/k/i/:shop/:size.png", "destination": "https://ifkxdgfciesiwkycicmy.supabase.co/functions/v1/kisan-app?s=:shop&f=:size" }
   ]
 }
