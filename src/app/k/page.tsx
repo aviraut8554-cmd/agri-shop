@@ -907,6 +907,7 @@ function PushTests({ t }: { t: T }) {
       await reg.showNotification(t("testLocalTitle"), {
         body: t("testLocalBody"),
         icon: "/k/icon-192.png",
+        badge: "/k/badge-96.png",
         tag: "local-test",
       });
       setMsg(t("testLocalDone"));

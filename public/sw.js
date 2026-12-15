@@ -1,6 +1,6 @@
 // Offline service worker: caches the app shell and static files so the app
 // opens and works with no internet. Data itself lives in IndexedDB.
-const VERSION = "v3";
+const VERSION = "v4";
 const CACHE = `krishi-shop-${VERSION}`;
 const ROUTES = ["/", "/billing/", "/sales/", "/purchase/", "/purchases/", "/farmers/", "/suppliers/", "/party/", "/dues/", "/products/", "/stock/", "/cashbook/", "/reports/", "/settings/", "/k/"];
 
@@ -72,7 +72,7 @@ self.addEventListener("push", (event) => {
     self.registration.showNotification(title, {
       body: d.body || "",
       icon: d.icon || "/k/icon-192.png",
-      badge: "/k/icon-192.png",
+      badge: "/k/badge-96.png",
       tag: d.tag || undefined,
       data: { url: d.url || "/k/" },
     }),
