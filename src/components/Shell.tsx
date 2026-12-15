@@ -211,6 +211,7 @@ export function Shell({ children }: { children: ReactNode }) {
                   aria-selected={activeTab?.href === i.href}
                   className={cx(
                     "whitespace-nowrap border-b-[3px] px-3 py-3 text-sm font-semibold",
+                    i.pcOnly && !full && "max-lg:hidden",
                     activeTab?.href === i.href ? "border-emerald-700 text-emerald-800" : "border-transparent text-slate-600 hover:text-slate-900",
                   )}
                 >

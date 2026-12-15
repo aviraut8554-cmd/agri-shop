@@ -20,7 +20,7 @@ export interface Section {
   also?: string[];
 }
 
-// Six sections instead of nineteen menu items. Pages inside a section show as tabs.
+// A few sections instead of nineteen menu items. Pages inside a section show as tabs.
 export const SECTIONS: Section[] = [
   { id: "today", key: "sec_today", icon: "🏠", items: [{ href: "/", key: "dashboard" }] },
   {
@@ -42,11 +42,12 @@ export const SECTIONS: Section[] = [
       { href: "/dues/", key: "dues" },
       { href: "/recovery/", key: "recovery", feature: "reminders", notStaff: true },
       { href: "/offers/", key: "offers", feature: "marketing", notStaff: true },
-      { href: "/kisan/", key: "kisanApp", feature: "kisanApp", notStaff: true, pcOnly: true },
       { href: "/suppliers/", key: "suppliers", notStaff: true },
     ],
     also: ["/party/"],
   },
+  // Its own section: managed from the PC only.
+  { id: "kisan", key: "sec_kisan", icon: "📱", items: [{ href: "/kisan/", key: "kisanApp", feature: "kisanApp", notStaff: true, pcOnly: true }] },
   {
     id: "stock",
     key: "sec_stock",
