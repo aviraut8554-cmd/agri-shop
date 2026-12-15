@@ -1,6 +1,6 @@
 "use client";
 
-import { SYNC_TABLES, db, getSetting, nowIso, setSetting, today } from "./db";
+import { SYNC_TABLES, db, dropRowCache, getSetting, nowIso, setSetting, today } from "./db";
 import { supa } from "./cloud";
 
 export const BACKUP_TABLES = [...SYNC_TABLES, "users", "settings"] as const;
@@ -67,6 +67,7 @@ export async function restoreBackup(text: string): Promise<boolean> {
       if (json.data[n].length) await db.table(n).bulkAdd(json.data[n]);
     }
   });
+  dropRowCache();
   return true;
 }
 

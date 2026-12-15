@@ -1,6 +1,8 @@
 "use client";
 
 import { useMemo, useState } from "react";
+import { useSearchParams } from "next/navigation";
+import { Suspended } from "@/components/Suspended";
 import { useLiveQuery } from "dexie-react-hooks";
 import * as XLSX from "xlsx";
 import { useApp } from "@/components/AppProvider";
@@ -44,11 +46,20 @@ const TABS: { id: Tab; label: string; perm?: "allReports" | "seeCost" }[] = [
   { id: "tally", label: "tallyEinvoice", perm: "allReports" },
 ];
 
-export default function ReportsPage() {
+export default function Page() {
+  return (
+    <Suspended>
+      <ReportsPage />
+    </Suspended>
+  );
+}
+
+function ReportsPage() {
   const { t, can } = useApp();
   const full = can("allReports");
-  const [fromSel, setFrom] = useState(addDays(today(), -30));
-  const [toSel, setTo] = useState(today());
+  const params = useSearchParams();
+  const [fromSel, setFrom] = useState(params.get("from") || addDays(today(), -30));
+  const [toSel, setTo] = useState(params.get("to") || today());
   // Billing staff see today's sales only.
   const from = full ? fromSel : today();
   const to = full ? toSel : today();

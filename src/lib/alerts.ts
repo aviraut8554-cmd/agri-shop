@@ -1,5 +1,5 @@
 import { addDays, daysBetween, fmtDate, money, r2 } from "./calc";
-import { db, getSetting, setSetting, today } from "./db";
+import { allRows, db, getSetting, setSetting, today } from "./db";
 import { openDocsAll, stockByBatch, balances } from "./ops";
 
 export type AlertLevel = "red" | "amber" | "blue";
@@ -26,7 +26,7 @@ export async function computeAlerts(t: T, opts: { owner: boolean; syncPending: n
   const push = (a: Alert) => out.push(a);
 
   /* ---------- Stock ---------- */
-  const [products, batches, qty] = await Promise.all([db.products.toArray(), db.batches.toArray(), stockByBatch()]);
+  const [products, batches, qty] = await Promise.all([allRows(db.products), allRows(db.batches), stockByBatch()]);
   const pmap = new Map(products.filter((p) => !p.deleted).map((p) => [p.id, p]));
   const perProduct = new Map<string, number>();
   const expired: { name: string; batch: string; expiry: string; qty: number; unit: string }[] = [];
@@ -65,7 +65,7 @@ export async function computeAlerts(t: T, opts: { owner: boolean; syncPending: n
   if (low.length) push({ id: `low:${low.length}`, level: "amber", group: "stock", title: fill(t("alLowStock"), { n: low.length }), detail: low.slice(0, 5).map((p) => `${p.name} (${perProduct.get(p.id)})`).join(", ") + (low.length > 5 ? "…" : ""), href: "/products/?filter=low" });
 
   /* ---------- Farmers (money to receive) ---------- */
-  const parties = new Map((await db.parties.toArray()).map((p) => [p.id, p]));
+  const parties = new Map((await allRows(db.parties)).map((p) => [p.id, p]));
   const farmerDocs = await openDocsAll("farmer");
   const fOverdue: { id: string; name: string; amt: number; days: number }[] = [];
   const fSoon: { id: string; name: string; amt: number; date: string }[] = [];
@@ -143,7 +143,7 @@ export async function computeAlerts(t: T, opts: { owner: boolean; syncPending: n
   }
 
   /* ---------- Licences ---------- */
-  for (const l of await db.licences.toArray()) {
+  for (const l of await allRows(db.licences)) {
     if (l.deleted || !l.validTill) continue;
     const days = daysBetween(td, l.validTill);
     if (days < 0) push({ id: `lic:${l.id}:x`, level: "red", group: "compliance", title: fill(t("alLicenceExpired"), { kind: l.kind === "gst" ? "GST" : t(l.kind), no: l.number }), detail: fill(t("alSince"), { date: fmtDate(l.validTill) }), href: "/settings/" });

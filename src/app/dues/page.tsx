@@ -85,6 +85,7 @@ function DuesPage() {
     return r;
   }, [rows, sort]);
   const sum = (f: (r: Row) => number) => (rows ?? []).reduce((s, r) => s + f(r), 0);
+  if (!rows) return <><PageTitle>{t("dues")}</PageTitle><div className="py-10 text-center text-slate-500" role="status">{t("loadingData")}</div></>;
   return (
     <>
       <PageTitle

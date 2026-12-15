@@ -23,6 +23,8 @@ export interface Section {
 // A few sections instead of nineteen menu items. Pages inside a section show as tabs.
 export const SECTIONS: Section[] = [
   { id: "today", key: "sec_today", icon: "🏠", items: [{ href: "/", key: "dashboard" }] },
+  // The owner's dashboard: PC only (the phone keeps the daily basics).
+  { id: "dash", key: "sec_dash", icon: "📈", items: [{ href: "/dashboard/", key: "dashPage", notStaff: true, pcOnly: true }] },
   {
     id: "sales",
     key: "sec_sales",
@@ -69,8 +71,9 @@ export const SECTIONS: Section[] = [
       { href: "/close/", key: "closeDay", notStaff: true },
       { href: "/cashbook/", key: "cashbook", notStaff: true },
       { href: "/reports/", key: "reports", notStaff: true },
-      { href: "/insights/", key: "insights", perm: "seeCost", feature: "insights" },
+      { href: "/expenses/", key: "expensesTab", notStaff: true },
     ],
+    also: ["/insights/"],
   },
   {
     id: "more",

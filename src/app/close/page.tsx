@@ -11,7 +11,7 @@ import { Icon } from "@/components/icons";
 import { useScreen } from "@/components/Screen";
 import { fmtDate, money, r2 } from "@/lib/calc";
 import { audit, db, nowIso, stamp, today } from "@/lib/db";
-import { cashBook } from "@/lib/ops";
+import { cashBook, saveCashMove } from "@/lib/ops";
 
 export default function Page() {
   return (
@@ -27,22 +27,32 @@ function ClosePage() {
   const date = useSearchParams().get("date") || today();
   const cb = useLiveQuery(() => cashBook(date), [date]);
   const [counted, setCounted] = useState<number | null>(null);
+  const [out, setOut] = useState({ bank: "", home: "" });
   const [note, setNote] = useState("");
   const [err, setErr] = useState("");
   const [busy, setBusy] = useState(false);
   useScreen({ title: t("closeDayTitle"), sub: new Date(date + "T00:00:00").toLocaleDateString("en-IN", { weekday: "short", day: "numeric", month: "short" }), back: "/" });
   if (member.role === "staff") return <Card><p className="py-4 text-center text-slate-600">{t("ownerOnly")}</p></Card>;
   if (!cb) return null;
-  const diff = counted === null ? 0 : r2(counted - cb.closing);
+  const outBank = Math.max(Number(out.bank) || 0, 0);
+  const outHome = Math.max(Number(out.home) || 0, 0);
+  // What should stay in the drawer after the cash taken out now.
+  const expected = r2(cb.closing - outBank - outHome);
+  const diff = counted === null ? 0 : r2(counted - expected);
   const closed = cb.closed;
 
   const close = async () => {
     setErr("");
     if (counted === null) return setErr(t("closeNeedCount"));
     if (diff !== 0 && !note.trim()) return setErr(t("closeNeedNote"));
+    if (expected < 0) return setErr(t("closeOutTooMuch"));
     setBusy(true);
     try {
-      const d = stamp(ctx.shopId, ctx.user, { date, expectedCash: cb.closing, countedCash: counted, note: note.trim() });
+      await saveCashMove(ctx, date, "bank", outBank);
+      await saveCashMove(ctx, date, "home", outHome);
+      setOut({ bank: "", home: "" });
+      const now = await cashBook(date);
+      const d = stamp(ctx.shopId, ctx.user, { date, expectedCash: now.closing, countedCash: counted, note: note.trim() });
       await db.dayClosings.add(d);
       await audit(ctx.shopId, ctx.user, "dayClosings", d.id, "create", `${date} diff ${diff}`);
     } finally {
@@ -64,7 +74,12 @@ function ClosePage() {
     { label: t("closeCashOut"), v: cb.cashOut, sign: "−" },
     { label: t("closeExpenses"), v: cb.expCash, sign: "−" },
     { label: t("refundCash"), v: cb.refundCash, sign: "−" },
+    { label: t("cashAdded"), v: cb.added, sign: "+" },
   ] as L[]).filter((l) => l.sign === "" || l.v !== 0);
+  const doneOut = ([
+    { label: t("toBank"), v: cb.toBank },
+    { label: t("toHome"), v: cb.toHome },
+  ]).filter((l) => l.v !== 0);
   const notInDrawer = r2(cb.upiSales + cb.bankIn);
 
   return (
@@ -88,11 +103,39 @@ function ClosePage() {
             </div>
           ))}
           <div className="flex justify-between pt-3 text-lg font-bold">
-            <span>{t("closeExpected")}</span>
-            <span>{money(cb.closing)}</span>
+            <span>{t("closeBeforeOut")}</span>
+            <span id="close-before-out">{money(cb.beforeOut)}</span>
           </div>
         </div>
         {notInDrawer > 0 && <p className="mt-2 text-xs text-slate-500">{t("closeUpiNote").replace("{amt}", money(notInDrawer))}</p>}
+      </Card>
+
+      <Card className="mt-3 border-2 border-emerald-600" title={t("closeTakeOut")}>
+        {doneOut.length > 0 && (
+          <div className="mb-3 divide-y divide-slate-100 rounded-lg bg-slate-50 px-3 text-[15px]">
+            {doneOut.map((l) => (
+              <div key={l.label} className="flex justify-between py-2"><span className="text-slate-600">{l.label} · {t("alreadyToday")}</span><span className="font-semibold text-orange-700">− {money(l.v)}</span></div>
+            ))}
+          </div>
+        )}
+        {!closed && (
+          <div className="grid gap-3">
+            <label className="block">
+              <span className="mb-1 block text-sm font-semibold">{t("toBank")}</span>
+              <input id="out-bank" type="number" inputMode="decimal" min="0" step="any" value={out.bank} onChange={(e) => setOut({ ...out, bank: e.target.value })} className="h-12 w-full rounded-xl border border-slate-300 bg-white px-3 text-lg" placeholder="0" />
+              <span className="mt-1 block text-xs text-slate-500">{t("toBankHint")}</span>
+            </label>
+            <label className="block">
+              <span className="mb-1 block text-sm font-semibold">{t("toHome")}</span>
+              <input id="out-home" type="number" inputMode="decimal" min="0" step="any" value={out.home} onChange={(e) => setOut({ ...out, home: e.target.value })} className="h-12 w-full rounded-xl border border-slate-300 bg-white px-3 text-lg" placeholder="0" />
+              <span className="mt-1 block text-xs text-slate-500">{t("toHomeHint")}</span>
+            </label>
+          </div>
+        )}
+        <div className="mt-3 flex justify-between border-t border-slate-200 pt-3 text-lg font-bold">
+          <span>{t("closeExpected")}</span>
+          <span id="close-expected" className={expected < 0 ? "text-red-700" : ""}>{money(closed ? closed.expectedCash : expected)}</span>
+        </div>
       </Card>
 
       {closed ? (

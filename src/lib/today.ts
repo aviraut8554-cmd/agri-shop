@@ -1,8 +1,9 @@
 // "What to do today" for the dashboard: a few grouped tasks, each with one action.
 import { addDays, daysBetween, r2 } from "./calc";
-import { db, today } from "./db";
+import { allRows, db, today } from "./db";
 import { cashBook, openDocsAll, stockByBatch } from "./ops";
 import { schemeProgress } from "./ops2";
+import { expensesOfMonth } from "./expenses";
 import type { Feature } from "./types";
 
 export interface Task {
@@ -35,7 +36,7 @@ export async function loadToday(opts: { owner: boolean; staff: boolean; has: (f:
     db.sales.where("date").equals(td).toArray(),
     db.payments.where("date").equals(td).toArray(),
     cashBook(td),
-    db.parties.toArray(),
+    allRows(db.parties),
   ]);
   const active = sales.filter((s) => s.status === "active");
   const pmap = new Map(parties.map((p) => [p.id, p]));
@@ -78,7 +79,7 @@ export async function loadToday(opts: { owner: boolean; staff: boolean; has: (f:
   }
 
   /* Stock: out / low, expired, expiring. */
-  const [products, batches, q] = await Promise.all([db.products.toArray(), db.batches.toArray(), stockByBatch()]);
+  const [products, batches, q] = await Promise.all([allRows(db.products), allRows(db.batches), stockByBatch()]);
   const per = new Map<string, number>();
   const expired: string[] = [];
   const expiring: string[] = [];
@@ -104,7 +105,7 @@ export async function loadToday(opts: { owner: boolean; staff: boolean; has: (f:
     tasks.push({ id: "expiring", level: "amber", icon: "⏳", title: "tdExpiring", params: { n: new Set(expiring).size }, detail: names([...new Set(expiring)]), action: "tdSellFirst", href: "/products/?filter=near" });
 
   /* Licences. */
-  const lic = (await db.licences.toArray()).filter((l) => !l.deleted && l.validTill && l.validTill <= addDays(td, 60));
+  const lic = (await allRows(db.licences)).filter((l) => !l.deleted && l.validTill && l.validTill <= addDays(td, 60));
   if (lic.length && !opts.staff) {
     const first = lic.sort((a, b) => a.validTill.localeCompare(b.validTill))[0];
     tasks.push({ id: "licence", level: first.validTill < td || daysBetween(td, first.validTill) <= 15 ? "red" : "amber", icon: "📜", title: "tdLicence", params: { n: lic.length, days: daysBetween(td, first.validTill) }, detail: lic.map((l) => l.number).join(", "), action: "tdSee", href: "/settings/" });
@@ -116,6 +117,20 @@ export async function loadToday(opts: { owner: boolean; staff: boolean; has: (f:
     const hadSales = (await db.sales.where("date").equals(y).count()) > 0;
     const closed = (await db.dayClosings.where("date").equals(y).toArray()).some((c) => !c.deleted);
     if (hadSales && !closed) tasks.push({ id: "close", level: "amber", icon: "🧮", title: "tdCloseDay", params: {}, detail: "", action: "tdSee", href: `/close/?date=${y}` });
+  }
+
+  /* Monthly bills (rent, salaries, electricity) that fell due this month and are not paid yet. */
+  if (opts.owner) {
+    const shop = (await allRows(db.shops))[0];
+    const list = shop?.monthlyExpenses ?? [];
+    if (list.length) {
+      const month = td.slice(0, 7);
+      const paid = new Set((await expensesOfMonth(month)).map((e) => e.monthlyId).filter(Boolean));
+      const due = list.filter((m) => m.day <= Number(td.slice(8, 10)) && !paid.has(m.id));
+      if (due.length) {
+        tasks.push({ id: "monthly", level: "amber", icon: "🗓", title: "tdMonthly", params: { n: due.length, amt: Math.round(due.reduce((s, m) => s + m.amount, 0)).toLocaleString("en-IN") }, detail: names(due.map((m) => (m.note ? `${m.head} (${m.note})` : m.head))), action: "tdPayNow", href: "/expenses/" });
+      }
+    }
   }
 
   /* Company schemes ending within 15 days with a slab still in reach. */

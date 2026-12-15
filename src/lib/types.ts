@@ -39,6 +39,7 @@ export interface Shop extends SyncFields {
   staffCanPurchase?: 0 | 1; // billing staff may enter purchases (default yes)
   features?: Partial<Record<Feature, 0 | 1>>; // optional parts of the app (missing = on)
   kisanApp?: KisanAppSettings; // what farmers see in the Kisan app (Pro Max)
+  monthlyExpenses?: MonthlyExpense[]; // rent, salaries, electricity… reminded on Today when due
 }
 
 /** Shop-side settings for the farmer app. */
@@ -261,6 +262,25 @@ export interface Expense extends SyncFields {
   amount: number;
   mode: PayMode;
   note: string;
+  monthlyId?: string; // set when this pays a monthly expense
+}
+
+/** Cash that leaves or enters the drawer without being income or an expense. */
+export interface CashMove extends SyncFields {
+  date: string;
+  kind: "bank" | "home" | "add"; // bank = deposited in bank, home = owner took home, add = cash put into the drawer
+  amount: number;
+  note: string;
+}
+
+/** A bill that comes every month (rent, salary, electricity). */
+export interface MonthlyExpense {
+  id: string;
+  head: string;
+  amount: number; // usual amount; the actual can differ when paid
+  day: number; // day of the month it falls due (1-28)
+  mode: PayMode;
+  note: string; // e.g. the staff member's name for a salary
 }
 
 export interface DayClosing extends SyncFields {

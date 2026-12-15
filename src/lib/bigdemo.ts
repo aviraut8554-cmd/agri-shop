@@ -71,6 +71,13 @@ export async function generateBigShop(shopId: string, endDate: string, onProgres
       pin: "412210",
       upiId: "saikrishi@upi",
       features: { estimates: 1, orders: 1, schemes: 1, interest: 0, insights: 1, compliance: 1 },
+      monthlyExpenses: [
+        { id: "m-rent", head: "Rent", amount: 15000, day: 1, mode: "bank" as const, note: "Shop rent" },
+        { id: "m-rahul", head: "Salary", amount: 14000, day: 1, mode: "bank" as const, note: "Rahul" },
+        { id: "m-sagar", head: "Salary", amount: 11000, day: 1, mode: "cash" as const, note: "Sagar (helper)" },
+        { id: "m-light", head: "Electricity", amount: 2500, day: 5, mode: "upi" as const, note: "MSEB" },
+        { id: "m-phone", head: "Phone / internet", amount: 599, day: 15, mode: "upi" as const, note: "" },
+      ],
     }),
     id: shopId,
   });
@@ -284,8 +291,8 @@ export async function generateBigShop(shopId: string, endDate: string, onProgres
   };
   const openPurchases: Purchase[] = [];
 
-  const expense = async (date: string, head: string, amount: number, mode: "cash" | "bank" | "upi", note = "") => {
-    const e = stamp(shopId, "Avi", { date, head, amount, mode, note });
+  const expense = async (date: string, head: string, amount: number, mode: "cash" | "bank" | "upi", note = "", monthlyId = "") => {
+    const e = stamp(shopId, "Avi", { date, head, amount, mode, note, ...(monthlyId ? { monthlyId } : {}) });
     await db.expenses.add(e);
     await audit(shopId, "Avi", "expenses", e.id, "create", `${head} ${amount}`);
   };
@@ -497,18 +504,27 @@ export async function generateBigShop(shopId: string, endDate: string, onProgres
     // Expenses
     setClock(day, 18, 0);
     if (day.endsWith("-01")) {
-      await expense(day, "Rent", 15000, "bank", "Shop rent");
-      await expense(day, "Salary", 14000, "bank", "Rahul");
-      await expense(day, "Salary", 11000, "cash", "Sagar (helper)");
-      await expense(day, "Electricity", ri(1800, 3200), "upi", "MSEB bill");
+      await expense(day, "Rent", 15000, "bank", "Shop rent", "m-rent");
+      await expense(day, "Salary", 14000, "bank", "Rahul", "m-rahul");
+      await expense(day, "Salary", 11000, "cash", "Sagar (helper)", "m-sagar");
     }
+    if (day.endsWith("-05")) await expense(day, "Electricity", ri(1800, 3200), "upi", "MSEB", "m-light");
     if (rnd() < 0.85) await expense(day, "Tea / misc", ri(40, 160), "cash");
     if (rnd() < 0.08) await expense(day, "Transport", ri(5, 30) * 100, "cash", "Tempo");
-    if (day.endsWith("-15") && rnd() < 0.5) await expense(day, "Phone / internet", 599, "upi");
+    if (day.endsWith("-15") && !isToday) await expense(day, "Phone / internet", 599, "upi", "", "m-phone");
 
     // Close the day (not today)
     if (!isToday) {
       setClock(day, 20, ri(0, 30));
+      // Evening: most of the cash goes to the bank; now and then the owner takes some home.
+      const pre = await ops.cashBook(day);
+      const keep = ri(4, 9) * 1000;
+      if (pre.closing > keep + 3000) {
+        const home = rnd() < 0.06 ? Math.min(ri(5, 20) * 1000, Math.floor((pre.closing - keep) / 1000) * 1000) : 0;
+        const bank = Math.floor((pre.closing - keep - home) / 1000) * 1000;
+        if (home > 0) await ops.saveCashMove(owner, day, "home", home, "Household");
+        if (bank > 0) await ops.saveCashMove(owner, day, "bank", bank, "Deposit");
+      }
       const cb = await ops.cashBook(day);
       const diff = rnd() < 0.08 ? ri(-5, 3) * 10 : 0;
       await db.dayClosings.add(stamp(shopId, "Avi", { date: day, expectedCash: cb.closing, countedCash: r2(cb.closing + diff), note: diff ? "Small difference" : "" }));

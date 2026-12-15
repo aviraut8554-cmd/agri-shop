@@ -2,7 +2,7 @@
 
 import { useMemo, useRef, useState } from "react";
 import { useLiveQuery } from "dexie-react-hooks";
-import { db, stamp } from "@/lib/db";
+import { allRows, db, stamp } from "@/lib/db";
 import { stockByProduct } from "@/lib/ops";
 import { matchScore } from "@/lib/search";
 import type { Party, PartyType, Product } from "@/lib/types";
@@ -15,7 +15,7 @@ export function ProductSearch({ onPick, autoFocus, inputId = "item-search" }: { 
   const [q, setQ] = useState("");
   const [hi, setHi] = useState(0);
   const ref = useRef<HTMLInputElement>(null);
-  const products = useLiveQuery(() => db.products.toArray(), []);
+  const products = useLiveQuery(() => allRows(db.products), []);
   const stock = useLiveQuery(() => stockByProduct(), []);
   const list = useMemo(
     () =>

@@ -4,6 +4,7 @@ import type {
   Batch,
   DayClosing,
   Expense,
+  CashMove,
   Licence,
   OutboxEntry,
   Party,
@@ -40,6 +41,7 @@ export class AgriDB extends Dexie {
   returns!: Table<Return, string>;
   payments!: Table<Payment, string>;
   expenses!: Table<Expense, string>;
+  cashMoves!: Table<CashMove, string>;
   dayClosings!: Table<DayClosing, string>;
   licences!: Table<Licence, string>;
   audit!: Table<AuditEntry, string>;
@@ -85,6 +87,7 @@ export class AgriDB extends Dexie {
     });
     this.version(4).stores({ handles: "key" });
     this.version(5).stores({ posts: "id, kind, status, till" });
+    this.version(6).stores({ cashMoves: "id, date, kind" });
   }
 }
 
@@ -94,7 +97,7 @@ export const db = new AgriDB();
 export const SYNC_TABLES = [
   "shops", "products", "batches", "stockMoves", "parties", "sales", "purchases",
   "returns", "payments", "expenses", "dayClosings", "licences", "audit", "devices",
-  "adjustments", "estimates", "purchaseOrders", "schemes", "posChecks", "posts",
+  "adjustments", "estimates", "purchaseOrders", "schemes", "posChecks", "posts", "cashMoves",
 ] as const;
 export type SyncTable = (typeof SYNC_TABLES)[number];
 
@@ -118,14 +121,61 @@ export function isWriteLocked(): string {
 }
 const ALWAYS_WRITABLE = new Set<string>(["shops", "devices"]);
 
+/* ---------- Whole-table read cache ----------
+ * Big shops have tens of thousands of bills and stock moves. Many screens (and the
+ * bell) read whole tables; reading them again on every screen made pages take
+ * several seconds. allRows() keeps one copy per table in memory and reads again
+ * only after a write to that table (local or from the cloud) has happened. */
+const tableVersion = new Map<string, number>();
+const bumped = new WeakMap<object, Set<string>>();
+function bump(name: string, tx?: unknown) {
+  tableVersion.set(name, (tableVersion.get(name) ?? 0) + 1);
+  if (!tx) return;
+  // Also after the commit, so a read that started before it is not kept.
+  const seen = bumped.get(tx as object) ?? new Set<string>();
+  if (seen.has(name)) return;
+  seen.add(name);
+  bumped.set(tx as object, seen);
+  (tx as { on?: (ev: string, fn: () => void) => void }).on?.("complete", () => bump(name));
+}
+const rowCache = new Map<string, { v: number; data: unknown[] }>();
+const inflight = new Map<string, { v: number; p: Promise<unknown[]> }>();
+export async function allRows<T>(table: Table<T, string>): Promise<T[]> {
+  const name = table.name;
+  await table.count(); // cheap; lets a live query know this table matters
+  const v = tableVersion.get(name) ?? 0;
+  const c = rowCache.get(name);
+  if (c && c.v === v) return c.data.slice() as T[];
+  const f = inflight.get(name);
+  if (f && f.v === v) return ((await f.p) as T[]).slice();
+  const p = table.toArray().then((d) => {
+    if ((tableVersion.get(name) ?? 0) === v) rowCache.set(name, { v, data: d });
+    if (inflight.get(name)?.p === p) inflight.delete(name);
+    return d as unknown[];
+  });
+  inflight.set(name, { v, p });
+  return ((await p) as T[]).slice();
+}
+/** Forget every cached table (after clearing local data or a restore). */
+export function dropRowCache() {
+  rowCache.clear();
+  inflight.clear();
+  for (const k of [...tableVersion.keys()]) bump(k);
+}
+
 for (const name of SYNC_TABLES) {
   const table = db.table(name);
+  table.hook("deleting", (_key, _obj, tx) => {
+    bump(name, tx);
+  });
   table.hook("creating", (_key, obj, tx) => {
+    bump(name, tx);
     const remote = (tx as unknown as MarkedTx).__remote;
     if (!remote && writeLock && !ALWAYS_WRITABLE.has(name)) throw new Error("errReadOnly");
     (obj as { _dirty?: number })._dirty = remote ? 0 : 1;
   });
   table.hook("updating", (mods, _key, _obj, tx) => {
+    bump(name, tx);
     if ((tx as unknown as MarkedTx).__remote) return undefined;
     if ("_dirty" in (mods as object)) return undefined;
     if (writeLock && !ALWAYS_WRITABLE.has(name)) throw new Error("errReadOnly");

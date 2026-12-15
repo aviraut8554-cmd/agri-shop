@@ -1,23 +1,35 @@
 "use client";
 
 import Link from "next/link";
+import { useSearchParams } from "next/navigation";
+import { Suspended } from "@/components/Suspended";
 import { useState } from "react";
 import { useLiveQuery } from "dexie-react-hooks";
 import { useApp } from "@/components/AppProvider";
 import { Badge, Button, Card, Field, Input, NumInput, PageTitle, Select, Stat, Table } from "@/components/ui";
 import { money } from "@/lib/calc";
 import { audit, db, nowIso, stamp, today } from "@/lib/db";
-import { cashBook } from "@/lib/ops";
+import { cashBook, deleteCashMove, saveCashMove } from "@/lib/ops";
 import { ExportBar } from "@/components/Export";
+import { EXPENSE_HEADS } from "@/lib/expenses";
 import type { Expense, PayMode } from "@/lib/types";
 
-const HEADS = ["Rent", "Salary", "Transport", "Electricity", "Hamali / loading", "Tea / misc", "Other"];
+const HEADS = EXPENSE_HEADS;
 
-export default function CashbookPage() {
+export default function Page() {
+  return (
+    <Suspended>
+      <CashbookPage />
+    </Suspended>
+  );
+}
+
+function CashbookPage() {
   const { t, ctx, can } = useApp();
-  const [date, setDate] = useState(today());
+  const [date, setDate] = useState(useSearchParams().get("date") || today());
   const cb = useLiveQuery(() => cashBook(date), [date]);
   const [exp, setExp] = useState({ head: HEADS[0], amount: 0, mode: "cash" as PayMode, note: "" });
+  const [mv, setMv] = useState({ kind: "bank" as "bank" | "home" | "add", amount: 0, note: "" });
   if (!cb) return null;
   const locked = !!cb.closed;
 
@@ -34,6 +46,13 @@ export default function CashbookPage() {
     await db.expenses.update(e.id, { deleted: 1, updatedAt: nowIso() });
     await audit(ctx.shopId, ctx.user, "expenses", e.id, "delete", `${e.head} ${e.amount}`);
   };
+
+  const addMove = async () => {
+    if (!(mv.amount > 0) || locked) return;
+    await saveCashMove(ctx, date, mv.kind, mv.amount, mv.note);
+    setMv({ ...mv, amount: 0, note: "" });
+  };
+  const moveLabel = (k: string) => (k === "bank" ? t("toBank") : k === "home" ? t("toHome") : t("cashAdded"));
 
   const reopen = async () => {
     if (!cb.closed) return;
@@ -64,6 +83,9 @@ export default function CashbookPage() {
                   { Item: "Expenses (bank)", Amount: -cb.expBank },
                   { Item: "Cash refunds", Amount: -cb.refundCash },
                   { Item: "Purchase return cash in", Amount: cb.refundIn },
+                  { Item: "Cash put into the drawer", Amount: cb.added },
+                  { Item: "Sent to bank", Amount: -cb.toBank },
+                  { Item: "Owner took home", Amount: -cb.toHome },
                   { Item: "Closing cash", Amount: cb.closing },
                 ],
                 Bills: cb.sales.map((x) => ({ Bill: x.billNo, Party: x.partyName, Total: x.total, Cash: x.paidCash, UPI: x.paidUpi, Credit: x.credit })),
@@ -94,12 +116,43 @@ export default function CashbookPage() {
               <Line label={`${t("suppliers")} — ${t("paid")} (${t("cash")})`} v={cb.cashOut} minus />
               <Line label={`${t("expenses")} (${t("cash")})`} v={cb.expCash} minus />
               {cb.refundCash > 0 && <Line label={t("refundCash")} v={cb.refundCash} minus />}
+              {cb.added > 0 && <Line label={t("cashAdded")} v={cb.added} plus />}
+              {cb.toBank > 0 && <Line label={t("toBank")} v={cb.toBank} minus />}
+              {cb.toHome > 0 && <Line label={t("toHome")} v={cb.toHome} minus />}
               <tr className="font-bold"><td>{t("closingCash")}</td><td className="text-right">{money(cb.closing)}</td></tr>
             </tbody>
           </Table>
           <div className="mt-3 text-sm text-slate-600">
             {t("upi")} {t("sales")}: {money(cb.upiSales)} · {t("bank")}/{t("upi")} in: {money(cb.bankIn)} · out: {money(cb.bankOut + cb.expBank)}
           </div>
+        </Card>
+        <Card title={t("cashMovesTitle")}>
+          <p className="mb-2 text-xs text-slate-500">{t("cashMovesHint")}</p>
+          {!locked && (
+            <div className="mb-3 grid grid-cols-2 gap-2 sm:grid-cols-4">
+              <Field label={t("moveWhat")}>
+                <Select id="move-kind" value={mv.kind} onChange={(e) => setMv({ ...mv, kind: e.target.value as "bank" | "home" | "add" })}>
+                  {(["bank", "home", "add"] as const).map((k) => <option key={k} value={k}>{moveLabel(k)}</option>)}
+                </Select>
+              </Field>
+              <Field label={t("amount")}><NumInput value={mv.amount} onChange={(n) => setMv({ ...mv, amount: n })} /></Field>
+              <Input className="self-end" placeholder={t("notes")} value={mv.note} onChange={(e) => setMv({ ...mv, note: e.target.value })} />
+              <div className="flex items-end"><Button id="move-add" className="w-full" disabled={!(mv.amount > 0)} onClick={addMove}>{t("add")}</Button></div>
+            </div>
+          )}
+          <Table>
+            <tbody>
+              {cb.moves.length === 0 && <tr><td className="text-sm text-slate-500">{t("noCashMoves")}</td></tr>}
+              {cb.moves.map((m) => (
+                <tr key={m.id}>
+                  <td>{moveLabel(m.kind)}</td><td>{m.note}</td><td className="text-right">{m.kind === "add" ? "+ " : "− "}{money(m.amount)}</td>
+                  <td className="w-10 text-right">
+                    {!locked && <button aria-label={t("delete")} title={t("delete")} className="px-2 text-slate-400 hover:text-red-600" onClick={() => { if (confirm(`${t("delete")}: ${moveLabel(m.kind)} ${money(m.amount)}?`)) void deleteCashMove(ctx, m.id); }}>×</button>}
+                  </td>
+                </tr>
+              ))}
+            </tbody>
+          </Table>
         </Card>
         <Card title={t("expenses")}>
           {!locked && (

@@ -7,7 +7,7 @@ import * as XLSX from "xlsx";
 import { useApp } from "@/components/AppProvider";
 import { Badge, Button, Card, Empty, Field, Input, Modal, NumInput, PageTitle, Select, Stat, Table } from "@/components/ui";
 import { addDays, daysBetween, fmtDate, money, r2 } from "@/lib/calc";
-import { db, today } from "@/lib/db";
+import { allRows, db, today } from "@/lib/db";
 import { adjustStock, stockByBatch } from "@/lib/ops";
 import { matchScore } from "@/lib/search";
 import type { Batch, MoveReason, Product } from "@/lib/types";
@@ -20,7 +20,7 @@ interface BRow {
 }
 
 async function load() {
-  const [products, batches, q, purchases] = await Promise.all([db.products.toArray(), db.batches.toArray(), stockByBatch(), db.purchases.toArray()]);
+  const [products, batches, q, purchases] = await Promise.all([allRows(db.products), allRows(db.batches), stockByBatch(), allRows(db.purchases)]);
   const pmap = new Map(products.map((p) => [p.id, p]));
   const boughtIn = new Map<string, string>();
   for (const pu of purchases) if (pu.status === "active") for (const i of pu.items) boughtIn.set(i.batchId, pu.id);
@@ -54,6 +54,7 @@ export default function StockPage() {
     for (const r of data?.rows ?? []) m.set(r.product.id, r2((m.get(r.product.id) ?? 0) + r.qty));
     return m;
   }, [data]);
+  if (!data) return <>{<PageTitle>{t("stock")}</PageTitle>}<div className="py-10 text-center text-slate-500" role="status">{t("loadingData")}</div></>;
   const low = (data?.products ?? []).filter((p) => p.active && (byProduct.get(p.id) ?? 0) <= p.reorderLevel);
   const value = inStock.reduce((s, r) => s + r.qty * r.batch.purchaseRate, 0);
 

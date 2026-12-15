@@ -40,7 +40,7 @@ export function PartiesList({ type }: { type: PartyType }) {
           )}
         </div>
         <div className="mb-2 text-sm text-slate-600">
-          {list.length} · {t("balance")} <b>{money(total)}</b>
+          {list.length} · {t("balance")} <b>{bal ? money(total) : "…"}</b>
         </div>
         {list.length === 0 ? (
           <Empty>{t("noData")}</Empty>
@@ -50,7 +50,7 @@ export function PartiesList({ type }: { type: PartyType }) {
               <tr>
                 <th>{t("name")}</th>
                 <th>{type === "farmer" ? t("village") : t("creditDays")}</th>
-                <th>{t("phone")}</th>
+                <th className="max-sm:hidden">{t("phone")}</th>
                 <th className="text-right">{t("balance")}</th>
               </tr>
             </thead>
@@ -64,8 +64,8 @@ export function PartiesList({ type }: { type: PartyType }) {
                       {p.nameLocal && <span className="text-slate-500"> · {p.nameLocal}</span>}
                     </td>
                     <td>{type === "farmer" ? p.village : p.creditDays}</td>
-                    <td>{p.phone && <a href={`tel:${p.phone}`}>{p.phone}</a>}</td>
-                    <td className={`text-right font-semibold ${b > 0 ? "text-red-700" : ""}`}>{money(b)}</td>
+                    <td className="max-sm:hidden">{p.phone && <a href={`tel:${p.phone}`}>{p.phone}</a>}</td>
+                    <td className={`text-right font-semibold ${b > 0 ? "text-red-700" : ""}`}>{bal ? money(b) : "…"}</td>
                   </tr>
                 );
               })}

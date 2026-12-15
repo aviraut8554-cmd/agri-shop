@@ -1,5 +1,5 @@
 import { addDays, daysBetween, r2 } from "./calc";
-import { db, today } from "./db";
+import { allRows, db, today } from "./db";
 import { openDocsAll, stockByBatch } from "./ops";
 import type { Category, Sale } from "./types";
 
@@ -175,9 +175,9 @@ export async function computeInsights(range: Range): Promise<Insights> {
   const [cur, prv, batches, products, parties, allSalesIdx] = await Promise.all([
     loadRange(range),
     loadRange(prevRange),
-    db.batches.toArray(),
-    db.products.toArray(),
-    db.parties.toArray(),
+    allRows(db.batches),
+    allRows(db.products),
+    allRows(db.parties),
     db.sales.orderBy("date").toArray(),
   ]);
   const cost = new Map(batches.map((b) => [b.id, b.purchaseRate]));

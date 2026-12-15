@@ -9,7 +9,7 @@ import { NoProducts } from "@/components/StartSetup";
 import { useApp } from "@/components/AppProvider";
 import { Badge, Button, Card, Empty, Field, Input, Modal, NumInput, PageTitle, Select, Table } from "@/components/ui";
 import { CATALOG, searchCatalog } from "@/lib/catalog";
-import { audit, db, nowIso, stamp } from "@/lib/db";
+import { allRows, audit, db, nowIso, stamp } from "@/lib/db";
 import { addOpeningStock, batchesWithStock, stockByBatch } from "@/lib/ops";
 import { addDays, daysBetween, fmtDate, r2 } from "@/lib/calc";
 import { today } from "@/lib/db";
@@ -59,7 +59,7 @@ interface StockInfo {
 async function stockInfo(): Promise<Map<string, StockInfo>> {
   const td = today();
   const near = addDays(td, 90);
-  const [batches, q] = await Promise.all([db.batches.toArray(), stockByBatch()]);
+  const [batches, q] = await Promise.all([allRows(db.batches), stockByBatch()]);
   const m = new Map<string, StockInfo>();
   for (const b of batches) {
     if (b.deleted) continue;
@@ -156,7 +156,7 @@ function ProductsPage() {
               className={`${!moreFilters && filter !== f && !["", "low", "near"].includes(f) && !(f === "expired" && counts.expired) ? "ph-hide " : ""}rounded-full px-3 py-1.5 text-sm font-medium ${filter === f ? "bg-emerald-700 text-white" : f === "expired" && counts.expired ? "bg-red-50 text-red-700 ring-1 ring-red-200" : "bg-slate-100 text-slate-700"}`}
             >
               {t(label)}
-              {f && counts[f] ? ` (${counts[f]})` : ""}
+              {f && info && counts[f] ? ` (${counts[f]})` : ""}
             </button>
           ))}
           {!moreFilters && (

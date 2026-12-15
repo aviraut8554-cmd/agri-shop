@@ -1,4 +1,4 @@
-import { audit, db, getSetting, nowIso, setSetting, stamp, today, uid } from "./db";
+import { allRows, audit, db, getSetting, nowIso, setSetting, stamp, today, uid } from "./db";
 import { addDays, fy, r2, totals } from "./calc";
 import { ledgerFrom, openDocsFrom, type LedgerRow, type OpenDoc, type PartyData } from "./khata";
 export type { LedgerRow, OpenDoc } from "./khata";
@@ -24,7 +24,7 @@ export interface Ctx {
 /** Stock quantity per batch id, from all stock moves. */
 export async function stockByBatch(): Promise<Map<string, number>> {
   const map = new Map<string, number>();
-  for (const m of await db.stockMoves.toArray()) {
+  for (const m of await allRows(db.stockMoves)) {
     if (!m.deleted) map.set(m.batchId, (map.get(m.batchId) ?? 0) + m.qty);
   }
   for (const [k, v] of map) map.set(k, r2(v));
@@ -33,7 +33,7 @@ export async function stockByBatch(): Promise<Map<string, number>> {
 
 export async function stockByProduct(): Promise<Map<string, number>> {
   const map = new Map<string, number>();
-  for (const m of await db.stockMoves.toArray()) {
+  for (const m of await allRows(db.stockMoves)) {
     if (!m.deleted) map.set(m.productId, (map.get(m.productId) ?? 0) + m.qty);
   }
   for (const [k, v] of map) map.set(k, r2(v));
@@ -458,10 +458,10 @@ export async function returnedQty(refId: string): Promise<Map<string, number>> {
 
 export async function allocatedTo(docId: string): Promise<number> {
   let s = 0;
-  await db.payments.each((p) => {
-    if (p.deleted) return;
+  for (const p of await allRows(db.payments)) {
+    if (p.deleted) continue;
     for (const a of p.allocations) if (a.docId === docId) s += a.amount;
-  });
+  }
   return r2(s);
 }
 
@@ -484,12 +484,12 @@ export async function openDocs(party: Party): Promise<OpenDoc[]> {
 /** Bill-wise dues for every party of a type, loading each table once (Dues screen). */
 export async function openDocsAll(type: "farmer" | "supplier"): Promise<Map<string, OpenDoc[]>> {
   const [parties, payments, sales, purchases, returns, adjustments] = await Promise.all([
-    db.parties.where("type").equals(type).toArray(),
-    db.payments.toArray(),
-    type === "farmer" ? db.sales.toArray() : Promise.resolve([] as Sale[]),
-    type === "supplier" ? db.purchases.toArray() : Promise.resolve([] as Purchase[]),
-    db.returns.toArray(),
-    db.adjustments.toArray(),
+    allRows(db.parties).then((ps) => ps.filter((p) => p.type === type)),
+    allRows(db.payments),
+    type === "farmer" ? allRows(db.sales) : Promise.resolve([] as Sale[]),
+    type === "supplier" ? allRows(db.purchases) : Promise.resolve([] as Purchase[]),
+    allRows(db.returns),
+    allRows(db.adjustments),
   ]);
   const by = new Map<string, PartyData>();
   const get = (id: string) => {
@@ -521,33 +521,28 @@ export async function ledger(party: Party): Promise<{ rows: LedgerRow[]; balance
 
 /** Balances for all parties of a type (fast path for lists). */
 export async function balances(type: "farmer" | "supplier"): Promise<Map<string, number>> {
-  const parties = await db.parties.where("type").equals(type).toArray();
+  const parties = (await allRows(db.parties)).filter((p) => p.type === type);
   const m = new Map<string, number>();
   for (const p of parties) m.set(p.id, p.openingBalance || 0);
   const add = (id: string, n: number) => {
     if (m.has(id)) m.set(id, r2((m.get(id) ?? 0) + n));
   };
-  if (type === "farmer") {
-    await db.sales.each((s) => {
-      if (s.status === "active" && s.partyId) add(s.partyId, s.credit);
-    });
-  } else {
-    await db.purchases.each((p) => {
-      if (p.status === "active") add(p.supplierId, p.total);
-    });
-  }
-  await db.payments.each((p) => {
-    if (p.deleted) return;
+  const [sales, purchases, payments, returns, adjustments] = await Promise.all([
+    type === "farmer" ? allRows(db.sales) : Promise.resolve([] as Sale[]),
+    type === "supplier" ? allRows(db.purchases) : Promise.resolve([] as Purchase[]),
+    allRows(db.payments),
+    allRows(db.returns),
+    allRows(db.adjustments),
+  ]);
+  for (const s of sales) if (s.status === "active" && s.partyId) add(s.partyId, s.credit);
+  for (const p of purchases) if (p.status === "active") add(p.supplierId, p.total);
+  for (const p of payments) {
+    if (p.deleted) continue;
     const reduce = (type === "farmer" && p.direction === "in") || (type === "supplier" && p.direction === "out");
     add(p.partyId, reduce ? -p.amount : p.amount);
-  });
-  await db.returns.each((r) => {
-    if (r.deleted) return;
-    if (r.settle === "credit") add(r.partyId, -r.total);
-  });
-  await db.adjustments.each((a) => {
-    if (!a.deleted) add(a.partyId, a.amount);
-  });
+  }
+  for (const r of returns) if (!r.deleted && r.settle === "credit") add(r.partyId, -r.total);
+  for (const a of adjustments) if (!a.deleted) add(a.partyId, a.amount);
   return m;
 }
 
@@ -621,6 +616,7 @@ async function cashBefore(date: string): Promise<number> {
   for (const r of await range(db.returns)) {
     if (!r.deleted && r.settle === "cash") n += r.kind === "sale" ? -r.total : r.total;
   }
+  for (const m of await range(db.cashMoves)) if (!m.deleted) n += m.kind === "add" ? m.amount : -m.amount;
   // Differences of closings in between (none when starting from the last one).
   return r2(n);
 }
@@ -630,6 +626,7 @@ export async function cashBook(date: string) {
   const pays = (await db.payments.where("date").equals(date).toArray()).filter((p) => !p.deleted);
   const exps = (await db.expenses.where("date").equals(date).toArray()).filter((e) => !e.deleted);
   const rets = (await db.returns.where("date").equals(date).toArray()).filter((r) => !r.deleted && r.settle === "cash");
+  const moves = (await db.cashMoves.where("date").equals(date).toArray()).filter((m) => !m.deleted);
   const opening = await cashBefore(date);
 
   const cashSales = r2(sales.reduce((s, x) => s + x.paidCash, 0));
@@ -645,12 +642,40 @@ export async function cashBook(date: string) {
   const expBank = r2(exps.filter((e) => e.mode !== "cash").reduce((s, e) => s + e.amount, 0));
   const refundCash = r2(rets.filter((r) => r.kind === "sale").reduce((s, r) => s + r.total, 0));
   const refundIn = r2(rets.filter((r) => r.kind === "purchase").reduce((s, r) => s + r.total, 0));
-  const closing = r2(opening + cashSales + cashIn + refundIn - cashOut - expCash - refundCash);
+  const sumMove = (k: "bank" | "home" | "add") => r2(moves.filter((m) => m.kind === k).reduce((s, m) => s + m.amount, 0));
+  const toBank = sumMove("bank");
+  const toHome = sumMove("home");
+  const added = sumMove("add");
+  // Cash before any was taken out of the drawer today.
+  const beforeOut = r2(opening + cashSales + cashIn + refundIn - cashOut - expCash - refundCash + added);
+  const closing = r2(beforeOut - toBank - toHome);
   const closed = (await db.dayClosings.where("date").equals(date).toArray()).find((c) => !c.deleted);
   return {
     opening, cashSales, upiSales, creditSales, cashIn, bankIn, cashOut, bankOut,
     expCash, expBank, refundCash, refundIn, closing, closed, sales, pays, exps,
+    moves, toBank, toHome, added, beforeOut,
   };
+}
+
+/** Record cash taken out of (or put into) the drawer. Not income, not an expense. */
+export async function saveCashMove(ctx: Ctx, date: string, kind: "bank" | "home" | "add", amount: number, note = "") {
+  if (!(amount > 0)) return;
+  await assertOpen(date);
+  const m = stamp(ctx.shopId, ctx.user, { date, kind, amount: r2(amount), note: note.trim() });
+  await db.transaction("rw", [db.cashMoves, db.audit, db.outbox], async () => {
+    await db.cashMoves.add(m);
+    await audit(ctx.shopId, ctx.user, "cashMoves", m.id, "create", `${kind} ${m.amount}`);
+  });
+}
+
+export async function deleteCashMove(ctx: Ctx, id: string) {
+  const m = await db.cashMoves.get(id);
+  if (!m) return;
+  await assertOpen(m.date);
+  await db.transaction("rw", [db.cashMoves, db.audit, db.outbox], async () => {
+    await db.cashMoves.update(id, { deleted: 1, updatedAt: nowIso() });
+    await audit(ctx.shopId, ctx.user, "cashMoves", id, "delete", `${m.kind} ${m.amount}`);
+  });
 }
 
 export async function isDayLocked(date: string): Promise<boolean> {

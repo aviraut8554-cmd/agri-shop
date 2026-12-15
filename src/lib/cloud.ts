@@ -1,7 +1,7 @@
 "use client";
 
 import { createClient, type SupabaseClient } from "@supabase/supabase-js";
-import { SYNC_TABLES, db, getSetting, markRemote, nowIso, setSetting, stamp } from "./db";
+import { SYNC_TABLES, db, dropRowCache, getSetting, markRemote, nowIso, setSetting, stamp } from "./db";
 import type { Role } from "./types";
 import { noteUsedNumber } from "./ops";
 
@@ -265,6 +265,7 @@ export function syncNow(shopId: string): Promise<SyncResult> {
 export async function clearLocalShopData() {
   await db.transaction("rw", [...SYNC_TABLES.map((t) => db.table(t)), db.users, db.outbox, db.settings], async () => {
     for (const t of SYNC_TABLES) await db.table(t).clear();
+    dropRowCache();
     await db.users.clear();
     await db.outbox.clear();
     const keys = (await db.settings.toArray()).map((s) => s.key).filter((k) => k.startsWith("lastPull:") || k.startsWith("seq:") || ["shopId", MEMBER_KEY, "deviceId", "devicePrefix", "lastSync", "currentUser"].includes(k));

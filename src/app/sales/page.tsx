@@ -36,8 +36,10 @@ function SalesPage() {
 
 function SalesList() {
   const { t } = useApp();
-  const [from, setFrom] = useState(addDays(today(), -7));
-  const [to, setTo] = useState(today());
+  const params = useSearchParams();
+  // A link may open one day's bills (?date=) or a range (?from=&to=), e.g. from the dashboard.
+  const [from, setFrom] = useState(params.get("date") || params.get("from") || addDays(today(), -7));
+  const [to, setTo] = useState(params.get("date") || params.get("to") || today());
   const [q, setQ] = useState("");
   // Newest day first; on the same day, the bill made last comes first.
   const sales = useLiveQuery(
