@@ -432,6 +432,12 @@ function ShopPicker({ lang, onOpen, onLogout }: { lang: Lang; onOpen: (m: Member
   const [f, setF] = useState({ name: "", state: "Maharashtra" });
   const [err, setErr] = useState("");
   const [busy, setBusy] = useState(false);
+  const [admin, setAdmin] = useState(false);
+  const [prog, setProg] = useState("");
+
+  useEffect(() => {
+    amIPlatformAdmin().then(setAdmin).catch(() => setAdmin(false));
+  }, []);
 
   useEffect(() => {
     myMemberships()
@@ -484,6 +490,38 @@ function ShopPicker({ lang, onOpen, onLogout }: { lang: Lang; onOpen: (m: Member
     }
   };
 
+  /** Platform admin only: a separate test shop with two years of a busy shop's data. */
+  const bigShop = async () => {
+    if (!confirm(t("bigShopQ"))) return;
+    setErr("");
+    setBusy(true);
+    try {
+      if ((await pendingCount()) > 0 && !confirm(t("unsyncedOtherShop").replace("{n}", String(await pendingCount())))) {
+        setBusy(false);
+        return;
+      }
+      const { data } = await supa().auth.getUser();
+      const meta = (data.user?.user_metadata ?? {}) as { name?: string };
+      const ownerName = meta.name || data.user?.email?.split("@")[0] || "Owner";
+      const { generateBigShop, BIG_SHOP_NAME } = await import("@/lib/bigdemo");
+      const shopId = crypto.randomUUID();
+      await createCloudShop(shopId, BIG_SHOP_NAME);
+      await clearLocalShopData();
+      await setSetting(SHOP_ID_KEY, shopId);
+      setProg(t("bigShopMaking"));
+      await generateBigShop(shopId, today(), (m) => setProg(`${t("bigShopMaking")} ${m}`));
+      await registerDevice(shopId, ownerName);
+      const m = (await myMemberships()).find((x) => x.shopId === shopId);
+      if (!m) throw new Error("errShopOpen");
+      setProg(t("bigShopSending"));
+      onOpen(m);
+    } catch (e) {
+      setErr(t((e as Error).message) || String(e));
+      setProg("");
+      setBusy(false);
+    }
+  };
+
   return (
     <div className="mx-auto flex min-h-screen max-w-md flex-col justify-center gap-4 p-4">
       <h1 className="text-2xl font-bold">{t("chooseShop")}</h1>
@@ -517,9 +555,13 @@ function ShopPicker({ lang, onOpen, onLogout }: { lang: Lang; onOpen: (m: Member
           <>
             <Button variant="secondary" onClick={() => setCreate(true)}>+ {t("createShop")}</Button>
             <Button variant="ghost" disabled={busy} onClick={() => newShop(false, true)}>{t("createDemoShop")}</Button>
+            {admin && (
+              <Button id="big-shop" variant="ghost" disabled={busy} onClick={bigShop}>{t("bigShopBtn")}</Button>
+            )}
           </>
         )
       )}
+      {prog && <p id="big-shop-progress" className="rounded-lg bg-emerald-50 p-3 text-sm text-emerald-900">{prog}</p>}
       {err && <p className="text-sm text-red-600">{err}</p>}
       <p className="text-xs text-slate-500">{t("staffHint")}</p>
       <button className="text-sm text-slate-600 underline" onClick={onLogout}>{t("signOut")}</button>
