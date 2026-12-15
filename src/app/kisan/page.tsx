@@ -9,7 +9,7 @@ import { KisanRequests, useKisanRequests } from "@/components/KisanRequests";
 import { Badge, Button, Card, Empty, Field, Input, Modal, NumInput, PageTitle, Select, Table, Textarea } from "@/components/ui";
 import { fmtDate, money } from "@/lib/calc";
 import { audit, db, nowIso, stamp, today } from "@/lib/db";
-import { farmerLink, makeAppIcons, notifyFarmers, okLink, pushFarmerCount, recentRequests, resetFarmerLink, seenByParty, seenStats, setFarmerPin, shrinkImage, youtubeThumb, type FarmerRequest, type SeenStats } from "@/lib/kisan";
+import { farmerLink, iconKey, makeAppIcons, notifyFarmers, okLink, pushFarmerCount, recentRequests, resetFarmerLink, seenByParty, seenStats, setFarmerPin, shrinkImage, youtubeThumb, type FarmerRequest, type SeenStats } from "@/lib/kisan";
 import { whatsappLink } from "@/lib/ops2";
 import { planIncludes } from "@/lib/plans";
 import type { KisanAppSettings, Lang, Party, Post, PostKind } from "@/lib/types";
@@ -520,7 +520,9 @@ function SettingsTab() {
   }, [online, ctx.shopId]);
   const save = async () => {
     // Home-screen icons are made here from the logo (or the initials on the colour), so every phone gets the same.
-    const icons = await makeAppIcons(s.name || shop.name, s.color || COLOURS[0], s.logo || undefined).catch(() => undefined);
+    const icons = await makeAppIcons(s.name || shop.name, s.color || "", s.logo || undefined)
+      .then((i) => ({ ...i, key: iconKey(s.name || shop.name, s.color || "", s.logo || "") }))
+      .catch(() => undefined);
     const next: KisanAppSettings = { ...s, shortName: (s.shortName ?? "").trim().slice(0, 12) || undefined, icons };
     setS(next);
     await db.shops.update(shop.id, { kisanApp: next, updatedAt: nowIso() });

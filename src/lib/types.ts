@@ -53,7 +53,7 @@ export interface KisanAppSettings {
   advancePct?: number; // default advance for bookings, % (default 10)
   timings?: string; // shop timings shown under "About shop"
   shortName?: string; // name under the icon on the farmer's home screen (up to 12 letters)
-  icons?: { s192?: string; s512?: string }; // home-screen icons made from the logo (PNG data URLs)
+  icons?: { s192?: string; s512?: string; key?: string }; // home-screen icons made from the logo (PNG data URLs)
   askPin?: boolean; // farmers also type a 4-digit PIN the shop gave them
   notifyDue?: boolean; // bill-date reminders on the phone (default on)
   notifyRequests?: boolean; // "payment received" and "booking ready" (default on)

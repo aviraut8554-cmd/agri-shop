@@ -324,6 +324,14 @@ export async function setFarmerPin(party: Party): Promise<string> {
 
 /* ---------------- Home-screen icon ---------------- */
 
+/** Changes whenever the icon would look different (logo, name or colour). */
+export function iconKey(name: string, color: string, logo: string): string {
+  let h = 0;
+  const s = `${name}|${color}|${logo}`;
+  for (let i = 0; i < s.length; i++) h = (h * 31 + s.charCodeAt(i)) | 0;
+  return `${s.length}-${(h >>> 0).toString(36)}`;
+}
+
 /** Square PNG icons (192 and 512) from the shop's logo, or its initials on the shop colour. */
 export async function makeAppIcons(name: string, color: string, logo?: string): Promise<{ s192: string; s512: string }> {
   let img: HTMLImageElement | null = null;

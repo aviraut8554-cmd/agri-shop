@@ -14,6 +14,8 @@ import { REMIND_DAYS } from "@/lib/plans";
 import { BACKUP_WARN_DAYS, newestBackup } from "@/lib/backup";
 import { useLiveQuery } from "dexie-react-hooks";
 import type { Lang } from "@/lib/types";
+import { iconKey, makeAppIcons } from "@/lib/kisan";
+import { db, nowIso } from "@/lib/db";
 
 export function Shell({ children }: { children: ReactNode }) {
   const { t, shop, user, logout, lang, setLang, online, sync, runSync, can, has, isAdmin, member, access } = useApp();
@@ -46,6 +48,22 @@ export function Shell({ children }: { children: ReactNode }) {
     } catch {}
   };
   const router = useRouter();
+  // The farmer app's home-screen icon is made from the shop's logo. Remake it whenever the logo,
+  // name or colour changed (or it was never made), without waiting for "Save" in App settings.
+  const app = shop.kisanApp;
+  const wantKey = app ? iconKey(app.name || shop.name, app.color || "", app.logo || "") : "";
+  useEffect(() => {
+    if (!app || member.role !== "owner" || app.icons?.key === wantKey) return;
+    let live = true;
+    makeAppIcons(app.name || shop.name, app.color || "", app.logo || undefined)
+      .then((icons) => {
+        if (live) void db.shops.update(shop.id, { kisanApp: { ...app, icons: { ...icons, key: wantKey } }, updatedAt: nowIso() });
+      })
+      .catch(() => undefined);
+    return () => {
+      live = false;
+    };
+  }, [app, wantKey, member.role, shop.id, shop.name]);
   // F2 anywhere: start a new bill.
   useEffect(() => {
     const onKey = (e: KeyboardEvent) => {
