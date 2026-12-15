@@ -59,6 +59,18 @@ export async function loadPortal(token: string, installed: boolean, pin = ""): P
 /** Public key for phone notifications (the private one stays on the server). */
 export const PUSH_PUBLIC_KEY = "BKfirI8LrW-_uQje5AHSQf68SNkQrSM4q78sY80suUWIHUGdARdasurwIYinvmGgI3JtbJ1U9EQTKlJHQLn-_-A";
 
+/** The farmer asks the server to send a test notification to this phone; returns the push service's answer. */
+export async function farmerPushTest(token: string, pin: string, endpoint: string): Promise<{ ok: boolean; status: string }> {
+  const { data, error } = await supa().functions.invoke("kisan-push", { body: { mode: "selftest", token, pin, endpoint } });
+  if (error) {
+    const ctx = (error as { context?: Response }).context;
+    const body = ctx ? await ctx.json().catch(() => ({})) : {};
+    return { ok: false, status: String((body as { error?: string }).error ?? error.message) };
+  }
+  const r = ((data as { results?: { status: number | string }[] })?.results ?? [])[0];
+  return { ok: r?.status === 201 || r?.status === 200, status: String(r?.status ?? "none") };
+}
+
 /** The farmer turns notifications on (or off) for this phone. */
 export async function farmerPush(token: string, pin: string, sub: PushSubscriptionJSON, on: boolean, lang: string): Promise<void> {
   const { data, error } = await supa().rpc("farmer_push", { p_token: token, p_pin: pin || null, p_sub: sub, p_on: on, p_lang: lang });

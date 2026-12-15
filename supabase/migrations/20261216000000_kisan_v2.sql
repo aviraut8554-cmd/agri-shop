@@ -364,3 +364,6 @@ select cron.schedule('kisan-daily-reminders', '30 3 * * *', $job$
 $job$);
 -- Secrets (kisan_vapid_public, kisan_vapid_private, kisan_cron_key) are put in the vault by hand,
 -- never in this file.
+
+-- 4. The push server function checks a farmer's own test request (token + PIN) with kisan_auth.
+grant execute on function public.kisan_auth(text, text) to service_role;

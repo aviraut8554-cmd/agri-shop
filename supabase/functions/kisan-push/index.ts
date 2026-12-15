@@ -78,16 +78,22 @@ async function claim(db: SupabaseClient, shopId: string, key: string): Promise<b
   return (data ?? []).length > 0;
 }
 
+const lastResults: { ep: string; status: number | string; body?: string }[] = [];
+
 async function sendTo(db: SupabaseClient, shopId: string, subs: Sub[], make: (lang: Lang) => Msg, tag: string): Promise<number> {
   let sent = 0;
+  lastResults.length = 0;
   for (const s of subs) {
     const m = make(s.lang);
     const payload = JSON.stringify({ title: m.title, body: m.body, tag, url: "/k/", icon: `/k/i/${shopId}/192.png` });
     try {
-      await webpush.sendNotification({ endpoint: s.endpoint, keys: { p256dh: s.p256dh, auth: s.auth } }, payload, { TTL: 2 * 86400, urgency: "normal" });
+      const r = await webpush.sendNotification({ endpoint: s.endpoint, keys: { p256dh: s.p256dh, auth: s.auth } }, payload, { TTL: 2 * 86400, urgency: "high" });
+      lastResults.push({ ep: s.endpoint.slice(0, 50), status: r.statusCode });
+      console.log("push sent", r.statusCode, s.endpoint.slice(0, 50));
       sent++;
     } catch (e) {
       const code = (e as { statusCode?: number }).statusCode;
+      lastResults.push({ ep: s.endpoint.slice(0, 50), status: code ?? String(e).slice(0, 120), body: String((e as { body?: string }).body ?? "").slice(0, 200) });
       // The phone turned notifications off or the app was removed: forget this phone.
       if (code === 404 || code === 410) await db.from("push_subs").delete().eq("endpoint", s.endpoint);
       else console.error("push failed", code, String(e).slice(0, 200));
@@ -224,6 +230,33 @@ Deno.serve(async (req) => {
       const { data: key } = await db.rpc("kisan_secret", { p_name: "kisan_cron_key" });
       if (!key || body.key !== key) return json({ error: "not_allowed" }, 403);
       return await onCron(db);
+    }
+    if (body.mode === "selftest") {
+      // The farmer taps "Send a test from the server" on his phone: only to that phone, at most once a minute.
+      const { data: who } = await db.rpc("kisan_auth", { p_token: body.token ?? "", p_pin: body.pin || null });
+      const a = (who ?? [])[0] as { shop_id?: string; party?: { id?: string }; err?: string } | undefined;
+      if (!a?.shop_id || a.err) return json({ error: "not_allowed" }, 403);
+      const { data: sub } = await db.from("push_subs").select("endpoint,p256dh,auth,lang,party_id").eq("endpoint", body.endpoint ?? "").eq("shop_id", a.shop_id).maybeSingle();
+      if (!sub || sub.party_id !== a.party?.id) return json({ error: "not_subscribed" }, 404);
+      if (!(await claim(db, a.shop_id, `selftest:${sub.party_id}:${new Date().toISOString().slice(0, 16)}`))) return json({ error: "wait" }, 429);
+      await setupKeys(db);
+      const lang = (sub.lang as Lang) ?? "mr";
+      const msg: Record<Lang, Msg> = {
+        en: { title: "Test notification", body: "Notifications work on this phone." },
+        hi: { title: "टेस्ट नोटिफिकेशन", body: "इस फोन पर नोटिफिकेशन चल रहे हैं।" },
+        mr: { title: "टेस्ट नोटिफिकेशन", body: "या फोनवर नोटिफिकेशन चालू आहेत." },
+      };
+      await sendTo(db, a.shop_id, [sub as Sub], () => msg[lang] ?? msg.en, "selftest");
+      return json({ results: lastResults });
+    }
+    if (body.mode === "test") {
+      // Server-only check: send a test notification to one farmer's phones and report what the push service said.
+      const { data: key } = await db.rpc("kisan_secret", { p_name: "kisan_cron_key" });
+      if (!key || body.key !== key) return json({ error: "not_allowed" }, 403);
+      await setupKeys(db);
+      const subs = await subsFor(db, body.shopId, [body.partyId]);
+      const sent = await sendTo(db, body.shopId, subs, () => ({ title: "Test notification", body: "If you can see this, notifications work on this phone." }), "test");
+      return json({ sent, results: lastResults });
     }
     return await onEvent(req, db, body);
   } catch (e) {

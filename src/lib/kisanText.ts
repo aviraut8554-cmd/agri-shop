@@ -3,6 +3,18 @@
 export type KLang = "en" | "hi" | "mr";
 
 const en = {
+  testTitle: "Not getting notifications? Check here:",
+  testLocal: "Show a test on this phone",
+  testServer: "Send a test from the server",
+  testLocalTitle: "Test from this phone",
+  testLocalBody: "If you see this, the phone shows this app's notifications.",
+  testLocalDone: "Shown. Did it appear at the top of the phone? If not, notifications for this app are blocked in the phone's settings.",
+  testLocalFail: "This phone did not allow it. Turn on notifications for this app in the phone's settings.",
+  testNoWorker: "The app is still loading. Close it, open it again and try.",
+  testNoSub: "This phone is not set up for notifications. Turn them off and on again here.",
+  testServerSent: "Sent from the server. It should come in a few seconds. If the phone test came but this one does not, set battery for this app and Chrome to 'Unrestricted' and allow Chrome to start in the background.",
+  testServerFail: "The server could not reach this phone (code {code}). Turn notifications off and on again here.",
+  testWait: "Wait one minute before the next test.",
   tabHome: "Home",
   tabBooking: "Booking",
   tabAccount: "My account",
@@ -200,6 +212,18 @@ export type KKey = keyof typeof en;
 type KDict = Record<KKey, string>;
 
 const hi: KDict = {
+  testTitle: "नोटिफिकेशन नहीं आ रहे? यहाँ जाँचें:",
+  testLocal: "इस फोन पर टेस्ट दिखाएँ",
+  testServer: "सर्वर से टेस्ट भेजें",
+  testLocalTitle: "इस फोन से टेस्ट",
+  testLocalBody: "यह दिखा तो फोन इस ऐप के नोटिफिकेशन दिखाता है।",
+  testLocalDone: "दिखाया गया। क्या फोन के ऊपर आया? नहीं आया तो फोन की सेटिंग में इस ऐप के नोटिफिकेशन बंद हैं।",
+  testLocalFail: "फोन ने अनुमति नहीं दी। फोन की सेटिंग में इस ऐप के नोटिफिकेशन चालू करें।",
+  testNoWorker: "ऐप अभी लोड हो रहा है। बंद करके फिर खोलें और कोशिश करें।",
+  testNoSub: "यह फोन नोटिफिकेशन के लिए जुड़ा नहीं है। यहाँ बंद करके फिर चालू करें।",
+  testServerSent: "सर्वर से भेजा। कुछ सेकंड में आना चाहिए। फोन वाला टेस्ट आया पर यह नहीं, तो इस ऐप और Chrome की बैटरी 'Unrestricted' करें और Chrome को बैकग्राउंड में चलने दें।",
+  testServerFail: "सर्वर इस फोन तक नहीं पहुँच पाया (कोड {code})। यहाँ बंद करके फिर चालू करें।",
+  testWait: "अगले टेस्ट से पहले एक मिनट रुकें।",
   tabHome: "होम",
   tabBooking: "बुकिंग",
   tabAccount: "मेरा खाता",
@@ -394,6 +418,18 @@ const hi: KDict = {
 };
 
 const mr: KDict = {
+  testTitle: "नोटिफिकेशन येत नाहीत? इथे तपासा:",
+  testLocal: "या फोनवर टेस्ट दाखवा",
+  testServer: "सर्वरवरून टेस्ट पाठवा",
+  testLocalTitle: "या फोनवरून टेस्ट",
+  testLocalBody: "हे दिसले तर फोन या ॲपचे नोटिफिकेशन दाखवतो.",
+  testLocalDone: "दाखवले. फोनच्या वर आले का? नाही आले तर फोनच्या सेटिंगमध्ये या ॲपचे नोटिफिकेशन बंद आहेत.",
+  testLocalFail: "फोनने परवानगी दिली नाही. फोनच्या सेटिंगमध्ये या ॲपचे नोटिफिकेशन सुरू करा.",
+  testNoWorker: "ॲप अजून लोड होत आहे. बंद करून पुन्हा उघडा आणि प्रयत्न करा.",
+  testNoSub: "हा फोन नोटिफिकेशनसाठी जोडलेला नाही. इथे बंद करून पुन्हा सुरू करा.",
+  testServerSent: "सर्वरवरून पाठवले. काही सेकंदात यायला हवे. फोनवरचा टेस्ट आला पण हा नाही, तर या ॲपची आणि Chrome ची बॅटरी 'Unrestricted' करा आणि Chrome ला बॅकग्राउंडमध्ये चालू द्या.",
+  testServerFail: "सर्वर या फोनपर्यंत पोहोचू शकला नाही (कोड {code}). इथे बंद करून पुन्हा सुरू करा.",
+  testWait: "पुढच्या टेस्टआधी एक मिनिट थांबा.",
   tabHome: "होम",
   tabBooking: "बुकिंग",
   tabAccount: "माझे खाते",
