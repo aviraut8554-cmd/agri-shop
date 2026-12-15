@@ -10,7 +10,9 @@ import { fmtDate, money } from "@/lib/calc";
 import { audit, db, nowIso, today } from "@/lib/db";
 import { balances, openDocsAll } from "@/lib/ops";
 import { payLink, whatsappLink } from "@/lib/ops2";
-import { ageing, daysBetween, remindList, type RemindRow } from "@/lib/recovery";
+import { DAILY_REMIND_LIMIT, ageing, daysBetween, remindList, remindedToday, type RemindRow } from "@/lib/recovery";
+import { pushFarmerIds } from "@/lib/kisan";
+import { WaApiCard } from "@/components/WaApi";
 import type { Party } from "@/lib/types";
 
 /** Udhaar vasuli: who to remind today (Pro), how old the dues are and who promised what (Pro Max). */
@@ -21,6 +23,15 @@ export default function RecoveryPage() {
     const [parties, docs, bal] = await Promise.all([db.parties.where("type").equals("farmer").toArray(), openDocsAll("farmer"), balances("farmer")]);
     return { parties, docs, bal };
   }, []);
+  // Farmers whose Kisan app shows the reminder (Pro Max): no WhatsApp needed for them.
+  const appIds = useLiveQuery(async () => {
+    if (!has("kisanApp") || shop.kisanApp?.notifyDue === false || !navigator.onLine) return new Set<string>();
+    try {
+      return await pushFarmerIds(ctx.shopId);
+    } catch {
+      return new Set<string>();
+    }
+  }, [ctx.shopId]);
   const [skipped, setSkipped] = useState<Set<string>>(new Set());
   const [promiseFor, setPromiseFor] = useState<Party | null>(null);
   const [err, setErr] = useState("");
@@ -36,7 +47,12 @@ export default function RecoveryPage() {
   }
   if (!data) return null;
 
-  const queue = remindList(data.parties, data.docs, data.bal, td).filter((r) => !skipped.has(r.party.id));
+  const all = remindList(data.parties, data.docs, data.bal, td);
+  const viaApp = all.filter((r) => appIds?.has(r.party.id));
+  const waiting = all.filter((r) => !appIds?.has(r.party.id));
+  const sentToday = remindedToday(data.parties, td);
+  const left = Math.max(0, DAILY_REMIND_LIMIT - sentToday);
+  const queue = waiting.filter((r) => !skipped.has(r.party.id)).slice(0, left);
   const followUps = data.parties
     .filter((p) => !p.deleted && p.followUpDate && p.followUpDate <= td && (data.bal.get(p.id) ?? 0) > 0.5)
     .sort((a, b) => (a.followUpDate ?? "").localeCompare(b.followUpDate ?? ""));
@@ -81,11 +97,27 @@ export default function RecoveryPage() {
         </Card>
       )}
 
+      {has("recovery") && (
+        <WaApiCard
+          items={waiting.filter((r) => !skipped.has(r.party.id)).map((r) => ({ partyId: r.party.id, amount: Math.round(r.balance), days: r.daysOverdue }))}
+          onSent={async (ids) => {
+            for (const id of ids) {
+              const p = data.parties.find((x) => x.id === id);
+              if (p) await markSent(p);
+            }
+          }}
+        />
+      )}
+
       {has("reminders") && (
         <Card title={`${t("remindToday")} (${queue.length})`} className="mb-4">
-          <p className="mb-3 text-sm text-slate-600">{t("remindRule")}</p>
+          <p className="mb-2 text-sm text-slate-600">{t("remindRule")}</p>
+          <p id="remind-limit" className="mb-3 rounded-lg bg-amber-50 px-3 py-2 text-sm text-amber-900">
+            {t("remindLimit").replace("{n}", String(DAILY_REMIND_LIMIT)).replace("{sent}", String(sentToday)).replace("{all}", String(waiting.length))}
+          </p>
+          {viaApp.length > 0 && <p id="remind-app" className="mb-3 text-sm text-emerald-800">📱 {t("remindViaApp").replace("{n}", String(viaApp.length))}</p>}
           {queue.length === 0 ? (
-            <Empty>✅ {t("remindNone")}</Empty>
+            <Empty>✅ {waiting.length > 0 && left === 0 ? t("remindDoneToday") : t("remindNone")}</Empty>
           ) : (
             <div className="flex flex-col gap-2">
               {queue.map((r, i) => (

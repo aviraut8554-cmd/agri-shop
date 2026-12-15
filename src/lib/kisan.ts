@@ -326,6 +326,13 @@ export async function pushFarmerCount(shopId: string): Promise<number> {
   return new Set((data ?? []).map((r) => r.party_id as string)).size;
 }
 
+/** Farmers who allowed Kisan app notifications on at least one phone. */
+export async function pushFarmerIds(shopId: string): Promise<Set<string>> {
+  const { data, error } = await supa().from("push_subs").select("party_id").eq("shop_id", shopId);
+  if (error) throw error;
+  return new Set((data ?? []).map((r) => r.party_id as string));
+}
+
 /* ---------------- Farmer PIN ---------------- */
 
 /** Only a hash is kept: sha256 of "<farmer id>:<pin>", checked on the server. */

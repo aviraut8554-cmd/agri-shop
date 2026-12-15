@@ -3,7 +3,8 @@
 //   or all farmers who agreed to offers (a new post with "Send a notification" ticked).
 //   Needs the shop member's login; checked here.
 // - mode "cron": the daily job (9 am India time) sends bill-date reminders:
-//   3 days before a bill's date and on the day. Never more than 2 per bill.
+//   3 days before a bill's date and on the day (never more than 2 per bill), and after
+//   the date has passed a "still due" note: once a week for 8 weeks, then once a month.
 // Every notification is written to push_log first, so it never goes twice.
 import { createClient, type SupabaseClient } from "npm:@supabase/supabase-js@2.49.4";
 import webpush from "npm:web-push@3.6.7";
@@ -37,6 +38,7 @@ const TEXT: Record<Lang, Record<string, (p: Record<string, string>) => Msg>> = {
   en: {
     dueSoon: (p) => ({ title: "Bill date coming up", body: `Bill ${p.no}: ${p.amt} is due on ${p.date}. Pay by UPI or at the shop.` }),
     dueToday: (p) => ({ title: "Bill date is today", body: `Bill ${p.no}: ${p.amt} is due today. Pay by UPI or at the shop.` }),
+    late: (p) => ({ title: "Udhaar still due", body: `${p.amt} is past its bill date (${p.days} days). Pay by UPI or at the shop.` }),
     received: (p) => ({ title: "Payment received", body: `The shop got your ${p.amt} by UPI. Thank you!` }),
     accepted: (p) => ({ title: "Booking accepted", body: `The shop accepted your booking: ${p.item}.` }),
     ready: (p) => ({ title: "Your booking is ready", body: `${p.item} is ready. Pick it up from the shop.` }),
@@ -44,6 +46,7 @@ const TEXT: Record<Lang, Record<string, (p: Record<string, string>) => Msg>> = {
   hi: {
     dueSoon: (p) => ({ title: "बिल की तारीख आ रही है", body: `बिल ${p.no}: ${p.amt} की तारीख ${p.date} है। UPI से या दुकान पर भरें।` }),
     dueToday: (p) => ({ title: "आज बिल की तारीख है", body: `बिल ${p.no}: ${p.amt} की तारीख आज है। UPI से या दुकान पर भरें।` }),
+    late: (p) => ({ title: "उधार अभी बाकी है", body: `${p.amt} की बिल तारीख निकल गई (${p.days} दिन)। UPI से या दुकान पर भरें।` }),
     received: (p) => ({ title: "भुगतान मिल गया", body: `दुकान को आपके ${p.amt} UPI से मिल गए। धन्यवाद!` }),
     accepted: (p) => ({ title: "बुकिंग मंज़ूर", body: `दुकान ने आपकी बुकिंग मंज़ूर की: ${p.item}।` }),
     ready: (p) => ({ title: "आपकी बुकिंग तैयार है", body: `${p.item} तैयार है। दुकान से ले जाएँ।` }),
@@ -51,6 +54,7 @@ const TEXT: Record<Lang, Record<string, (p: Record<string, string>) => Msg>> = {
   mr: {
     dueSoon: (p) => ({ title: "बिलाची तारीख जवळ आली", body: `बिल ${p.no}: ${p.amt} ची तारीख ${p.date} आहे. UPI ने किंवा दुकानात भरा.` }),
     dueToday: (p) => ({ title: "आज बिलाची तारीख आहे", body: `बिल ${p.no}: ${p.amt} ची तारीख आज आहे. UPI ने किंवा दुकानात भरा.` }),
+    late: (p) => ({ title: "उधारी अजून बाकी आहे", body: `${p.amt} ची बिल तारीख उलटून गेली (${p.days} दिवस). UPI ने किंवा दुकानात भरा.` }),
     received: (p) => ({ title: "पैसे मिळाले", body: `दुकानाला तुमचे ${p.amt} UPI ने मिळाले. धन्यवाद!` }),
     accepted: (p) => ({ title: "बुकिंग मंजूर", body: `दुकानाने तुमची बुकिंग मंजूर केली: ${p.item}.` }),
     ready: (p) => ({ title: "तुमची बुकिंग तयार आहे", body: `${p.item} तयार आहे. दुकानातून घेऊन जा.` }),
@@ -201,6 +205,23 @@ async function onCron(db: SupabaseClient) {
       const party = { ...pr.data, type: "farmer", openingBalance: Number(pr.data.openingBalance ?? 0), createdAt: pr.data.createdAt ?? today };
       const docs = openDocsFrom(party, { sales, payments, returns, adjustments, purchases: [] });
       const saleById = new Map(sales.map((s: { id: string }) => [s.id, s]));
+      let lateAmt = 0;
+      let oldest = "";
+      for (const d of docs) {
+        const sale = saleById.get(d.docId) as { dueDate?: string; date: string } | undefined;
+        if (!sale || !sale.dueDate || sale.dueDate <= sale.date || d.due <= 0.5 || d.dueDate >= today) continue;
+        lateAmt += d.due;
+        if (!oldest || d.dueDate < oldest) oldest = d.dueDate;
+      }
+      // A farmer who promised a later date is left alone until then.
+      const promised = String(pr.data.followUpDate ?? "");
+      if (lateAmt > 0.5 && !(promised && promised > today)) {
+        const days = Math.round((Date.parse(today) - Date.parse(oldest)) / 86400000);
+        const slot = days <= 56 ? `w${Math.floor((days - 1) / 7)}` : `m${Math.floor(days / 30)}`;
+        if (await claim(db, shopId, `late:${partyId}:${slot}`)) {
+          sent += await sendTo(db, shopId, subs, (l) => TEXT[l].late({ amt: rupees(lateAmt), days: String(days) }), `late-${partyId}`);
+        }
+      }
       for (const d of docs) {
         const sale = saleById.get(d.docId) as { dueDate?: string; date: string } | undefined;
         // Only bills given on udhaar with a real later date (not cash-day bills).

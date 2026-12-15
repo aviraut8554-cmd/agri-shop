@@ -6,8 +6,19 @@ export function daysBetween(a: string, b: string): number {
   return Math.round((Date.parse(b) - Date.parse(a)) / 86400000);
 }
 
+/** The local calendar day (yyyy-mm-dd) of a saved ISO time such as lastRemindedAt. */
+export function localDay(iso: string): string {
+  const d = new Date(iso);
+  if (isNaN(d.getTime())) return iso.slice(0, 10);
+  return new Date(d.getTime() - d.getTimezoneOffset() * 60000).toISOString().slice(0, 10);
+}
+
 export const REMIND_GAP_DAYS = 7; // one reminder per farmer per week at most
 export const DUE_SOON_DAYS = 3; // remind a few days before the due date too
+/** WhatsApp reminders by hand per day. Many messages from one number in a day can get it blocked. */
+export const DAILY_REMIND_LIMIT = 25;
+/** Bills this late rarely come back by reminders alone; they go after the others. */
+export const VERY_LATE_DAYS = 365;
 
 export interface RemindRow {
   party: Party;
@@ -21,7 +32,7 @@ export interface RemindRow {
 /**
  * Farmers to remind today: money is owed, a phone number is saved, a bill is overdue
  * or falls due within 3 days, and no reminder went in the last 7 days. A farmer who
- * promised to pay on a later date is left alone until then. Most overdue first.
+ * promised to pay on a later date is left alone until then. Most money first.
  */
 export function remindList(parties: Party[], docs: Map<string, OpenDoc[]>, bal: Map<string, number>, td: string): RemindRow[] {
   const rows: RemindRow[] = [];
@@ -29,7 +40,7 @@ export function remindList(parties: Party[], docs: Map<string, OpenDoc[]>, bal: 
     if (p.deleted || p.type !== "farmer" || !p.phone) continue;
     const balance = bal.get(p.id) ?? 0;
     if (balance <= 0.5) continue;
-    if (p.lastRemindedAt && daysBetween(p.lastRemindedAt.slice(0, 10), td) < REMIND_GAP_DAYS) continue;
+    if (p.lastRemindedAt && daysBetween(localDay(p.lastRemindedAt), td) < REMIND_GAP_DAYS) continue;
     if (p.followUpDate && p.followUpDate > td) continue;
     const open = (docs.get(p.id) ?? []).filter((d) => d.due > 0.5);
     const over = open.filter((d) => d.dueDate && d.dueDate < td).sort((a, b) => a.dueDate.localeCompare(b.dueDate));
@@ -46,7 +57,9 @@ export function remindList(parties: Party[], docs: Map<string, OpenDoc[]>, bal: 
       nextDue: soon?.dueDate ?? "",
     });
   }
-  return rows.sort((a, b) => b.daysOverdue - a.daysOverdue || b.overdue - a.overdue);
+  // Most money first; bills due soon after the late ones; a year or more late last.
+  const group = (r: RemindRow) => (r.daysOverdue > VERY_LATE_DAYS ? 2 : r.overdue > 0.5 ? 0 : 1);
+  return rows.sort((a, b) => group(a) - group(b) || b.overdue - a.overdue || b.balance - a.balance);
 }
 
 export const AGE_BUCKETS = [
@@ -70,4 +83,9 @@ export function ageing(docs: Map<string, OpenDoc[]>, td: string): { key: string;
     }
   }
   return out.map((b) => ({ key: b.key, amount: Math.round(b.amount * 100) / 100, farmers: b.ids.size }));
+}
+
+/** How many reminders went out today (by hand), from each farmer's last reminder time. */
+export function remindedToday(parties: Party[], td: string): number {
+  return parties.filter((p) => !p.deleted && p.type === "farmer" && p.lastRemindedAt && localDay(p.lastRemindedAt) === td).length;
 }
