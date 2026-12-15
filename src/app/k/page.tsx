@@ -1926,16 +1926,22 @@ function Pay({
   onSent: () => void;
 }) {
   const k = useKhata(data);
+  // What is still to pay after the payments already sent (waiting for the shop to check).
+  // The shop takes no advance on the khata, so no one can pay more than this.
+  const owed = Math.max(Math.round((k.balance - k.waiting) * 100) / 100, 0);
+  const overdueNow = Math.min(k.overdue, owed);
   const [pick, setPick] = useState<"overdue" | "full" | "other">(
-    k.overdue > 0 ? "overdue" : "full",
+    overdueNow > 0 ? "overdue" : "full",
   );
   const [other, setOther] = useState("");
-  const amount =
+  const asked =
     pick === "overdue"
-      ? k.overdue
+      ? overdueNow
       : pick === "full"
-        ? Math.max(k.balance, 0)
+        ? owed
         : Math.round(Number(other || 0) * 100) / 100;
+  const tooMuch = asked > owed + 0.004;
+  const amount = tooMuch ? 0 : asked;
   const shop = data.shop;
   const uri =
     shop.upiId && amount > 0
@@ -1959,19 +1965,19 @@ function Pay({
     <div className="flex flex-col gap-3">
       <div className="text-[15px] text-slate-500">{t("howMuch")}</div>
       <div className="flex flex-col gap-2.5">
-        {k.overdue > 0 && (
+        {overdueNow > 0 && overdueNow < owed && (
           <Choice
             on={pick === "overdue"}
             onClick={() => setPick("overdue")}
             label={t("overdueAmt")}
-            value={rs(k.overdue)}
+            value={rs(overdueNow)}
           />
         )}
         <Choice
-          on={pick === "full"}
+          on={pick === "full" || (pick === "overdue" && overdueNow >= owed)}
           onClick={() => setPick("full")}
           label={t("fullBalance")}
-          value={rs(Math.max(k.balance, 0))}
+          value={rs(owed)}
         />
         <Choice
           on={pick === "other"}
@@ -1989,21 +1995,16 @@ function Pay({
           }
         />
       </div>
-      {amount > 0 && amount > Math.max(k.balance - k.waiting, 0) + 0.004 && (
+      {tooMuch && (
         <p
           id="k-pay-more"
           className="rounded-[10px] bg-amber-50 px-3 py-2 text-sm text-amber-900 ring-1 ring-amber-200"
         >
-          {k.waiting > 0
-            ? t("payMoreWaiting", {
-                due: rs(Math.max(k.balance - k.waiting, 0)),
-                wait: rs(k.waiting),
-                extra: rs(amount - Math.max(k.balance - k.waiting, 0)),
-              })
-            : t("payMore", {
-                due: rs(Math.max(k.balance, 0)),
-                extra: rs(amount - Math.max(k.balance, 0)),
-              })}
+          {owed <= 0
+            ? t("payNothingLeft", { wait: rs(k.waiting) })
+            : k.waiting > 0
+              ? t("payMaxWaiting", { due: rs(owed), wait: rs(k.waiting) })
+              : t("payMax", { due: rs(owed) })}
         </p>
       )}
       {shop.upiId ? (

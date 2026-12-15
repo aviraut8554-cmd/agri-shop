@@ -60,7 +60,7 @@ function RequestRow({ r, reload, onShot }: { r: FarmerRequest; reload: () => voi
   const { t, ctx } = useApp();
   const [busy, setBusy] = useState(false);
   const [err, setErr] = useState("");
-  const fill = (k: string, p: Record<string, string | number>) => Object.entries(p).reduce((s, [a, b]) => s.replace(`{${a}}`, String(b)), t(k));
+  const fill = (k: string, p: Record<string, string | number>) => Object.entries(p).reduce((s, [a, b]) => s.split(`{${a}}`).join(String(b)), t(k));
 
   const run = async (f: () => Promise<void>) => {
     setBusy(true);
@@ -95,19 +95,23 @@ function RequestRow({ r, reload, onShot }: { r: FarmerRequest; reload: () => voi
 
   const received = () =>
     run(async () => {
-      // Paying more than the khata shows (often the same money sent twice): say so before it becomes advance.
+      // The shop takes no advance on the khata: never add more than the farmer owes.
       const party = await db.parties.get(r.party_id);
       const due = party ? Math.max((await ledger(party)).balance, 0) : 0;
-      const q =
-        party && r.amount > due + 0.004
-          ? fill("kcReceivedMoreQ", { amt: money(r.amount), name: r.party_name, ref: r.ref, due: money(due), extra: money(r.amount - due) })
-          : fill("kcReceivedQ", { amt: money(r.amount), name: r.party_name, ref: r.ref });
-      if (!confirm(q)) return;
+      let amount = r.amount;
+      if (party && r.amount > due + 0.004) {
+        if (due <= 0.004) {
+          alert(fill("kcNothingDue", { amt: money(r.amount), name: r.party_name, ref: r.ref }));
+          return;
+        }
+        if (!confirm(fill("kcReceivedMoreQ", { amt: money(r.amount), name: r.party_name, ref: r.ref, due: money(due), extra: money(r.amount - due) }))) return;
+        amount = due;
+      } else if (!confirm(fill("kcReceivedQ", { amt: money(r.amount), name: r.party_name, ref: r.ref }))) return;
       // The same UPI ref already in the books means the same money came in before.
       const ref = (r.ref ?? "").replace(/\s/g, "");
       const same = ref ? await db.payments.filter((p) => !p.deleted && (p.reference ?? "").replace(/\s/g, "") === ref && !(p.note ?? "").includes(requestTag(r.id))).first() : undefined;
       if (same && !confirm(fill("kcDupRefQ", { ref, amt: money(same.amount), date: fmtDate(same.date) }))) return;
-      const id = await addPayment(r.amount, t("kisanApp"));
+      const id = await addPayment(amount, t("kisanApp"));
       await answerRequest(r.id, "received", "", id);
     });
   const notReceived = () =>
