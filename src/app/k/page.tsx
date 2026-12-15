@@ -741,7 +741,7 @@ type PushState = "checking" | "unsupported" | "ios" | "blocked" | "off" | "on";
 function usePush(lang: KLang) {
   const [state, setState] = useState<PushState>("checking");
   const [busy, setBusy] = useState(false);
-  const [err, setErr] = useState(false);
+  const [err, setErr] = useState("");
   useEffect(() => {
     let live = true;
     (async () => {
@@ -784,29 +784,36 @@ function usePush(lang: KLang) {
   }, [state, lang]);
   const enable = async () => {
     setBusy(true);
-    setErr(false);
+    setErr("");
+    let stage: "worker" | "subscribe" | "save" = "worker";
     try {
       const perm = await Notification.requestPermission();
       if (perm !== "granted") {
         setState(perm === "denied" ? "blocked" : "off");
         return;
       }
+      // The background worker shows the notifications; start it if the phone has not yet.
+      if (!(await navigator.serviceWorker.getRegistration()))
+        await navigator.serviceWorker.register("/sw.js");
       const reg = await Promise.race([
         navigator.serviceWorker.ready,
         new Promise<never>((_, rej) =>
-          setTimeout(() => rej(new Error("no worker")), 8000),
+          setTimeout(() => rej(new Error("worker not ready")), 15000),
         ),
       ]);
+      stage = "subscribe";
       const sub =
         (await reg.pushManager.getSubscription()) ??
         (await reg.pushManager.subscribe({
           userVisibleOnly: true,
           applicationServerKey: b64ToBytes(PUSH_PUBLIC_KEY),
         }));
+      stage = "save";
       await farmerPush(AUTH.token, AUTH.pin, sub.toJSON(), true, lang);
       setState("on");
-    } catch {
-      setErr(true);
+    } catch (e) {
+      const why = e instanceof Error ? `${e.name}: ${e.message}` : String(e);
+      setErr(`${stage}|${why.slice(0, 120)}`);
     } finally {
       setBusy(false);
     }
@@ -828,6 +835,26 @@ function usePush(lang: KLang) {
     }
   };
   return { state, busy, err, enable, disable };
+}
+
+/** What went wrong when turning notifications on, in plain words, with the phone's own reason in small text. */
+function PushError({ err, t }: { err: string; t: T }) {
+  if (!err) return null;
+  const [stage, why] = err.split("|");
+  const key: KKey =
+    stage === "worker"
+      ? "notifErrWorker"
+      : stage === "subscribe"
+        ? "notifErrBrowser"
+        : navigator.onLine
+          ? "notifErrSave"
+          : "notifErrOffline";
+  return (
+    <p className="mt-2 text-sm text-red-700">
+      {t(key)}
+      <span className="mt-0.5 block text-xs text-slate-500">{why}</span>
+    </p>
+  );
 }
 
 function NotifySheet({
@@ -974,7 +1001,7 @@ function PushControl({ p, t }: { p: ReturnType<typeof usePush>; t: T }) {
           {p.busy ? "…" : t("notifAllow")}
         </span>
       </Btn>
-      {p.err && <p className="mt-2 text-sm text-red-700">{t("notifErr")}</p>}
+      <PushError err={p.err} t={t} />
     </div>
   );
 }
@@ -1005,7 +1032,7 @@ function NotifyCard({ t, lang }: { t: T; lang: KLang }) {
           <p className="text-[13px] text-slate-500">{t("notifCardBody")}</p>
         </div>
       </div>
-      {p.err && <p className="mt-2 text-sm text-red-700">{t("notifErr")}</p>}
+      <PushError err={p.err} t={t} />
       <div className="mt-3 grid grid-cols-2 gap-2">
         <Btn onClick={p.enable} disabled={p.busy}>
           {p.busy ? "…" : t("notifAllowShort")}
@@ -1165,8 +1192,13 @@ function Home({
   const news = posts.filter((p) => p.kind !== "video" && !heroIds.has(p.id));
   const videos = posts.filter((p) => p.kind === "video" && p.link);
   const color = data.shop.app?.color || "#1f6f43";
+  // Opened from the home screen: ask for notifications first (a phone only asks after a tap, never on install).
+  const installed =
+    typeof window !== "undefined" &&
+    !!window.matchMedia?.("(display-mode: standalone)").matches;
   return (
     <div className="flex flex-col gap-3.5">
+      {installed && <NotifyCard t={t} lang={lang} />}
       {hero.length > 0 && (
         <Hero posts={hero} t={t} color={color} onBook={onBook} />
       )}
@@ -1203,7 +1235,7 @@ function Home({
           )}
         </Card>
       )}
-      <NotifyCard t={t} lang={lang} />
+      {!installed && <NotifyCard t={t} lang={lang} />}
       <InstallCard t={t} name={title} />
     </div>
   );

@@ -3,6 +3,10 @@
 export type KLang = "en" | "hi" | "mr";
 
 const en = {
+  notifErrWorker: "The app is still setting up on this phone. Close the app, open it again and tap Allow.",
+  notifErrBrowser: "This browser could not set up notifications. Open the link in Chrome, add it to the home screen from there and try again. (In Brave: turn on 'Use Google services for push messaging'.)",
+  notifErrSave: "Notifications are on in the phone, but the shop's server did not save it. Try again in a minute.",
+  notifErrOffline: "No internet right now. Try again when the internet is back.",
   testTitle: "Not getting notifications? Check here:",
   testLocal: "Show a test on this phone",
   testServer: "Send a test from the server",
@@ -212,6 +216,10 @@ export type KKey = keyof typeof en;
 type KDict = Record<KKey, string>;
 
 const hi: KDict = {
+  notifErrWorker: "ऐप इस फोन पर अभी तैयार हो रहा है। ऐप बंद करके फिर खोलें और Allow दबाएँ।",
+  notifErrBrowser: "यह ब्राउज़र नोटिफिकेशन चालू नहीं कर सका। लिंक Chrome में खोलें, वहीं से होम स्क्रीन पर जोड़ें और फिर कोशिश करें। (Brave में: 'Use Google services for push messaging' चालू करें।)",
+  notifErrSave: "फोन में नोटिफिकेशन चालू हैं, पर दुकान का सर्वर इसे सेव नहीं कर सका। एक मिनट बाद फिर कोशिश करें।",
+  notifErrOffline: "अभी इंटरनेट नहीं है। इंटरनेट आने पर फिर कोशिश करें।",
   testTitle: "नोटिफिकेशन नहीं आ रहे? यहाँ जाँचें:",
   testLocal: "इस फोन पर टेस्ट दिखाएँ",
   testServer: "सर्वर से टेस्ट भेजें",
@@ -418,6 +426,10 @@ const hi: KDict = {
 };
 
 const mr: KDict = {
+  notifErrWorker: "ॲप या फोनवर अजून तयार होत आहे. ॲप बंद करून पुन्हा उघडा आणि Allow दाबा.",
+  notifErrBrowser: "हा ब्राउझर नोटिफिकेशन सुरू करू शकला नाही. लिंक Chrome मध्ये उघडा, तिथूनच होम स्क्रीनवर जोडा आणि पुन्हा प्रयत्न करा. (Brave मध्ये: 'Use Google services for push messaging' सुरू करा.)",
+  notifErrSave: "फोनमध्ये नोटिफिकेशन सुरू आहेत, पण दुकानाच्या सर्वरने ते सेव केले नाही. एक मिनिटाने पुन्हा प्रयत्न करा.",
+  notifErrOffline: "आत्ता इंटरनेट नाही. इंटरनेट आल्यावर पुन्हा प्रयत्न करा.",
   testTitle: "नोटिफिकेशन येत नाहीत? इथे तपासा:",
   testLocal: "या फोनवर टेस्ट दाखवा",
   testServer: "सर्वरवरून टेस्ट पाठवा",
