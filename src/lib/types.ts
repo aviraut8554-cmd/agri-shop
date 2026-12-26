@@ -36,6 +36,7 @@ export interface Shop extends SyncFields {
   upiId?: string; // shown as QR on bills and in payment reminders
   interestPctMonth?: number; // interest on overdue farmer credit, % per month (0 = off)
   interestGraceDays?: number; // days after due date before interest starts
+  creditStopDays?: number; // no new udhaar (staff) for farmers with a bill this many days late; 0/empty = off
   staffCanPurchase?: 0 | 1; // billing staff may enter purchases (default yes)
   features?: Partial<Record<Feature, 0 | 1>>; // optional parts of the app (missing = on)
   kisanApp?: KisanAppSettings; // what farmers see in the Kisan app (Pro Max)
@@ -111,6 +112,7 @@ export interface Product extends SyncFields {
   reorderLevel: number;
   batchTracked: 0 | 1;
   active: 0 | 1;
+  scarce?: 0 | 1; // short supply (e.g. urea/DAP shortage): warn before selling it on udhaar to late payers
 }
 
 export interface Batch extends SyncFields {
@@ -171,6 +173,15 @@ export interface Party extends SyncFields {
   promiseAmount?: number;
   portalToken?: string; // farmer: secret part of his Kisan app link
   portalPin?: string; // farmer: hash of his 4-digit Kisan app PIN (never the PIN itself)
+  harvestMonths?: number[]; // farmer: months (1-12) his crops are harvested; reminders go then
+  plan?: InstalmentPlan; // farmer: agreed instalments for old udhaar
+}
+
+/** Old udhaar split into dated instalments. Reminders ask only for what is due. */
+export interface InstalmentPlan {
+  start: string; // yyyy-mm-dd the plan was agreed
+  parts: { date: string; amount: number }[];
+  note?: string;
 }
 
 export interface LineItem {

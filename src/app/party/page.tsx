@@ -11,14 +11,15 @@ import { useApp } from "@/components/AppProvider";
 import { PartyForm } from "@/components/PartiesList";
 import { Suspended } from "@/components/Suspended";
 import { Badge, Button, Card, Empty, Field, Input, Modal, NumInput, Select, Table } from "@/components/ui";
-import { fmtDate, money } from "@/lib/calc";
-import { db, today } from "@/lib/db";
+import { addDays, fmtDate, money } from "@/lib/calc";
+import { audit, db, nowIso, today } from "@/lib/db";
 import { deletePayment, ledger, openDocs, savePayment, type LedgerRow, type OpenDoc } from "@/lib/ops";
 import { deleteAdjustment, pendingInterest, saveAdjustment } from "@/lib/ops2";
 import { ReminderButton } from "@/components/Reminder";
 import { SendAppLink } from "@/components/KisanRequests";
 import { elementToPdf, shareOrDownload } from "@/lib/pdf";
 import type { Party, PayMode, Sale } from "@/lib/types";
+import { farmerRating, lateDays, planState, splitPlan } from "@/lib/credit";
 
 export default function Page() {
   return (
@@ -29,19 +30,22 @@ export default function Page() {
 }
 
 function PartyPage() {
-  const id = useSearchParams().get("id") ?? "";
+  const sp = useSearchParams();
+  const id = sp.get("id") ?? "";
+  const openPay = sp.get("pay") === "1";
   const { t } = useApp();
   const party = useLiveQuery(async () => (await db.parties.get(id)) ?? null, [id]);
   if (party === undefined) return null;
   if (party === null) return <Empty>{t("noData")}</Empty>;
-  return <PartyView party={party} />;
+  return <PartyView party={party} openPay={openPay} />;
 }
 
-function PartyView({ party }: { party: Party }) {
-  const { t, shop, can, ctx } = useApp();
+function PartyView({ party, openPay }: { party: Party; openPay?: boolean }) {
+  const { t, shop, can, ctx, has } = useApp();
   const router = useRouter();
   const [edit, setEdit] = useState(false);
-  const [pay, setPay] = useState(false);
+  const [pay, setPay] = useState(!!openPay);
+  const [planOpen, setPlanOpen] = useState(false);
   const [settle, setSettle] = useState(false);
   const [showAll, setShowAll] = useState(false);
   const [from, setFrom] = useState("");
@@ -132,6 +136,11 @@ function PartyView({ party }: { party: Party }) {
         <Card><div className="text-xs uppercase text-slate-500">{t("overdue")}</div><div className="text-2xl font-bold text-amber-700">{money(open.filter((d) => d.dueDate < td).reduce((s, d) => s + d.due, 0))}</div></Card>
         {isFarmer && party.creditLimit > 0 && <Card><div className="text-xs uppercase text-slate-500">{t("creditLimit")}</div><div className="text-2xl font-bold">{money(party.creditLimit)}</div></Card>}
       </div>
+
+      {isFarmer && (
+        <CreditCard party={party} balance={l.balance} docs={docs} canPlan={has("recovery") && can("editBills")} onPlan={() => setPlanOpen(true)} />
+      )}
+      {planOpen && <PlanModal party={party} balance={l.balance} onClose={() => setPlanOpen(false)} />}
 
       {isFarmer && interest.total > 0 && (
         <Card className="no-print mb-4" title={`${t("interestPending")} · ${money(interest.total)}`}
@@ -517,6 +526,130 @@ function SettleModal({ party, balance, onClose }: { party: Party; balance: numbe
         <p className="text-sm text-slate-600">{t("settleSummary").replace("{paid}", money(paid)).replace("{rest}", money(Math.max(rest, 0)))}</p>
         {err && <p className="text-sm text-red-600">{err}</p>}
         <Button onClick={save}>{t("save")}</Button>
+      </div>
+    </Modal>
+  );
+}
+
+const MONTHS = ["jan", "feb", "mar", "apr", "may", "jun", "jul", "aug", "sep", "oct", "nov", "dec"];
+
+/** Payment rating, harvest months and the instalment plan, in one small card. */
+function CreditCard({ party, balance, docs, canPlan, onPlan }: { party: Party; balance: number; docs: OpenDoc[]; canPlan: boolean; onPlan: () => void }) {
+  const { t, ctx } = useApp();
+  const td = today();
+  const r = farmerRating(party, balance, docs, td);
+  const late = lateDays(party, balance, docs, td);
+  const st = party.plan?.parts.length ? planState(party.plan, balance, docs, td) : null;
+  const tone = r === "A" ? "bg-emerald-100 text-emerald-800" : r === "B" ? "bg-amber-100 text-amber-900" : "bg-red-100 text-red-800";
+  const clearPlan = async () => {
+    if (!confirm(t("planClearQ"))) return;
+    await db.parties.update(party.id, { plan: undefined, updatedAt: nowIso() });
+    await audit(ctx.shopId, ctx.user, "parties", party.id, "update", "instalment plan cleared");
+  };
+  return (
+    <div id="credit-card"><Card className="no-print mb-4">
+      <div className="flex flex-wrap items-center gap-x-4 gap-y-2 text-sm">
+        <span className="flex items-center gap-2">
+          <span id="rating-badge" className={`rounded-full px-2.5 py-0.5 text-sm font-bold ${tone}`}>{r}</span>
+          <span className="text-slate-700">{t(`rating${r}`).replace("{n}", String(late))}</span>
+        </span>
+        <span className="text-slate-600">
+          🌾 {t("harvestMonths")}:{" "}
+          {party.harvestMonths?.length ? <b>{[...party.harvestMonths].sort((a, b) => a - b).map((m) => t(`m_${MONTHS[m - 1]}`)).join(", ")}</b> : <span className="text-slate-400">{t("harvestNotSet")}</span>}
+        </span>
+      </div>
+      {st && party.plan ? (
+        <div id="plan-box" className="mt-3 rounded-xl bg-sky-50 p-3 text-sm">
+          <div className="flex flex-wrap items-center justify-between gap-2">
+            <b className="text-sky-900">{t("kishtTitle")}</b>
+            <span className="text-sky-900">
+              {st.ask > 0.5 ? <b className="text-red-700">{t("planDueNow").replace("{amt}", money(st.ask))}</b> : t("planOnTrack")}
+            </span>
+          </div>
+          <div className="mt-2 flex flex-wrap gap-1.5">
+            {[...party.plan.parts].sort((a, b) => a.date.localeCompare(b.date)).map((x, i) => (
+              <span key={i} className={`rounded-lg px-2 py-1 text-xs ${x.date < td ? "bg-white text-slate-500" : "bg-white font-semibold text-sky-900"}`}>
+                {fmtDate(x.date)} · {money(x.amount)}
+              </span>
+            ))}
+          </div>
+          {party.plan.note && <div className="mt-2 text-slate-700">“{party.plan.note}”</div>}
+          {canPlan && (
+            <div className="mt-2 flex gap-3">
+              <button className="text-xs font-semibold text-sky-800 underline" onClick={onPlan}>{t("edit")}</button>
+              <button className="text-xs text-slate-500 underline" onClick={clearPlan}>{t("planClear")}</button>
+            </div>
+          )}
+        </div>
+      ) : (
+        canPlan && balance > 0.5 && (
+          <button id="plan-open" className="mt-3 text-sm font-semibold text-sky-800 underline-offset-2 hover:underline" onClick={onPlan}>+ {t("planMake")}</button>
+        )
+      )}
+    </Card></div>
+  );
+}
+
+/** Split the farmer's udhaar into dated instalments. Reminders then ask only for what is due. */
+function PlanModal({ party, balance, onClose }: { party: Party; balance: number; onClose: () => void }) {
+  const { t, ctx } = useApp();
+  const td = today();
+  const [amount, setAmount] = useState(Math.round(Math.max(0, balance)));
+  const [n, setN] = useState(party.plan?.parts.length || 3);
+  const [first, setFirst] = useState(party.plan?.parts[0]?.date && party.plan.parts[0].date >= td ? party.plan.parts[0].date : addDays(td, 30));
+  const [gap, setGap] = useState(30);
+  const [parts, setParts] = useState(party.plan?.parts.length ? party.plan.parts : splitPlan(Math.round(Math.max(0, balance)), 3, addDays(td, 30), 30));
+  const [note, setNote] = useState(party.plan?.note ?? "");
+  const [err, setErr] = useState("");
+  const remake = (a = amount, nn = n, f = first, g = gap) => setParts(splitPlan(a, nn, f, g));
+  const sum = parts.reduce((s, x) => s + x.amount, 0);
+  const save = async () => {
+    setErr("");
+    if (parts.some((x) => !x.date || x.amount <= 0)) return setErr(t("planErrPart"));
+    if (sum > balance + 0.5) return setErr(t("planErrMore").replace("{amt}", money(balance)));
+    try {
+      await db.parties.update(party.id, { plan: { start: party.plan?.start && party.plan.start <= td ? party.plan.start : td, parts: [...parts].sort((a, b) => a.date.localeCompare(b.date)), note: note.trim() }, updatedAt: nowIso() });
+      await audit(ctx.shopId, ctx.user, "parties", party.id, "update", `instalment plan ${parts.length} x, ${sum}`);
+      onClose();
+    } catch (e) {
+      setErr(t((e as Error).message));
+    }
+  };
+  return (
+    <Modal open onClose={onClose} title={`${t("kishtTitle")} · ${party.name}`}>
+      <p className="mb-3 text-sm text-slate-600">{t("planLead")}</p>
+      <div className="grid grid-cols-2 gap-3">
+        <Field label={t("planAmount")}><NumInput value={amount} onChange={(v) => { setAmount(v); remake(v); }} /></Field>
+        <Field label={t("planCount")}>
+          <Select value={n} onChange={(e) => { const v = Number(e.target.value); setN(v); remake(amount, v); }}>
+            {[2, 3, 4, 5, 6, 8, 10, 12].map((x) => <option key={x} value={x}>{x}</option>)}
+          </Select>
+        </Field>
+        <Field label={t("planFirst")}><Input type="date" min={td} value={first} onChange={(e) => { setFirst(e.target.value); remake(amount, n, e.target.value); }} /></Field>
+        <Field label={t("planGap")}>
+          <Select value={gap} onChange={(e) => { const v = Number(e.target.value); setGap(v); remake(amount, n, first, v); }}>
+            <option value={15}>{t("planGap15")}</option>
+            <option value={30}>{t("planGap30")}</option>
+            <option value={60}>{t("planGap60")}</option>
+            <option value={90}>{t("planGap90")}</option>
+          </Select>
+        </Field>
+      </div>
+      <div id="plan-parts" className="mt-3 flex flex-col gap-2">
+        {parts.map((x, i) => (
+          <div key={i} className="grid grid-cols-[2rem_1fr_1fr] items-center gap-2">
+            <span className="text-sm text-slate-500">{i + 1}.</span>
+            <Input type="date" value={x.date} onChange={(e) => setParts(parts.map((y, j) => (j === i ? { ...y, date: e.target.value } : y)))} />
+            <NumInput value={x.amount} onChange={(v) => setParts(parts.map((y, j) => (j === i ? { ...y, amount: v } : y)))} />
+          </div>
+        ))}
+      </div>
+      <p className="mt-2 text-sm text-slate-600">{t("planSum").replace("{sum}", money(sum)).replace("{bal}", money(balance))}</p>
+      <Field label={t("promiseNote")} className="mt-2"><Input value={note} onChange={(e) => setNote(e.target.value)} placeholder={t("planNotePh")} /></Field>
+      {err && <p className="mt-2 text-sm text-red-600">{err}</p>}
+      <div className="mt-4 flex gap-2">
+        <Button onClick={save}>{t("save")}</Button>
+        <Button variant="ghost" onClick={onClose}>{t("cancel")}</Button>
       </div>
     </Modal>
   );

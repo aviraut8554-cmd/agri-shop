@@ -213,6 +213,17 @@ async function onCron(db: SupabaseClient) {
         lateAmt += d.due;
         if (!oldest || d.dueDate < oldest) oldest = d.dueDate;
       }
+      // On an instalment plan: only instalments that fell due count as late, not the old bills.
+      const plan = pr.data.plan as { start: string; parts: { date: string; amount: number }[] } | undefined;
+      if (plan?.parts?.length) {
+        const balance = docs.reduce((s, d) => s + Math.max(d.due, 0), 0);
+        const future = plan.parts.filter((x) => x.date > today).reduce((s, x) => s + Number(x.amount || 0), 0);
+        const newNotDue = docs.filter((d) => d.due > 0.5 && d.date >= plan.start && (!d.dueDate || d.dueDate >= today)).reduce((s, d) => s + d.due, 0);
+        const ask = Math.round((balance - future - newNotDue) * 100) / 100;
+        lateAmt = ask > 0.5 ? ask : 0;
+        oldest = plan.parts.filter((x) => x.date < today).map((x) => x.date).sort()[0] ?? "";
+        if (!oldest) lateAmt = 0;
+      }
       // A farmer who promised a later date is left alone until then.
       const promised = String(pr.data.followUpDate ?? "");
       if (lateAmt > 0.5 && !(promised && promised > today)) {

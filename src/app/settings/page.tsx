@@ -111,7 +111,7 @@ type Group = "shop" | "bill" | "money" | "staff";
 const GROUP_FIELDS: Record<Group, (keyof Shop)[]> = {
   shop: ["name", "phone", "address", "pin", "gstin", "state"],
   bill: ["paperSize", "billLang", "billFooter"],
-  money: ["upiId", "interestPctMonth", "interestGraceDays"],
+  money: ["upiId", "interestPctMonth", "interestGraceDays", "creditStopDays"],
   staff: ["staffCanPurchase"],
 };
 const GROUP_TITLE: Record<Group, string> = { shop: "shopProfile", bill: "billSettings", money: "moneySettings", staff: "staffSettings" };
@@ -179,6 +179,8 @@ function ShopCard({ group }: { group: Group }) {
             ) : (
               <p className="text-sm text-slate-500 sm:col-span-2">{t("interestOffHint")}</p>
             )}
+            <Field label={t("creditStopDays")}><NumInput value={f.creditStopDays ?? 0} onChange={(n) => set("creditStopDays", Math.max(0, Math.round(n)))} /></Field>
+            <p className="self-end text-xs text-slate-500">{t("creditStopHint")}</p>
           </>
         )}
         {group === "staff" && (

@@ -14,6 +14,8 @@ import { addDays, calcSaleLine, fmtDate, money, totals } from "@/lib/calc";
 import { db, today } from "@/lib/db";
 import { balances, batchesWithStock, isDayLocked, openDocs, saveSale, updateSale } from "@/lib/ops";
 import type { Batch, Estimate, LineItem, Party, Product, Sale } from "@/lib/types";
+import { farmerRating, lateAmount, lateDays, type Rating } from "@/lib/credit";
+import Link from "next/link";
 import { saveEstimate, setEstimateStatus } from "@/lib/ops2";
 
 type BatchQ = Batch & { qty: number };
@@ -75,12 +77,21 @@ function BillingPage() {
       [party, editing],
     ) ?? 0;
 
-  const partyOverdue =
-    useLiveQuery(async () => {
-      if (!party) return 0;
-      const td0 = today();
-      return (await openDocs(party)).filter((d) => d.due > 0 && d.dueDate < td0 && d.docId !== editing?.id).reduce((s, d) => s + d.due, 0);
-    }, [party, editing]) ?? 0;
+  // His unpaid bills (not counting the bill being edited): overdue amount, oldest late days, rating.
+  const partyCredit = useLiveQuery(async () => {
+    if (!party) return null;
+    const td0 = today();
+    const docs = (await openDocs(party)).filter((d) => d.docId !== editing?.id);
+    const bal = ((await balances("farmer")).get(party.id) ?? 0) - (editing?.partyId === party.id ? editing.credit : 0);
+    return {
+      overdue: lateAmount(party, bal, docs, td0),
+      late: lateDays(party, bal, docs, td0),
+      rating: farmerRating(party, bal, docs, td0),
+    };
+  }, [party, editing]);
+  const partyOverdue = partyCredit?.overdue ?? 0;
+  const partyLate = partyCredit?.late ?? 0;
+  const partyRating: Rating | "" = partyCredit?.rating ?? "";
 
   // Start a bill for a farmer opened from the khata.
   useEffect(() => {
@@ -319,10 +330,14 @@ function BillingPage() {
     if (b && usedSameBatch > b.qty && !isEstimate) w.push(t("stockShort"));
     if (b?.expiry && b.expiry < td) w.push(t("expiredBatch"));
     if (r.product.mrp > 0 && r.line.rate > r.product.mrp) w.push(t("aboveMrp"));
+    if (r.product.scarce && partyRating === "C") w.push(t("scarceLate"));
     return w;
   };
 
   const overLimit = !!party && party.creditLimit > 0 && partyBal + credit > party.creditLimit;
+  // Shop rule: no new udhaar while an old bill is this many days late (staff blocked, owner asked).
+  const stopDays = shop.creditStopDays ?? 0;
+  const creditStopped = !!party && credit > 0 && stopDays > 0 && partyLate >= stopDays;
 
   /** Rate checks for one line: no 0 or negative rate, discount 0–100%, and the
    * total cut from the product's set rate (lower rate + discount %) within the
@@ -389,6 +404,8 @@ function BillingPage() {
     if (short && !confirm(`${short.line.name}: ${t("stockShort")}. ${t("continueQ")}`)) return;
     if (overLimit && user.role !== "owner") return setErr(t("errOverLimitStaff"));
     if (overLimit && !confirm(`${t("overLimit")}. ${t("continueQ")}`)) return;
+    if (creditStopped && user.role !== "owner") return setErr(t("errCreditStopStaff").replace("{n}", String(partyLate)));
+    if (creditStopped && !confirm(`${t("creditStopped").replace("{n}", String(partyLate))}. ${t("continueQ")}`)) return;
     setBusy(true);
     try {
       const input = {
@@ -443,7 +460,7 @@ function BillingPage() {
               <div className="flex items-center gap-3 rounded-[14px] border border-slate-200 bg-white p-3">
                 <span className="flex h-10 w-10 shrink-0 items-center justify-center rounded-full bg-emerald-100 text-sm font-bold text-emerald-700">{initials(party.name)}</span>
                 <div className="min-w-0 flex-1">
-                  <div className="truncate text-[15px] font-bold">{[party.name, party.village].filter(Boolean).join(" · ")}</div>
+                  <div className="flex items-center gap-1.5 truncate text-[15px] font-bold">{partyRating && <RatingBadge r={partyRating} />}{[party.name, party.village].filter(Boolean).join(" · ")}</div>
                   {(partyBal > 0 || partyOverdue > 0.5) && (
                     <div className="truncate text-xs font-semibold text-orange-700">
                       {t("creditShort")} {money(partyBal)}{partyOverdue > 0.5 ? ` · ${t("overdueAmt").replace("{amt}", money(partyOverdue))}` : ""}
@@ -455,6 +472,15 @@ function BillingPage() {
               {showDate && <Input type="date" className="mt-2" value={date} onChange={(e) => setDate(e.target.value)} />}
             </div>
           )}
+          {party && partyOverdue > 0.5 && !editing && (
+            <div id="old-dues" className={`flex flex-wrap items-center justify-between gap-2 rounded-[12px] px-3 py-2 text-sm ${partyRating === "C" ? "bg-red-50 text-red-900" : "bg-orange-50 text-orange-900"}`}>
+              <span>
+                ⚠ {t("oldDuesLine").replace("{amt}", money(partyOverdue)).replace("{n}", String(partyLate))}
+                {stopDays > 0 && partyLate >= stopDays && <b> · {t("creditStopShort")}</b>}
+              </span>
+              <Link href={`/party/?id=${party.id}&pay=1`} className="font-semibold underline">{t("collectOldFirst")}</Link>
+            </div>
+          )}
           <div className="grid gap-3 lg:grid-cols-2">
             {/* Farmer box (F4). */}
             <Card className={party ? "ph-hide lg:p-3" : "max-sm:border-0 max-sm:bg-transparent max-sm:p-0 lg:p-3"}>
@@ -462,7 +488,7 @@ function BillingPage() {
                 <div className="hidden items-center gap-3 lg:flex">
                   <kbd className="rounded-[6px] border border-slate-300 px-1.5 py-0.5 text-[11px] font-bold text-slate-700">F4</kbd>
                   <div className="min-w-0 flex-1">
-                    <div className="truncate text-base font-bold">{[party.name, party.village].filter(Boolean).join(" · ")}</div>
+                    <div className="flex items-center gap-2 truncate text-base font-bold">{partyRating && <RatingBadge r={partyRating} />}{[party.name, party.village].filter(Boolean).join(" · ")}</div>
                     <div className="truncate text-xs font-semibold text-orange-700">
                       {t("creditShort")} {money(partyBal)}{partyOverdue > 0.5 ? ` · ${t("overdueAmt").replace("{amt}", money(partyOverdue))}` : ""}
                       {party.creditLimit > 0 && <span className="font-normal text-slate-500"> · {t("creditLimit")}: {money(party.creditLimit)}</span>}
@@ -690,6 +716,7 @@ function BillingPage() {
               <Field label={t("dueDate")}><Input type="date" value={dueDate} onChange={(e) => setDueDate(e.target.value)} /></Field>
               <Field label={t("season")}><Input placeholder="Kharif 2027 harvest" value={season} onChange={(e) => setSeason(e.target.value)} /></Field>
               {overLimit && <Badge tone="red">{t("overLimit")}</Badge>}
+              {creditStopped && <Badge tone="red">{t("creditStopped").replace("{n}", String(partyLate))}</Badge>}
             </div>
           )}
           </>)}
@@ -763,3 +790,10 @@ function Row({ label, value }: { label: string; value: string }) {
   );
 }
 
+
+/** Payment rating from his open bills: A on time, B late, C very late or over limit. */
+function RatingBadge({ r }: { r: Rating }) {
+  const { t } = useApp();
+  const tone = r === "A" ? "bg-emerald-100 text-emerald-800" : r === "B" ? "bg-amber-100 text-amber-900" : "bg-red-100 text-red-800";
+  return <span title={t(`rating${r}Short`)} className={`rating-badge shrink-0 rounded-full px-2 py-0.5 text-xs font-bold ${tone}`}>{r}</span>;
+}

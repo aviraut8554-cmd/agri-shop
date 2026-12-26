@@ -1,5 +1,6 @@
 import type { OpenDoc } from "./ops";
 import type { Party } from "./types";
+import { isHarvestTime, planState } from "./credit";
 
 /** Days between two YYYY-MM-DD dates (b - a). */
 export function daysBetween(a: string, b: string): number {
@@ -27,12 +28,16 @@ export interface RemindRow {
   oldestOverdue: string; // due date of the oldest unpaid overdue bill
   daysOverdue: number;
   nextDue: string; // nearest due date not yet passed
+  ask: number; // amount to ask for: the balance, or only the instalments due under a plan
+  harvest: boolean; // his crop was harvested this month or last month
+  onPlan: boolean; // he has an instalment plan
 }
 
 /**
  * Farmers to remind today: money is owed, a phone number is saved, a bill is overdue
  * or falls due within 3 days, and no reminder went in the last 7 days. A farmer who
- * promised to pay on a later date is left alone until then. Most money first.
+ * promised to pay on a later date is left alone until then. A farmer on an instalment plan
+ * is reminded only for instalments that are due. Farmers at harvest time come first.
  */
 export function remindList(parties: Party[], docs: Map<string, OpenDoc[]>, bal: Map<string, number>, td: string): RemindRow[] {
   const rows: RemindRow[] = [];
@@ -42,7 +47,28 @@ export function remindList(parties: Party[], docs: Map<string, OpenDoc[]>, bal: 
     if (balance <= 0.5) continue;
     if (p.lastRemindedAt && daysBetween(localDay(p.lastRemindedAt), td) < REMIND_GAP_DAYS) continue;
     if (p.followUpDate && p.followUpDate > td) continue;
-    const open = (docs.get(p.id) ?? []).filter((d) => d.due > 0.5);
+    const all = docs.get(p.id) ?? [];
+    const open = all.filter((d) => d.due > 0.5);
+    const harvest = isHarvestTime(p, td);
+    if (p.plan?.parts.length) {
+      // On a plan: remind only for instalments that fell due (or fall due within 3 days).
+      const st = planState(p.plan, balance, all, td);
+      const soonPart = st.next && daysBetween(td, st.next.date) <= DUE_SOON_DAYS ? st.next : undefined;
+      if (st.ask <= 0.5 && !soonPart) continue;
+      const lateParts = p.plan.parts.filter((x) => x.date < td).map((x) => x.date).sort();
+      rows.push({
+        party: p,
+        balance,
+        overdue: st.ask,
+        oldestOverdue: st.ask > 0.5 ? (lateParts[0] ?? "") : "",
+        daysOverdue: st.ask > 0.5 && lateParts[0] ? daysBetween(lateParts[0], td) : 0,
+        nextDue: soonPart?.date ?? "",
+        ask: st.ask > 0.5 ? st.ask : (soonPart?.amount ?? 0),
+        harvest,
+        onPlan: true,
+      });
+      continue;
+    }
     const over = open.filter((d) => d.dueDate && d.dueDate < td).sort((a, b) => a.dueDate.localeCompare(b.dueDate));
     const soon = open.filter((d) => d.dueDate && d.dueDate >= td).sort((a, b) => a.dueDate.localeCompare(b.dueDate))[0];
     const overdue = over.reduce((s, d) => s + d.due, 0);
@@ -55,10 +81,14 @@ export function remindList(parties: Party[], docs: Map<string, OpenDoc[]>, bal: 
       oldestOverdue: over[0]?.dueDate ?? "",
       daysOverdue: over[0] ? daysBetween(over[0].dueDate, td) : 0,
       nextDue: soon?.dueDate ?? "",
+      ask: balance,
+      harvest,
+      onPlan: false,
     });
   }
-  // Most money first; bills due soon after the late ones; a year or more late last.
-  const group = (r: RemindRow) => (r.daysOverdue > VERY_LATE_DAYS ? 2 : r.overdue > 0.5 ? 0 : 1);
+  // Late money first, and among it farmers at harvest time (they have just sold the crop);
+  // bills due soon after the late ones; a year or more late last.
+  const group = (r: RemindRow) => (r.daysOverdue > VERY_LATE_DAYS ? 3 : r.overdue > 0.5 ? (r.harvest ? 0 : 1) : 2);
   return rows.sort((a, b) => group(a) - group(b) || b.overdue - a.overdue || b.balance - a.balance);
 }
 

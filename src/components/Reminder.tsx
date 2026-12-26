@@ -7,10 +7,13 @@ import { payLink, whatsappLink } from "@/lib/ops2";
 import type { Party } from "@/lib/types";
 
 /** Opens WhatsApp with a polite due reminder and (if a UPI ID is set) a payment link. */
-export function reminderText(t: (k: string) => string, shopName: string, shopPhone: string, party: Party, due: number, overdueSince: string, link: string) {
+export function reminderText(t: (k: string) => string, shopName: string, shopPhone: string, party: Party, due: number, overdueSince: string, link: string, total?: number) {
+  // On an instalment plan (total given) the message asks only for the instalment due.
   const lines = [
     t("remindHello").replace("{name}", party.name),
-    t("remindBody").replace("{amt}", money(due)).replace("{shop}", shopName),
+    total !== undefined
+      ? t("remindPartBody").replace("{amt}", money(due)).replace("{shop}", shopName).replace("{total}", money(total))
+      : t("remindBody").replace("{amt}", money(due)).replace("{shop}", shopName),
     overdueSince ? t("remindSince").replace("{date}", fmtDate(overdueSince)) : "",
     link ? t("remindPay").replace("{link}", link) : "",
     t("remindThanks").replace("{shop}", shopName) + (shopPhone ? ` · ${shopPhone}` : ""),

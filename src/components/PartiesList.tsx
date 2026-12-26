@@ -151,6 +151,27 @@ export function PartyForm({ type, party, onClose }: { type: PartyType; party: Pa
           </label>
         )}
         {type === "farmer" && (
+          <div className="sm:col-span-2">
+            <div className="mb-1 text-sm font-medium text-slate-700">🌾 {t("harvestMonths")}</div>
+            <div id="harvest-months" className="flex flex-wrap gap-1.5">
+              {["jan", "feb", "mar", "apr", "may", "jun", "jul", "aug", "sep", "oct", "nov", "dec"].map((m, i) => {
+                const on = (f.harvestMonths ?? []).includes(i + 1);
+                return (
+                  <button
+                    key={m}
+                    type="button"
+                    onClick={() => set("harvestMonths", on ? (f.harvestMonths ?? []).filter((x) => x !== i + 1) : [...(f.harvestMonths ?? []), i + 1].sort((a, b) => a - b))}
+                    className={`rounded-full px-3 py-1 text-sm ${on ? "bg-lime-600 font-semibold text-white" : "border border-slate-300 bg-white text-slate-700"}`}
+                  >
+                    {t(`m_${m}`)}
+                  </button>
+                );
+              })}
+            </div>
+            <p className="mt-1 text-xs text-slate-500">{t("harvestHint")}</p>
+          </div>
+        )}
+        {type === "farmer" && (
           <Field label={t("agristackId")}><Input value={f.agristackId ?? ""} onChange={(e) => set("agristackId", e.target.value.trim())} /></Field>
         )}
         {type === "farmer" && (

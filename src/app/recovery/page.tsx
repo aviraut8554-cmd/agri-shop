@@ -14,6 +14,8 @@ import { DAILY_REMIND_LIMIT, ageing, daysBetween, remindList, remindedToday, typ
 import { pushFarmerIds } from "@/lib/kisan";
 import { WaApiCard } from "@/components/WaApi";
 import type { Party } from "@/lib/types";
+import type { OpenDoc } from "@/lib/ops";
+import { byVillage } from "@/lib/credit";
 
 /** Udhaar vasuli: who to remind today (Pro), how old the dues are and who promised what (Pro Max). */
 export default function RecoveryPage() {
@@ -70,8 +72,8 @@ export default function RecoveryPage() {
     }
   };
   const textFor = (r: RemindRow) => {
-    const link = payLink(shop, r.balance, `${shop.name} - ${r.party.name}`);
-    return reminderText(t, shop.name, shop.phone, r.party, r.balance, r.oldestOverdue, link);
+    const link = payLink(shop, r.ask, `${shop.name} - ${r.party.name}`);
+    return reminderText(t, shop.name, shop.phone, r.party, r.ask, r.oldestOverdue, link, r.onPlan ? r.balance : undefined);
   };
 
   return (
@@ -99,7 +101,7 @@ export default function RecoveryPage() {
 
       {has("recovery") && (
         <WaApiCard
-          items={waiting.filter((r) => !skipped.has(r.party.id)).map((r) => ({ partyId: r.party.id, amount: Math.round(r.balance), days: r.daysOverdue }))}
+          items={waiting.filter((r) => !skipped.has(r.party.id)).map((r) => ({ partyId: r.party.id, amount: Math.round(r.ask), days: r.daysOverdue }))}
           onSent={async (ids) => {
             for (const id of ids) {
               const p = data.parties.find((x) => x.id === id);
@@ -126,9 +128,16 @@ export default function RecoveryPage() {
                     <div className="min-w-0">
                       <Link href={`/party/?id=${r.party.id}`} className="font-semibold text-slate-900 underline-offset-2 hover:underline">{r.party.name}</Link>
                       <div className="text-xs text-slate-500">{[r.party.village, r.party.phone].filter(Boolean).join(" · ")}</div>
+                      {(r.harvest || r.onPlan) && (
+                        <div className="mt-1 flex flex-wrap gap-1">
+                          {r.harvest && <span className="rounded-full bg-lime-100 px-2 py-0.5 text-xs font-semibold text-lime-800">🌾 {t("harvestTime")}</span>}
+                          {r.onPlan && <span className="rounded-full bg-sky-100 px-2 py-0.5 text-xs font-semibold text-sky-800">{t("onPlan")}</span>}
+                        </div>
+                      )}
                     </div>
                     <div className="text-right">
-                      <div className="font-bold">{money(r.balance)}</div>
+                      <div className="font-bold">{money(r.ask)}</div>
+                      {r.onPlan && <div className="text-xs text-slate-500">{t("ofTotal").replace("{amt}", money(r.balance))}</div>}
                       <div className={`text-xs ${r.daysOverdue > 0 ? "font-semibold text-red-700" : "text-amber-700"}`}>
                         {r.daysOverdue > 0 ? t("daysLate").replace("{n}", String(r.daysOverdue)) : t("dueOn").replace("{date}", fmtDate(r.nextDue))}
                       </div>
@@ -181,6 +190,8 @@ export default function RecoveryPage() {
         </Card>
       )}
 
+      {has("recovery") && <VillageCard data={data} />}
+
       {promiseFor && <PromiseModal party={promiseFor} onClose={() => setPromiseFor(null)} />}
     </>
   );
@@ -224,5 +235,71 @@ function PromiseModal({ party, onClose }: { party: Party; onClose: () => void })
         <Button variant="ghost" onClick={onClose}>{t("cancel")}</Button>
       </div>
     </Modal>
+  );
+}
+
+/** Money owed village by village, for a collection round: open a village, call or take payment, or send the list to staff on WhatsApp. */
+function VillageCard({ data }: { data: { parties: Party[]; docs: Map<string, OpenDoc[]>; bal: Map<string, number> } }) {
+  const { t, shop } = useApp();
+  const td = today();
+  const [open, setOpen] = useState<string>("");
+  const [showAll, setShowAll] = useState(false);
+  const rows = byVillage(data.parties, data.bal, data.docs, td, t("noVillage"));
+  const shown = showAll ? rows : rows.slice(0, 12);
+  const listText = (v: (typeof rows)[number]) =>
+    [
+      `${shop.name} · ${t("villageRound")}: ${v.village}`,
+      `${t("total")}: ${money(v.total)}`,
+      "",
+      ...v.farmers.map((f, i) => `${i + 1}. ${f.party.name}${f.party.phone ? ` (${f.party.phone})` : ""} — ${money(f.balance)}${f.lateDays > 0 ? ` · ${t("daysLate").replace("{n}", String(f.lateDays))}` : ""}`),
+    ].join("\n");
+  return (
+    <div id="village-card"><Card title={`${t("byVillageTitle")} (${rows.length})`} className="mt-4">
+      <p className="mb-3 text-sm text-slate-600">{t("byVillageLead")}</p>
+      {rows.length === 0 ? (
+        <Empty>{t("remindNone")}</Empty>
+      ) : (
+        <div className="flex flex-col divide-y divide-slate-100">
+          {shown.map((v) => (
+            <div key={v.village} className="py-2">
+              <button className="flex w-full items-center justify-between gap-2 text-left" onClick={() => setOpen(open === v.village ? "" : v.village)}>
+                <span className="min-w-0">
+                  <span className="font-semibold">{v.village}</span>
+                  <span className="ml-2 text-xs text-slate-500">{t("nFarmers").replace("{n}", String(v.farmers.length))}</span>
+                </span>
+                <span className="whitespace-nowrap text-right text-sm">
+                  <b>{money(v.total)}</b>
+                  {v.overdue > 0.5 && <span className="block text-xs font-semibold text-red-700">{t("overdueAmt").replace("{amt}", money(v.overdue))}</span>}
+                </span>
+              </button>
+              {open === v.village && (
+                <div className="mt-2 rounded-xl bg-slate-50 p-2">
+                  <div className="mb-2 flex flex-wrap gap-2">
+                    <a href={`https://wa.me/?text=${encodeURIComponent(listText(v))}`} target="_blank" rel="noreferrer"><Button variant="secondary">{t("sendListStaff")}</Button></a>
+                  </div>
+                  <div className="flex flex-col gap-1.5">
+                    {v.farmers.map((f) => (
+                      <div key={f.party.id} className="flex flex-wrap items-center justify-between gap-2 rounded-lg bg-white px-2 py-1.5 text-sm">
+                        <div className="min-w-0">
+                          <Link href={`/party/?id=${f.party.id}`} className="font-medium underline-offset-2 hover:underline">{f.party.name}</Link>
+                          <span className="ml-1 text-xs text-slate-500">{f.party.phone}</span>
+                          {f.lateDays > 0 && <span className="ml-1 text-xs font-semibold text-red-700">· {t("daysLate").replace("{n}", String(f.lateDays))}</span>}
+                        </div>
+                        <div className="flex items-center gap-2">
+                          <b>{money(f.balance)}</b>
+                          {f.party.phone && <a href={`tel:${f.party.phone}`} className="text-xs font-semibold text-emerald-700">{t("call")}</a>}
+                          <Link href={`/party/?id=${f.party.id}&pay=1`} className="text-xs font-semibold text-emerald-700">{t("takePayment")}</Link>
+                        </div>
+                      </div>
+                    ))}
+                  </div>
+                </div>
+              )}
+            </div>
+          ))}
+        </div>
+      )}
+      {rows.length > 12 && !showAll && <button className="mt-2 text-sm font-semibold text-emerald-700" onClick={() => setShowAll(true)}>{t("showAll")} ({rows.length})</button>}
+    </Card></div>
   );
 }

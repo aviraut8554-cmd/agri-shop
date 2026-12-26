@@ -358,6 +358,10 @@ function ProductForm({ product, onClose }: { product: Product | null; onClose: (
             </Select>
           </Field>
         )}
+        <label className="flex items-start gap-2 text-sm sm:col-span-2">
+          <input id="scarce-tick" type="checkbox" className="mt-0.5 h-5 w-5" checked={!!f.scarce} onChange={(e) => set("scarce", e.target.checked ? 1 : 0)} />
+          <span>{t("scarceTick")}<span className="block text-xs text-slate-500">{t("scarceHint")}</span></span>
+        </label>
       </div>
       {!product && (
         <div className="mt-4 rounded-lg bg-slate-50 p-3">
