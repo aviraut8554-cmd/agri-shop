@@ -1,12 +1,16 @@
 // Offline service worker: caches the app shell and static files so the app
 // opens and works with no internet. Data itself lives in IndexedDB.
-const VERSION = "v4";
+const VERSION = "v5";
 const CACHE = `krishi-shop-${VERSION}`;
 const ROUTES = ["/", "/billing/", "/sales/", "/purchase/", "/purchases/", "/farmers/", "/suppliers/", "/party/", "/dues/", "/products/", "/stock/", "/cashbook/", "/reports/", "/settings/", "/k/"];
 
+// A farmer app has its own worker per shop (/s/<shop>/), so each shop has its own notifications.
+const HOME = new URL(self.registration.scope).pathname;
+const FARMER = HOME.startsWith("/s/");
+
 self.addEventListener("install", (event) => {
   event.waitUntil(
-    caches.open(CACHE).then((c) => Promise.allSettled(ROUTES.map((r) => c.add(r)))).then(() => self.skipWaiting()),
+    caches.open(CACHE).then((c) => Promise.allSettled((FARMER ? ["/k/"] : ROUTES).map((r) => c.add(r)))).then(() => self.skipWaiting()),
   );
 });
 
@@ -22,7 +26,7 @@ self.addEventListener("fetch", (event) => {
   const url = new URL(req.url);
   if (url.origin !== self.location.origin) return;
   // Each shop's home-screen name and icon come fresh from the server (never kept here).
-  if (url.pathname.startsWith("/k/m/") || url.pathname.startsWith("/k/i/")) return;
+  if (url.pathname.startsWith("/k/m/") || url.pathname.startsWith("/k/i/") || url.pathname.endsWith("/app.webmanifest")) return;
 
   // Pages and RSC payloads: network first, fall back to cache when offline.
   if (req.mode === "navigate" || url.searchParams.has("_rsc") || req.headers.get("RSC")) {
@@ -36,6 +40,7 @@ self.addEventListener("fetch", (event) => {
         .catch(async () => {
           const cached = await caches.match(req, { ignoreSearch: true });
           if (cached) return cached;
+          if (url.pathname.startsWith("/s/")) return (await caches.match("/k/")) || Response.error();
           const path = url.pathname.endsWith("/") ? url.pathname : url.pathname + "/";
           return (await caches.match(path)) || (await caches.match("/")) || Response.error();
         }),
@@ -74,7 +79,7 @@ self.addEventListener("push", (event) => {
       icon: d.icon || "/k/icon-192.png",
       badge: "/k/badge-96.png",
       tag: d.tag || undefined,
-      data: { url: d.url || "/k/" },
+      data: { url: FARMER ? HOME : d.url || "/k/" },
     }),
   );
 });
@@ -85,7 +90,7 @@ self.addEventListener("notificationclick", (event) => {
   event.waitUntil(
     self.clients.matchAll({ type: "window", includeUncontrolled: true }).then((list) => {
       for (const c of list) {
-        if (c.url.startsWith(self.location.origin + "/k/") && "focus" in c) return c.focus();
+        if (c.url.startsWith(target) && "focus" in c) return c.focus();
       }
       return self.clients.openWindow(target);
     }),

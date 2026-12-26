@@ -234,7 +234,7 @@ function SavedPanel({ sale, onPdf, busy }: { sale: Sale; onPdf: () => void; busy
   const appOn = has("kisanApp") && !!party && party.type === "farmer" && !!party.phone;
   const textWith = (appLink: string) =>
     [shareText(sale, shop.name), sale.credit > 0 && bal ? payLinkLine(t, shop, bal, party ?? null) : "", appLink ? t("khataLinkLine").replace("{link}", appLink) : ""].filter(Boolean).join("\n");
-  const text = textWith(appOn && party?.portalToken ? farmerAppUrl(party.portalToken) : "");
+  const text = textWith(appOn && party?.portalToken ? farmerAppUrl(party.shopId, party.portalToken) : "");
   const waHref = party?.phone ? whatsappLink(party.phone, text) : `https://wa.me/?text=${encodeURIComponent(text)}`;
   const sendWa = async (e: React.MouseEvent) => {
     if (!appOn || !party || party.portalToken) return; // the plain link already has everything

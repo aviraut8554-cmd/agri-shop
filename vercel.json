@@ -1,6 +1,24 @@
 {
   "rewrites": [
-    { "source": "/k/m/:shop.webmanifest", "destination": "https://ifkxdgfciesiwkycicmy.supabase.co/functions/v1/kisan-app?s=:shop&f=manifest" },
-    { "source": "/k/i/:shop/:size.png", "destination": "https://ifkxdgfciesiwkycicmy.supabase.co/functions/v1/kisan-app?s=:shop&f=:size" }
+    {
+      "source": "/s/:shop/app.webmanifest",
+      "destination": "https://ifkxdgfciesiwkycicmy.supabase.co/functions/v1/kisan-app?s=:shop&f=app"
+    },
+    {
+      "source": "/s/:shop/",
+      "destination": "/k/"
+    },
+    {
+      "source": "/s/:shop",
+      "destination": "/k/"
+    },
+    {
+      "source": "/k/m/:shop.webmanifest",
+      "destination": "https://ifkxdgfciesiwkycicmy.supabase.co/functions/v1/kisan-app?s=:shop&f=manifest"
+    },
+    {
+      "source": "/k/i/:shop/:size.png",
+      "destination": "https://ifkxdgfciesiwkycicmy.supabase.co/functions/v1/kisan-app?s=:shop&f=:size"
+    }
   ]
 }

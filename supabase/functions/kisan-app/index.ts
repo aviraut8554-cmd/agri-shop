@@ -1,6 +1,7 @@
 // The farmer app's home-screen name and icon, per shop.
 // Served on the app's own address through Vercel rewrites:
-//   /k/m/<shopId>.webmanifest -> this function ?s=<shopId>&f=manifest
+//   /s/<shopId>/app.webmanifest -> this function ?s=<shopId>&f=app   (each shop its own app)
+//   /k/m/<shopId>.webmanifest -> this function ?s=<shopId>&f=manifest   (apps installed at the old shared address)
 //   /k/i/<shopId>/<n>.png  -> this function ?s=<shopId>&f=<n>   (n = 192 or 512)
 // Only the shop's public face (name, short name, colour, icon) is shown here; no farmer data.
 import { createClient } from "npm:@supabase/supabase-js@2.49.4";
@@ -94,12 +95,14 @@ Deno.serve(async (req) => {
   const has = !!app.icons?.s512 || /^data:image\/(jpeg|jpg|png);base64,/.test(app.logo ?? "");
   // A new logo gets a new icon address, so phones do not keep the old picture.
   const v = `${(app.logo ?? "").length}-${(app.icons?.s512 ?? "").length}`;
+  // A separate address per shop: phones treat two shops as two apps, and a shop's links open in its own app.
+  const home = f === "app" ? `/s/${encodeURIComponent(shopId)}/` : "/k/";
   const manifest = {
-    id: `/k/?shop=${encodeURIComponent(shopId)}`,
+    id: f === "app" ? home : `/k/?shop=${encodeURIComponent(shopId)}`,
     name,
     short_name: (app.shortName || short(name)).slice(0, 12),
-    start_url: "/k/",
-    scope: "/k/",
+    start_url: home,
+    scope: home,
     display: "standalone",
     background_color: "#f6f7f2",
     theme_color: app.color || "#1f6f43",

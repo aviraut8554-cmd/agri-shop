@@ -12,6 +12,7 @@ import { ledgerFrom, openDocsFrom } from "@/lib/khata";
 import {
   cancelOrder,
   cleanRef,
+  farmerAppUrl,
   farmerPush,
   farmerPushTest,
   loadPortal,
@@ -50,7 +51,43 @@ function todayLocal(): string {
     .toISOString()
     .slice(0, 10);
 }
-function store(key: string, value?: string): string {
+/**
+ * The shop in the address (/s/<shop>/), as it stands there. Each shop's app has its own address,
+ * install file, saved account and notifications, so one phone can hold the apps of many shops.
+ * "" on the old shared address (/k/), which only apps installed before this still use.
+ */
+function pathShop(): string {
+  return typeof window === "undefined"
+    ? ""
+    : (window.location.pathname.match(/^\/s\/([^/]+)/)?.[1] ?? "");
+}
+const isInstalled = () =>
+  !!window.matchMedia?.("(display-mode: standalone)").matches ||
+  !!(navigator as unknown as { standalone?: boolean }).standalone;
+
+/** This shop's own background worker (it holds this shop's notifications). */
+const workerScope = () => (pathShop() ? `/s/${pathShop()}/` : "/");
+async function myWorker(): Promise<ServiceWorkerRegistration | undefined> {
+  const reg = await navigator.serviceWorker.getRegistration(workerScope());
+  return reg?.scope === window.location.origin + workerScope()
+    ? reg
+    : undefined;
+}
+async function readyWorker(): Promise<ServiceWorkerRegistration> {
+  const reg =
+    (await myWorker()) ??
+    (await navigator.serviceWorker.register("/sw.js", {
+      scope: workerScope(),
+    }));
+  for (let i = 0; !reg.active && i < 60; i++)
+    await new Promise((r) => setTimeout(r, 250));
+  if (!reg.active) throw new Error("worker not ready");
+  return reg;
+}
+
+/** Saved on the phone, separately for each shop. */
+function store(name: string, value?: string): string {
+  const key = pathShop() ? `${name}:${pathShop()}` : name;
   try {
     if (value === undefined) return localStorage.getItem(key) ?? "";
     localStorage.setItem(key, value);
@@ -63,6 +100,12 @@ function store(key: string, value?: string): string {
 interface BeforeInstall extends Event {
   prompt: () => Promise<void>;
 }
+/** The browser may offer the install before the account has loaded: keep the offer for the install card. */
+let installOffer: BeforeInstall | null = null;
+let onInstallOffer: (() => void) | null = null;
+
+/** What this app had saved before a link was opened, in case the link is another shop's. */
+let savedBefore: [string, string][] = [];
 
 /** The home-screen name and icon come from the shop (served per shop by the server). */
 function useShopIdentity(shopId: string | undefined, name: string) {
@@ -71,7 +114,10 @@ function useShopIdentity(shopId: string | undefined, name: string) {
     const link = document.querySelector<HTMLLinkElement>(
       'link[rel="manifest"]',
     );
-    if (link) link.href = `/k/m/${encodeURIComponent(shopId)}.webmanifest`;
+    const href = pathShop()
+      ? `/s/${pathShop()}/app.webmanifest`
+      : `/k/m/${encodeURIComponent(shopId)}.webmanifest`;
+    if (link && link.getAttribute("href") !== href) link.href = href;
     let apple = document.querySelector<HTMLLinkElement>(
       'link[rel="apple-touch-icon"]',
     );
@@ -130,11 +176,19 @@ export default function KisanApp() {
     }
     AUTH.token = tok;
     AUTH.pin = pin;
-    const standalone =
-      typeof window !== "undefined" &&
-      window.matchMedia?.("(display-mode: standalone)").matches;
     try {
-      const r = await loadPortal(tok, !!standalone, pin);
+      const r = await loadPortal(tok, isInstalled(), pin);
+      const shopId = r.ok ? r.data.shop.id : r.shop?.id;
+      if (
+        pathShop() &&
+        shopId &&
+        encodeURIComponent(shopId) !== pathShop()
+      ) {
+        // Another shop's link on this shop's address: leave this app as it was and open the right one.
+        for (const [k, v] of savedBefore) store(k, v);
+        window.location.replace(farmerAppUrl(shopId, tok));
+        return;
+      }
       if (!r.ok) {
         if (r.error === "pin" && r.reason) {
           // A saved PIN that no longer works (the shop set a new one): forget it and the saved copy.
@@ -189,7 +243,15 @@ export default function KisanApp() {
     // Take the secret from the link once, keep it on the phone, and clear it from the address bar.
     // (Run just after the first paint: the page is built ahead of time without these values.)
     if ("serviceWorker" in navigator && process.env.NODE_ENV === "production")
-      navigator.serviceWorker.register("/sw.js").catch(() => {});
+      navigator.serviceWorker
+        .register("/sw.js", { scope: workerScope() })
+        .catch(() => {});
+    const onOffer = (e: Event) => {
+      e.preventDefault();
+      installOffer = e as BeforeInstall;
+      onInstallOffer?.();
+    };
+    window.addEventListener("beforeinstallprompt", onOffer);
     const id = window.setTimeout(() => start(), 0);
     // A new link opened while the app is already open only changes the part after "#".
     const onHash = () => window.location.hash.length > 1 && start();
@@ -197,10 +259,43 @@ export default function KisanApp() {
     return () => {
       window.clearTimeout(id);
       window.removeEventListener("hashchange", onHash);
+      window.removeEventListener("beforeinstallprompt", onOffer);
     };
+    /** From the old shared address to the shop's own one. Stays here if the shop cannot be found out. */
+    async function moveToShop(tok: string, pin: string) {
+      try {
+        const r = await loadPortal(tok, false, pin);
+        const shopId = r.ok ? r.data.shop.id : r.shop?.id;
+        if (shopId) {
+          if (r.ok && pin)
+            localStorage.setItem(
+              `${PIN_KEY}:${encodeURIComponent(shopId)}`,
+              pin,
+            );
+          window.location.replace(farmerAppUrl(shopId, tok));
+          return;
+        }
+      } catch {
+        /* no internet: show what is saved here */
+      }
+      void load(tok, pin);
+    }
     function start() {
       const fromHash = window.location.hash.replace(/^#/, "").trim();
       let tok = store(TOKEN_KEY);
+      savedBefore = [TOKEN_KEY, PIN_KEY, DATA_KEY, CART_KEY].map((k) => [
+        k,
+        store(k),
+      ]);
+      // Old links. An app installed from the old address keeps working there, for its own account only.
+      if (!pathShop() && (fromHash || tok)) {
+        const next = fromHash || tok;
+        if (!isInstalled() || (tok && next !== tok)) {
+          setToken(next);
+          void moveToShop(next, next === tok ? store(PIN_KEY) : "");
+          return;
+        }
+      }
       if (fromHash) {
         if (fromHash !== tok) {
           // A different farmer's link on this phone: never show the old account.
@@ -248,7 +343,7 @@ export default function KisanApp() {
     t("myKhata");
   const logo = data?.shop.app?.logo || pinInfo?.shop.logo || "";
   useShopIdentity(
-    data?.shop.id || pinInfo?.shop.id,
+    data?.shop.id || pinInfo?.shop.id || (token ? pathShop() : ""),
     data?.shop.app?.shortName || title,
   );
   const live = (state === "ok" || state === "offline") && !!data;
@@ -772,7 +867,7 @@ function usePush(lang: KLang) {
         if (live) setState("blocked");
         return;
       }
-      const reg = await navigator.serviceWorker.getRegistration();
+      const reg = await myWorker();
       const sub = await reg?.pushManager.getSubscription();
       if (live)
         setState(sub && Notification.permission === "granted" ? "on" : "off");
@@ -784,8 +879,7 @@ function usePush(lang: KLang) {
   // Keep the server's language for this phone in step with the app's.
   useEffect(() => {
     if (state !== "on") return;
-    navigator.serviceWorker
-      .getRegistration()
+    myWorker()
       .then((reg) => reg?.pushManager.getSubscription())
       .then(
         (sub) =>
@@ -804,14 +898,7 @@ function usePush(lang: KLang) {
         return;
       }
       // The background worker shows the notifications; start it if the phone has not yet.
-      if (!(await navigator.serviceWorker.getRegistration()))
-        await navigator.serviceWorker.register("/sw.js");
-      const reg = await Promise.race([
-        navigator.serviceWorker.ready,
-        new Promise<never>((_, rej) =>
-          setTimeout(() => rej(new Error("worker not ready")), 15000),
-        ),
-      ]);
+      const reg = await readyWorker();
       stage = "subscribe";
       const sub =
         (await reg.pushManager.getSubscription()) ??
@@ -821,6 +908,21 @@ function usePush(lang: KLang) {
         }));
       stage = "save";
       await farmerPush(AUTH.token, AUTH.pin, sub.toJSON(), true, lang);
+      // Turned on earlier at the old shared address: stop those, or this shop's would come twice.
+      if (pathShop()) {
+        const old = await navigator.serviceWorker.getRegistration("/k/");
+        const oldSub = await old?.pushManager
+          .getSubscription()
+          .catch(() => null);
+        if (oldSub && oldSub.endpoint !== sub.endpoint)
+          await farmerPush(
+            AUTH.token,
+            AUTH.pin,
+            oldSub.toJSON(),
+            false,
+            lang,
+          ).catch(() => undefined);
+      }
       setState("on");
     } catch (e) {
       const why = e instanceof Error ? `${e.name}: ${e.message}` : String(e);
@@ -832,7 +934,7 @@ function usePush(lang: KLang) {
   const disable = async () => {
     setBusy(true);
     try {
-      const reg = await navigator.serviceWorker.getRegistration();
+      const reg = await myWorker();
       const sub = await reg?.pushManager.getSubscription();
       if (sub) {
         await farmerPush(AUTH.token, AUTH.pin, sub.toJSON(), false, lang).catch(
@@ -913,7 +1015,7 @@ function PushTests({ t }: { t: T }) {
   const local = async () => {
     setMsg("");
     try {
-      const reg = await navigator.serviceWorker.getRegistration();
+      const reg = await myWorker();
       if (!reg) return setMsg(t("testNoWorker"));
       await reg.showNotification(t("testLocalTitle"), {
         body: t("testLocalBody"),
@@ -930,7 +1032,7 @@ function PushTests({ t }: { t: T }) {
     setBusy(true);
     setMsg("");
     try {
-      const reg = await navigator.serviceWorker.getRegistration();
+      const reg = await myWorker();
       const sub = await reg?.pushManager.getSubscription();
       if (!sub) return setMsg(t("testNoSub"));
       const r = await farmerPushTest(AUTH.token, AUTH.pin, sub.endpoint);
@@ -1421,19 +1523,15 @@ function InstallCard({ t, name }: { t: T; name: string }) {
   const [hidden, setHidden] = useState(true);
   const [help, setHelp] = useState("");
   useEffect(() => {
-    const standalone =
-      window.matchMedia?.("(display-mode: standalone)").matches ||
-      (navigator as unknown as { standalone?: boolean }).standalone;
     const later = Number(store("kisanInstallLater") || 0);
-    if (standalone || Date.now() - later < 7 * 86400000) return;
-    const onEvt = (e: Event) => {
-      e.preventDefault();
-      setEvt(e as BeforeInstall);
-    };
-    window.addEventListener("beforeinstallprompt", onEvt);
-    const timer = window.setTimeout(() => setHidden(false), 0);
+    if (isInstalled() || Date.now() - later < 7 * 86400000) return;
+    onInstallOffer = () => setEvt(installOffer);
+    const timer = window.setTimeout(() => {
+      setEvt(installOffer);
+      setHidden(false);
+    }, 0);
     return () => {
-      window.removeEventListener("beforeinstallprompt", onEvt);
+      onInstallOffer = null;
       window.clearTimeout(timer);
     };
   }, []);
@@ -1442,6 +1540,7 @@ function InstallCard({ t, name }: { t: T; name: string }) {
   const install = async () => {
     if (evt) {
       await evt.prompt();
+      installOffer = null; // an offer works only once
       setHidden(true);
     } else setHelp(ios ? t("installIos") : t("installManual"));
   };

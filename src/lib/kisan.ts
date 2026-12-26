@@ -148,9 +148,10 @@ function newToken(): string {
   return Array.from(bytes, (b) => "abcdefghijkmnpqrstuvwxyzABCDEFGHJKLMNPQRSTUVWXYZ23456789"[b % 56]).join("") + Date.now().toString(36).slice(-4);
 }
 
-export function farmerAppUrl(token: string): string {
+/** Every shop's farmer app has its own address, so two shops on one phone are two separate apps. */
+export function farmerAppUrl(shopId: string, token: string): string {
   const base = typeof window !== "undefined" ? window.location.origin : "";
-  return `${base}/k/#${token}`;
+  return `${base}/s/${encodeURIComponent(shopId)}/#${token}`;
 }
 
 /** The link works only once the farmer's record reaches the cloud, so send it now (waiting up to 5 seconds). */
@@ -167,7 +168,7 @@ export async function farmerLink(party: Party): Promise<string> {
     await db.parties.update(party.id, { portalToken: token, updatedAt: nowIso() });
     await pushSoon(party.shopId);
   }
-  return farmerAppUrl(token);
+  return farmerAppUrl(party.shopId, token);
 }
 
 /** Make a new link; the old one stops working (for a lost or shared phone). */
@@ -175,7 +176,7 @@ export async function resetFarmerLink(party: Party): Promise<string> {
   const token = newToken();
   await db.parties.update(party.id, { portalToken: token, updatedAt: nowIso() });
   await pushSoon(party.shopId);
-  return farmerAppUrl(token);
+  return farmerAppUrl(party.shopId, token);
 }
 
 export interface FarmerRequest {
