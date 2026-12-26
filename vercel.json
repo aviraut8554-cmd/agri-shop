@@ -1,4 +1,28 @@
 {
+  "redirects": [
+    {
+      "source": "/s/:path*",
+      "has": [
+        {
+          "type": "host",
+          "value": "agri-shop-psi.vercel.app"
+        }
+      ],
+      "destination": "https://kisan-dukan.vercel.app/s/:path*",
+      "permanent": false
+    },
+    {
+      "source": "/",
+      "has": [
+        {
+          "type": "host",
+          "value": "kisan-dukan.vercel.app"
+        }
+      ],
+      "destination": "/k/",
+      "permanent": false
+    }
+  ],
   "rewrites": [
     {
       "source": "/s/:shop/app.webmanifest",

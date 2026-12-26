@@ -267,11 +267,6 @@ export default function KisanApp() {
         const r = await loadPortal(tok, false, pin);
         const shopId = r.ok ? r.data.shop.id : r.shop?.id;
         if (shopId) {
-          if (r.ok && pin)
-            localStorage.setItem(
-              `${PIN_KEY}:${encodeURIComponent(shopId)}`,
-              pin,
-            );
           window.location.replace(farmerAppUrl(shopId, tok));
           return;
         }
@@ -908,21 +903,6 @@ function usePush(lang: KLang) {
         }));
       stage = "save";
       await farmerPush(AUTH.token, AUTH.pin, sub.toJSON(), true, lang);
-      // Turned on earlier at the old shared address: stop those, or this shop's would come twice.
-      if (pathShop()) {
-        const old = await navigator.serviceWorker.getRegistration("/k/");
-        const oldSub = await old?.pushManager
-          .getSubscription()
-          .catch(() => null);
-        if (oldSub && oldSub.endpoint !== sub.endpoint)
-          await farmerPush(
-            AUTH.token,
-            AUTH.pin,
-            oldSub.toJSON(),
-            false,
-            lang,
-          ).catch(() => undefined);
-      }
       setState("on");
     } catch (e) {
       const why = e instanceof Error ? `${e.name}: ${e.message}` : String(e);

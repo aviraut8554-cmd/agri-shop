@@ -148,9 +148,15 @@ function newToken(): string {
   return Array.from(bytes, (b) => "abcdefghijkmnpqrstuvwxyzABCDEFGHJKLMNPQRSTUVWXYZ23456789"[b % 56]).join("") + Date.now().toString(36).slice(-4);
 }
 
+/**
+ * The farmer app lives on its own website, apart from the shop's billing app: phones then never mix the
+ * two apps (or their notifications), even when the dealer opens a farmer's link on his own phone.
+ */
+export const KISAN_SITE: Record<string, string> = { "agri-shop-psi.vercel.app": "https://kisan-dukan.vercel.app" };
+
 /** Every shop's farmer app has its own address, so two shops on one phone are two separate apps. */
 export function farmerAppUrl(shopId: string, token: string): string {
-  const base = typeof window !== "undefined" ? window.location.origin : "";
+  const base = typeof window !== "undefined" ? (KISAN_SITE[window.location.hostname] ?? window.location.origin) : "";
   return `${base}/s/${encodeURIComponent(shopId)}/#${token}`;
 }
 
