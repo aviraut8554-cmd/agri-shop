@@ -60,6 +60,12 @@ export interface KisanAppSettings {
   notifyDue?: boolean; // bill-date reminders on the phone (default on)
   notifyRequests?: boolean; // "payment received" and "booking ready" (default on)
   notifyOffers?: boolean; // posts with "Send a notification" ticked (default on)
+  notifyBill?: boolean; // tell the farmer when a new udhaar bill is made (default on)
+  notifyReceipt?: boolean; // tell the farmer when a khata payment is recorded (default on)
+  notifyPlan?: boolean; // instalment-due reminders (default on)
+  notifyPromise?: boolean; // remind on the day the farmer promised to pay (default on)
+  notifyHarvest?: boolean; // a soft nudge on the 10th of a harvest month (default off)
+  notifyHour?: number; // hour (IST, 0-23) the daily reminders go out (default 19)
 }
 
 /** Something the shop shows in the Kisan app: banner, offer, video, notice or a booking. */

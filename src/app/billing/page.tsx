@@ -17,6 +17,7 @@ import type { Batch, Estimate, LineItem, Party, Product, Sale } from "@/lib/type
 import { farmerRating, lateAmount, lateDays, type Rating } from "@/lib/credit";
 import Link from "next/link";
 import { saveEstimate, setEstimateStatus } from "@/lib/ops2";
+import { notifyFarmerSoon } from "@/lib/kisan";
 
 type BatchQ = Batch & { qty: number };
 interface Row {
@@ -45,7 +46,7 @@ async function batchesFor(productId: string, editing: Sale | null): Promise<Batc
 }
 
 function BillingPage() {
-  const { t, ctx, shop, user, can } = useApp();
+  const { t, ctx, shop, user, can, has } = useApp();
   const router = useRouter();
   const params = useSearchParams();
   const editId = params.get("edit");
@@ -426,6 +427,7 @@ function BillingPage() {
       } else {
         const sale = await saveSale(ctx, input);
         if (fromEstimate && estimate) await setEstimateStatus(ctx, estimate.id, "converted", sale.id);
+        if (party && sale.credit > 0.5) notifyFarmerSoon(shop, has, { kind: "bill", saleId: sale.id });
         // PC: the printer is at the counter, print straight away. Phone: the saved screen offers WhatsApp, PDF and print.
         const pc = typeof window !== "undefined" && window.innerWidth >= 1024;
         router.push(`/sales/?id=${sale.id}&done=1${pc ? "&print=1" : ""}`);

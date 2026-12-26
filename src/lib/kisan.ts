@@ -3,7 +3,7 @@
 // Shop side: read and answer what farmers sent, and make a farmer's link.
 import { supa, syncNow } from "./cloud";
 import { db, nowIso } from "./db";
-import type { Adjustment, KisanAppSettings, Party, Payment, Post, Return, Sale } from "./types";
+import type { Adjustment, Feature, KisanAppSettings, Party, Payment, Post, Return, Sale, Shop } from "./types";
 
 /* ---------------- Farmer side ---------------- */
 
@@ -303,20 +303,35 @@ export async function seenByParty(shopId: string): Promise<Map<string, string>> 
 /* ---------------- Phone notifications (shop side) ---------------- */
 
 let lastShopId = "";
-/** Ask the server to send a notification. The shop is taken from the request or post itself. */
-export async function notifyFarmers(e: { kind: "request"; requestId: string } | { kind: "post"; postId: string; shopId: string }): Promise<number> {
+type NotifyEvent =
+  | { kind: "request"; requestId: string }
+  | { kind: "post"; postId: string; shopId: string }
+  | { kind: "bill"; saleId: string; shopId: string }
+  | { kind: "payment"; paymentId: string; shopId: string };
+
+/** Ask the server to send a notification. The shop is taken from the request or from the event. */
+export async function notifyFarmers(e: NotifyEvent): Promise<number> {
   if (typeof navigator !== "undefined" && !navigator.onLine) return 0;
-  let shopId = e.kind === "post" ? e.shopId : lastShopId;
+  let shopId = "shopId" in e ? e.shopId : lastShopId;
   if (e.kind === "request") {
     const { data } = await supa().from("farmer_requests").select("shop_id").eq("id", e.requestId).maybeSingle();
     shopId = (data?.shop_id as string) ?? "";
   }
   if (!shopId) return 0;
   lastShopId = shopId;
-  if (e.kind === "post") await pushSoon(shopId); // the post must be in the cloud first
+  // The record must reach the cloud before the server can read it.
+  if (e.kind === "post" || e.kind === "bill" || e.kind === "payment") await pushSoon(shopId);
   const { data, error } = await supa().functions.invoke("kisan-push", { body: { mode: "event", shopId, ...e } });
   if (error) throw error;
   return Number((data as { sent?: number })?.sent ?? 0);
+}
+
+/** Fire a new-bill or payment-receipt notification, only if the Kisan app and that rule are on. Never blocks. */
+export function notifyFarmerSoon(shop: Shop, has: (f: Feature) => boolean, e: { kind: "bill"; saleId: string } | { kind: "payment"; paymentId: string }): void {
+  if (!has("kisanApp") || !shop.kisanApp) return;
+  const on = e.kind === "bill" ? shop.kisanApp.notifyBill !== false : shop.kisanApp.notifyReceipt !== false;
+  if (!on) return;
+  void notifyFarmers({ ...e, shopId: shop.id }).catch(() => undefined);
 }
 
 /** How many farmers allowed notifications on at least one phone. */

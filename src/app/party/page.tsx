@@ -5,7 +5,7 @@ import { useScreen } from "@/components/Screen";
 import Link from "next/link";
 import { useState } from "react";
 import { useRouter, useSearchParams } from "next/navigation";
-import { reopenRequestFor } from "@/lib/kisan";
+import { notifyFarmerSoon, reopenRequestFor } from "@/lib/kisan";
 import { useLiveQuery } from "dexie-react-hooks";
 import { useApp } from "@/components/AppProvider";
 import { PartyForm } from "@/components/PartiesList";
@@ -418,7 +418,7 @@ function LedgerTable({ rows, opening }: { rows: LedgerRow[]; opening: number }) 
 }
 
 function PaymentModal({ party, docs, onClose }: { party: Party; docs: OpenDoc[]; onClose: () => void }) {
-  const { t, ctx } = useApp();
+  const { t, ctx, shop, has } = useApp();
   const [amount, setAmount] = useState(0);
   const [mode, setMode] = useState<PayMode>("cash");
   const [reference, setReference] = useState("");
@@ -438,7 +438,8 @@ function PaymentModal({ party, docs, onClose }: { party: Party; docs: OpenDoc[];
     if (amount > due + 0.005 && !confirm(t("payMoreThanDue").replace("{amt}", money(amount)).replace("{due}", money(due)).replace("{extra}", money(Math.round((amount - due) * 100) / 100)))) return;
     if (date > today() && !confirm(t("futureDateQ"))) return;
     try {
-      await savePayment(ctx, party, { date, amount, mode, reference, chequeDate, note, docIds: chosen });
+      const p = await savePayment(ctx, party, { date, amount, mode, reference, chequeDate, note, docIds: chosen });
+      if (party.type === "farmer") notifyFarmerSoon(shop, has, { kind: "payment", paymentId: p.id });
       onClose();
     } catch (e) {
       setErr(t((e as Error).message));

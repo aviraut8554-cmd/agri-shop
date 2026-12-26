@@ -479,6 +479,13 @@ function shortFrom(name: string): string {
 
 const COLOURS = ["#b45309", "#047857", "#1d4ed8", "#7c3aed", "#be123c", "#0f766e"];
 
+/** "7 AM", "7 PM" etc. for the send-hour picker. */
+function hourLabel(h: number): string {
+  const ampm = h < 12 ? "AM" : "PM";
+  const h12 = h % 12 === 0 ? 12 : h % 12;
+  return `${h12} ${ampm}`;
+}
+
 function SettingsTab() {
   const { t, shop, member, ctx, online } = useApp();
   const owner = member.role === "owner";
@@ -597,7 +604,11 @@ function SettingsTab() {
           {pushN !== null && <p className="text-sm text-slate-600">{t("kcNotifyCount").replace("{n}", String(pushN)).replace("{m}", String((linked ?? []).length))}</p>}
           {(
             [
+              ["notifyBill", "kcNotifyBill", "kcNotifyBillHint"],
+              ["notifyReceipt", "kcNotifyReceipt", "kcNotifyReceiptHint"],
               ["notifyDue", "kcNotifyDue", "kcNotifyDueHint"],
+              ["notifyPlan", "kcNotifyPlan", "kcNotifyPlanHint"],
+              ["notifyPromise", "kcNotifyPromise", "kcNotifyPromiseHint"],
               ["notifyRequests", "kcNotifyReq", "kcNotifyReqHint"],
               ["notifyOffers", "kcNotifyOffers", "kcNotifyOffersHint"],
             ] as const
@@ -610,6 +621,22 @@ function SettingsTab() {
               <input id={`kc-${key}`} type="checkbox" className="mt-0.5 h-5 w-5 accent-emerald-700" checked={s[key] !== false} onChange={(e) => set({ [key]: e.target.checked })} />
             </label>
           ))}
+          {/* Off by default. */}
+          <label className="flex items-start justify-between gap-3 text-[15px]">
+            <span>
+              <span className="font-semibold">{t("kcNotifyHarvest")}</span>
+              <span className="block text-xs text-slate-500">{t("kcNotifyHarvestHint")}</span>
+            </span>
+            <input id="kc-notifyHarvest" type="checkbox" className="mt-0.5 h-5 w-5 accent-emerald-700" checked={s.notifyHarvest === true} onChange={(e) => set({ notifyHarvest: e.target.checked })} />
+          </label>
+          <Field label={t("kcNotifyHour")}>
+            <Select id="kc-notify-hour" value={String(Number.isInteger(s.notifyHour) ? s.notifyHour : 19)} onChange={(e) => set({ notifyHour: Number(e.target.value) })}>
+              {Array.from({ length: 16 }, (_, i) => i + 6).map((h) => (
+                <option key={h} value={h}>{hourLabel(h)}</option>
+              ))}
+            </Select>
+          </Field>
+          <p className="text-xs text-slate-500">{t("kcNotifyTimeHint")}</p>
           <p className="text-xs text-slate-500">{t("kcNotifyWa")}</p>
         </fieldset>
       </Card>

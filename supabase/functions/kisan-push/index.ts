@@ -2,9 +2,10 @@
 // - mode "event": the shop app asks to tell one farmer (payment received, booking ready)
 //   or all farmers who agreed to offers (a new post with "Send a notification" ticked).
 //   Needs the shop member's login; checked here.
-// - mode "cron": the daily job (9 am India time) sends bill-date reminders:
-//   3 days before a bill's date and on the day (never more than 2 per bill), and after
-//   the date has passed a "still due" note: once a week for 8 weeks, then once a month.
+// - mode "cron": runs hourly; each shop's daily batch goes out at the hour it chose
+//   (kisanApp.notifyHour, IST, default 19). It sends, per the shop's toggles:
+//   bill-date reminders (3 days before and on the day, then a weekly "still due" note),
+//   instalment-due reminders, the promise-day reminder, and an optional harvest nudge.
 // Every notification is written to push_log first, so it never goes twice.
 import { createClient, type SupabaseClient } from "npm:@supabase/supabase-js@2.49.4";
 import webpush from "npm:web-push@3.6.7";
@@ -42,6 +43,11 @@ const TEXT: Record<Lang, Record<string, (p: Record<string, string>) => Msg>> = {
     received: (p) => ({ title: "Payment received", body: `The shop got your ${p.amt} by UPI. Thank you!` }),
     accepted: (p) => ({ title: "Booking accepted", body: `The shop accepted your booking: ${p.item}.` }),
     ready: (p) => ({ title: "Your booking is ready", body: `${p.item} is ready. Pick it up from the shop.` }),
+    bill: (p) => ({ title: "New bill", body: `Bill ${p.no}: ${p.amt} on udhaar, due ${p.date}. Total due now ${p.bal}.` }),
+    receipt: (p) => ({ title: "Payment received", body: `The shop received ${p.amt}. Thank you! Balance now ${p.bal}.` }),
+    plan: (p) => ({ title: "Instalment due", body: `Your instalment of ${p.amt} is due. Pay by UPI or at the shop.` }),
+    promise: (p) => ({ title: "Payment reminder", body: `You said you would pay ${p.amt} today. Pay by UPI or at the shop.` }),
+    harvest: (p) => ({ title: "A gentle reminder", body: `After the harvest, please clear your ${p.amt} at ${p.shop}. Thank you.` }),
   },
   hi: {
     dueSoon: (p) => ({ title: "बिल की तारीख आ रही है", body: `बिल ${p.no}: ${p.amt} की तारीख ${p.date} है। UPI से या दुकान पर भरें।` }),
@@ -50,6 +56,11 @@ const TEXT: Record<Lang, Record<string, (p: Record<string, string>) => Msg>> = {
     received: (p) => ({ title: "भुगतान मिल गया", body: `दुकान को आपके ${p.amt} UPI से मिल गए। धन्यवाद!` }),
     accepted: (p) => ({ title: "बुकिंग मंज़ूर", body: `दुकान ने आपकी बुकिंग मंज़ूर की: ${p.item}।` }),
     ready: (p) => ({ title: "आपकी बुकिंग तैयार है", body: `${p.item} तैयार है। दुकान से ले जाएँ।` }),
+    bill: (p) => ({ title: "नया बिल", body: `बिल ${p.no}: ${p.amt} उधार पर, तारीख ${p.date}। अभी कुल बाकी ${p.bal}।` }),
+    receipt: (p) => ({ title: "भुगतान मिल गया", body: `दुकान को ${p.amt} मिल गए। धन्यवाद! अब बाकी ${p.bal}।` }),
+    plan: (p) => ({ title: "किश्त बाकी है", body: `आपकी ${p.amt} की किश्त बाकी है। UPI से या दुकान पर भरें।` }),
+    promise: (p) => ({ title: "भुगतान याद", body: `आपने आज ${p.amt} देने का कहा था। UPI से या दुकान पर भरें।` }),
+    harvest: (p) => ({ title: "एक याद", body: `फसल के बाद ${p.shop} पर अपना ${p.amt} चुका दें। धन्यवाद।` }),
   },
   mr: {
     dueSoon: (p) => ({ title: "बिलाची तारीख जवळ आली", body: `बिल ${p.no}: ${p.amt} ची तारीख ${p.date} आहे. UPI ने किंवा दुकानात भरा.` }),
@@ -58,6 +69,11 @@ const TEXT: Record<Lang, Record<string, (p: Record<string, string>) => Msg>> = {
     received: (p) => ({ title: "पैसे मिळाले", body: `दुकानाला तुमचे ${p.amt} UPI ने मिळाले. धन्यवाद!` }),
     accepted: (p) => ({ title: "बुकिंग मंजूर", body: `दुकानाने तुमची बुकिंग मंजूर केली: ${p.item}.` }),
     ready: (p) => ({ title: "तुमची बुकिंग तयार आहे", body: `${p.item} तयार आहे. दुकानातून घेऊन जा.` }),
+    bill: (p) => ({ title: "नवे बिल", body: `बिल ${p.no}: ${p.amt} उधारीवर, तारीख ${p.date}. आता एकूण बाकी ${p.bal}.` }),
+    receipt: (p) => ({ title: "पैसे मिळाले", body: `दुकानाला ${p.amt} मिळाले. धन्यवाद! आता बाकी ${p.bal}.` }),
+    plan: (p) => ({ title: "हप्ता बाकी आहे", body: `तुमचा ${p.amt} चा हप्ता बाकी आहे. UPI ने किंवा दुकानात भरा.` }),
+    promise: (p) => ({ title: "पैसे भरण्याची आठवण", body: `तुम्ही आज ${p.amt} देण्याचे म्हणाला होता. UPI ने किंवा दुकानात भरा.` }),
+    harvest: (p) => ({ title: "एक आठवण", body: `पीक काढणीनंतर ${p.shop} येथे तुमचे ${p.amt} भरा. धन्यवाद.` }),
   },
 };
 
@@ -147,6 +163,30 @@ async function onEvent(req: Request, db: SupabaseClient, body: Record<string, st
     return json({ sent });
   }
 
+  if (body.kind === "bill") {
+    if (app.notifyBill === false) return json({ sent: 0, why: "setting_off" });
+    const { data: s } = await db.from("records").select("data").eq("shop_id", shopId).eq("table_name", "sales").eq("id", body.saleId).eq("deleted", false).maybeSingle();
+    const sale = s?.data as { id: string; partyId?: string; billNo?: string; credit?: number; dueDate?: string; date?: string } | undefined;
+    if (!sale || !sale.partyId || Number(sale.credit) <= 0.5 || !sale.dueDate || sale.dueDate <= (sale.date ?? "")) return json({ sent: 0, why: "not_a_credit_bill" });
+    if (!(await claim(db, shopId, `bill:${sale.id}`))) return json({ sent: 0, why: "already_sent" });
+    const bal = await partyBalance(db, shopId, sale.partyId);
+    const subs = await subsFor(db, shopId, [sale.partyId]);
+    const sent = await sendTo(db, shopId, subs, (l) => TEXT[l].bill({ no: shortNo(String(sale.billNo ?? "")), amt: rupees(Number(sale.credit)), date: niceDate(sale.dueDate!, l), bal: rupees(bal) }), `bill-${sale.id}`);
+    return json({ sent });
+  }
+
+  if (body.kind === "payment") {
+    if (app.notifyReceipt === false) return json({ sent: 0, why: "setting_off" });
+    const { data: p } = await db.from("records").select("data").eq("shop_id", shopId).eq("table_name", "payments").eq("id", body.paymentId).eq("deleted", false).maybeSingle();
+    const pay = p?.data as { id: string; partyId?: string; amount?: number } | undefined;
+    if (!pay || !pay.partyId || Number(pay.amount) <= 0.5) return json({ sent: 0, why: "not_a_payment" });
+    if (!(await claim(db, shopId, `pay:${pay.id}`))) return json({ sent: 0, why: "already_sent" });
+    const bal = await partyBalance(db, shopId, pay.partyId);
+    const subs = await subsFor(db, shopId, [pay.partyId]);
+    const sent = await sendTo(db, shopId, subs, (l) => TEXT[l].receipt({ amt: rupees(Number(pay.amount)), bal: rupees(Math.max(bal, 0)) }), `pay-${pay.id}`);
+    return json({ sent });
+  }
+
   if (body.kind === "post") {
     if (app.notifyOffers === false) return json({ sent: 0, why: "setting_off" });
     const { data: p } = await db.from("records").select("data").eq("shop_id", shopId).eq("table_name", "posts").eq("id", body.postId).eq("deleted", false).maybeSingle();
@@ -182,10 +222,27 @@ async function rows(db: SupabaseClient, shopId: string, table: string, partyId: 
   return (data ?? []).map((x) => x.data);
 }
 
+/** A farmer's current balance (what he owes), from his bills, payments, returns and adjustments. */
+async function partyBalance(db: SupabaseClient, shopId: string, partyId: string): Promise<number> {
+  const { data: pr } = await db.from("records").select("data").eq("shop_id", shopId).eq("table_name", "parties").eq("id", partyId).eq("deleted", false).maybeSingle();
+  if (!pr) return 0;
+  const today = todayIST();
+  const [sales, payments, returns, adjustments] = await Promise.all(["sales", "payments", "returns", "adjustments"].map((t) => rows(db, shopId, t, partyId)));
+  const party = { ...pr.data, type: "farmer", openingBalance: Number(pr.data.openingBalance ?? 0), createdAt: pr.data.createdAt ?? today };
+  const docs = openDocsFrom(party, { sales, payments, returns, adjustments, purchases: [] });
+  return docs.reduce((s, d) => s + d.due, 0);
+}
+
 async function onCron(db: SupabaseClient) {
   await setupKeys(db);
   const today = todayIST();
   const soon = addDays(today, 3);
+  // The hourly job only sends a shop's daily batch at that shop's chosen hour (IST).
+  const istNow = new Date(Date.now() + 5.5 * 3600000);
+  const nowHour = istNow.getUTCHours();
+  const nowMonth = istNow.getUTCMonth() + 1; // 1-12
+  const nowDom = istNow.getUTCDate();
+  const DEFAULT_HOUR = 19;
   const { data: all, error } = await db.from("push_subs").select("endpoint,p256dh,auth,lang,party_id,shop_id");
   if (error) throw error;
   const byShop = new Map<string, Map<string, Sub[]>>();
@@ -197,7 +254,10 @@ async function onCron(db: SupabaseClient) {
   let sent = 0;
   for (const [shopId, parties] of byShop) {
     const app = await shopApp(db, shopId);
-    if (!app || app.notifyDue === false) continue;
+    if (!app) continue;
+    // Each shop's time-based reminders go out once a day, at the hour it chose.
+    const hour = Number.isInteger(app.notifyHour) ? Number(app.notifyHour) : DEFAULT_HOUR;
+    if (hour !== nowHour) continue;
     for (const [partyId, subs] of parties) {
       const { data: pr } = await db.from("records").select("data").eq("shop_id", shopId).eq("table_name", "parties").eq("id", partyId).eq("deleted", false).maybeSingle();
       if (!pr) continue;
@@ -213,10 +273,11 @@ async function onCron(db: SupabaseClient) {
         lateAmt += d.due;
         if (!oldest || d.dueDate < oldest) oldest = d.dueDate;
       }
+      const balance = docs.reduce((s, d) => s + Math.max(d.due, 0), 0);
+      const promised = String(pr.data.followUpDate ?? "");
       // On an instalment plan: only instalments that fell due count as late, not the old bills.
       const plan = pr.data.plan as { start: string; parts: { date: string; amount: number }[] } | undefined;
       if (plan?.parts?.length) {
-        const balance = docs.reduce((s, d) => s + Math.max(d.due, 0), 0);
         const future = plan.parts.filter((x) => x.date > today).reduce((s, x) => s + Number(x.amount || 0), 0);
         const newNotDue = docs.filter((d) => d.due > 0.5 && d.date >= plan.start && (!d.dueDate || d.dueDate >= today)).reduce((s, d) => s + d.due, 0);
         const ask = Math.round((balance - future - newNotDue) * 100) / 100;
@@ -224,27 +285,57 @@ async function onCron(db: SupabaseClient) {
         oldest = plan.parts.filter((x) => x.date < today).map((x) => x.date).sort()[0] ?? "";
         if (!oldest) lateAmt = 0;
       }
-      // A farmer who promised a later date is left alone until then.
-      const promised = String(pr.data.followUpDate ?? "");
-      if (lateAmt > 0.5 && !(promised && promised > today)) {
-        const days = Math.round((Date.parse(today) - Date.parse(oldest)) / 86400000);
-        const slot = days <= 56 ? `w${Math.floor((days - 1) / 7)}` : `m${Math.floor(days / 30)}`;
-        if (await claim(db, shopId, `late:${partyId}:${slot}`)) {
-          sent += await sendTo(db, shopId, subs, (l) => TEXT[l].late({ amt: rupees(lateAmt), days: String(days) }), `late-${partyId}`);
+
+      // Bill-date reminders (3 days before, on the day) and the weekly "still due" note.
+      if (app.notifyDue !== false) {
+        // A farmer who promised a later date is left alone until then.
+        if (lateAmt > 0.5 && !(promised && promised > today)) {
+          const days = Math.round((Date.parse(today) - Date.parse(oldest)) / 86400000);
+          const slot = days <= 56 ? `w${Math.floor((days - 1) / 7)}` : `m${Math.floor(days / 30)}`;
+          if (await claim(db, shopId, `late:${partyId}:${slot}`)) {
+            sent += await sendTo(db, shopId, subs, (l) => TEXT[l].late({ amt: rupees(lateAmt), days: String(days) }), `late-${partyId}`);
+          }
+        }
+        for (const d of docs) {
+          const sale = saleById.get(d.docId) as { dueDate?: string; date: string } | undefined;
+          // Only bills given on udhaar with a real later date (not cash-day bills).
+          if (!sale || !sale.dueDate || sale.dueDate <= sale.date || d.due <= 0.5) continue;
+          const stage = d.dueDate === soon ? "dueSoon" : d.dueDate === today ? "dueToday" : "";
+          if (!stage) continue;
+          if (!(await claim(db, shopId, `due:${d.docId}:${stage}`))) continue;
+          sent += await sendTo(db, shopId, subs, (l) => TEXT[l][stage]({ no: shortNo(d.no), amt: rupees(d.due), date: niceDate(d.dueDate, l) }), `due-${d.docId}`);
         }
       }
-      for (const d of docs) {
-        const sale = saleById.get(d.docId) as { dueDate?: string; date: string } | undefined;
-        // Only bills given on udhaar with a real later date (not cash-day bills).
-        if (!sale || !sale.dueDate || sale.dueDate <= sale.date || d.due <= 0.5) continue;
-        const stage = d.dueDate === soon ? "dueSoon" : d.dueDate === today ? "dueToday" : "";
-        if (!stage) continue;
-        if (!(await claim(db, shopId, `due:${d.docId}:${stage}`))) continue;
-        sent += await sendTo(db, shopId, subs, (l) => TEXT[l][stage]({ no: shortNo(d.no), amt: rupees(d.due), date: niceDate(d.dueDate, l) }), `due-${d.docId}`);
+
+      // Instalment due on its day.
+      if (app.notifyPlan !== false && plan?.parts?.length) {
+        const part = plan.parts.find((x) => x.date === today && Number(x.amount) > 0.5);
+        if (part && balance > 0.5 && await claim(db, shopId, `plan:${partyId}:${today}`)) {
+          sent += await sendTo(db, shopId, subs, (l) => TEXT[l].plan({ amt: rupees(Number(part.amount)) }), `plan-${partyId}`);
+        }
+      }
+
+      // The day the farmer promised to pay.
+      if (app.notifyPromise !== false && promised === today && balance > 0.5) {
+        if (await claim(db, shopId, `promise:${partyId}:${today}`)) {
+          const amt = Number(pr.data.promiseAmount) > 0.5 ? Number(pr.data.promiseAmount) : balance;
+          sent += await sendTo(db, shopId, subs, (l) => TEXT[l].promise({ amt: rupees(amt) }), `promise-${partyId}`);
+        }
+      }
+
+      // A soft nudge on the 10th of a harvest month (off by default).
+      if (app.notifyHarvest === true && nowDom === 10 && balance > 0.5) {
+        const months = (pr.data.harvestMonths ?? []) as number[];
+        if (Array.isArray(months) && months.includes(nowMonth) && !(promised && promised > today)) {
+          if (await claim(db, shopId, `harvest:${partyId}:${today.slice(0, 7)}`)) {
+            const shopName = String((app.name as string) || "");
+            sent += await sendTo(db, shopId, subs, (l) => TEXT[l].harvest({ amt: rupees(balance), shop: shopName }), `harvest-${partyId}`);
+          }
+        }
       }
     }
   }
-  return json({ sent, today });
+  return json({ sent, today, hour: nowHour });
 }
 
 Deno.serve(async (req) => {
