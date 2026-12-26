@@ -7,9 +7,25 @@ import type { Adjustment, Feature, KisanAppSettings, Party, Payment, Post, Retur
 
 /* ---------------- Farmer side ---------------- */
 
+/** One line of an order; name, unit and rate are written by the server from the shop's own records. */
+export interface OrderItem {
+  id: string;
+  name: string;
+  unit: string;
+  qty: number;
+  rate: number | null;
+}
+/** What the shop could pack of one line, when some of it was short. */
+export interface OrderGiven {
+  id: string;
+  qty: number;
+}
+/** An order not picked up (or not answered) closes by itself after this many days. */
+export const ORDER_DAYS = 3;
+
 export interface PortalRequest {
   id: string;
-  kind: "payment" | "booking";
+  kind: "payment" | "booking" | "order";
   status: RequestStatus;
   amount: number;
   ref: string;
@@ -19,10 +35,12 @@ export interface PortalRequest {
   advance: number;
   reply: string;
   postId: string;
+  items?: OrderItem[];
+  answerItems?: OrderGiven[];
   createdAt: string;
   updatedAt: string;
 }
-export type RequestStatus = "new" | "received" | "not_received" | "accepted" | "ready" | "done" | "rejected";
+export type RequestStatus = "new" | "received" | "not_received" | "accepted" | "ready" | "done" | "rejected" | "cancelled" | "expired";
 
 export interface PortalData {
   shop: { id: string; name: string; phone: string; address: string; upiId: string; app: KisanAppSettings };
@@ -32,7 +50,7 @@ export interface PortalData {
   returns: Return[];
   adjustments: Adjustment[];
   posts: Post[];
-  stock: { id: string; name: string; rate: number | null; inStock: boolean }[];
+  stock: { id: string; name: string; unit?: string; rate: number | null; inStock: boolean }[];
   requests: PortalRequest[];
 }
 export type PinReason = "pin_needed" | "pin_wrong" | "pin_locked" | "pin_not_set";
@@ -97,6 +115,22 @@ export async function submitRequest(token: string, pin: string, r: { kind: "paym
   return d.id ?? "";
 }
 
+/** The farmer sends an order (pick-up and payment at the shop). */
+export async function submitOrder(token: string, pin: string, items: { id: string; qty: number }[], note: string): Promise<string> {
+  const { data, error } = await supa().rpc("farmer_order", { p_token: token, p_items: items, p_note: note, p_pin: pin || null });
+  if (error) throw error;
+  const d = data as { id?: string; error?: string; name?: string };
+  if (d.error) throw new Error(d.error === "gone" ? `gone|${d.name ?? ""}` : d.error);
+  return d.id ?? "";
+}
+
+export async function cancelOrder(token: string, pin: string, id: string): Promise<void> {
+  const { data, error } = await supa().rpc("farmer_order_cancel", { p_token: token, p_id: id, p_pin: pin || null });
+  if (error) throw error;
+  const d = data as { error?: string };
+  if (d.error) throw new Error(d.error);
+}
+
 /** UPI reference numbers are 12 digits; some apps show letters too. */
 export function cleanRef(s: string): string {
   return s.replace(/\s/g, "");
@@ -149,7 +183,7 @@ export interface FarmerRequest {
   shop_id: string;
   party_id: string;
   party_name: string;
-  kind: "payment" | "booking";
+  kind: "payment" | "booking" | "order";
   status: RequestStatus;
   amount: number;
   ref: string;
@@ -161,13 +195,16 @@ export interface FarmerRequest {
   advance: number;
   reply: string;
   payment_id: string;
+  items: OrderItem[];
+  answer_items: OrderGiven[];
+  sale_id: string;
   created_at: string;
   updated_at: string;
 }
 
-const LIST_COLS = "id, shop_id, party_id, party_name, kind, status, amount, ref, note, post_id, item, qty, advance, reply, payment_id, created_at, updated_at";
+const LIST_COLS = "id, shop_id, party_id, party_name, kind, status, amount, ref, note, post_id, item, qty, advance, reply, payment_id, items, answer_items, sale_id, created_at, updated_at";
 
-/** Requests still waiting for the shop (new payments and bookings, accepted bookings not yet ready). */
+/** Requests still waiting for the shop (new payments, bookings and orders, and goods not yet picked up). */
 export async function openRequests(shopId: string): Promise<FarmerRequest[]> {
   const { data, error } = await supa()
     .from("farmer_requests")
@@ -203,6 +240,42 @@ export async function answerRequest(id: string, status: RequestStatus, reply = "
   await saveAnswer(id, status, reply, paymentId);
   // Tell the farmer on his phone (if he allowed notifications). Never blocks the shop.
   if (status === "received" || status === "accepted" || status === "ready") void notifyFarmers({ kind: "request", requestId: id }).catch(() => undefined);
+}
+
+/** Order: packed (short = only the lines the shop has less of), or not possible. Fails if the farmer cancelled meanwhile. */
+export async function answerOrder(id: string, status: "ready" | "rejected", reply = "", given: OrderGiven[] = []): Promise<void> {
+  const { data, error } = await supa()
+    .from("farmer_requests")
+    .update({ status, reply, answer_items: given, updated_at: new Date().toISOString() })
+    .eq("id", id)
+    .in("status", ["new", "ready"])
+    .select("id");
+  if (error) throw error;
+  if (!data?.length) throw new Error("ordClosed");
+  void notifyFarmers({ kind: "request", requestId: id }).catch(() => undefined);
+}
+
+/** The bill for the order is made: the order is picked up. */
+export async function orderBilled(id: string, saleId: string): Promise<void> {
+  const { error } = await supa().from("farmer_requests").update({ status: "done", sale_id: saleId, updated_at: new Date().toISOString() }).eq("id", id);
+  if (error) throw error;
+}
+
+export async function getRequest(id: string): Promise<FarmerRequest | null> {
+  const { data, error } = await supa().from("farmer_requests").select(LIST_COLS).eq("id", id).maybeSingle();
+  if (error) throw error;
+  return data ? { ...(data as unknown as FarmerRequest), screenshot: null } : null;
+}
+
+/** The bill already made from an order on this device (or synced to it), if any. */
+export async function saleForOrder(partyId: string, orderId: string): Promise<Sale | undefined> {
+  return db.sales.where("partyId").equals(partyId).filter((s) => !s.deleted && s.status === "active" && s.orderId === orderId).first();
+}
+
+/** What to put on the bill: the packed quantity where the shop said an item was short, else what was asked. */
+export function orderLines(r: { items: OrderItem[]; answer_items: OrderGiven[] }): OrderItem[] {
+  const given = new Map((r.answer_items ?? []).map((g) => [g.id, g.qty]));
+  return (r.items ?? []).map((i) => ({ ...i, qty: given.get(i.id) ?? i.qty })).filter((i) => i.qty > 0);
 }
 
 async function saveAnswer(id: string, status: RequestStatus, reply: string, paymentId: string): Promise<void> {

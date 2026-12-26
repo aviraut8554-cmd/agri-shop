@@ -7,16 +7,20 @@
 // can also ask for a 4-digit PIN; it is checked on the server and kept on this phone.
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import QRCode from "qrcode";
-import { daysBetween, fmtDate, money } from "@/lib/calc";
+import { addDays, daysBetween, fmtDate, money } from "@/lib/calc";
 import { ledgerFrom, openDocsFrom } from "@/lib/khata";
 import {
+  cancelOrder,
   cleanRef,
   farmerPush,
   farmerPushTest,
   loadPortal,
+  ORDER_DAYS,
+  orderLines,
   PUSH_PUBLIC_KEY,
   refLooksRight,
   shrinkImage,
+  submitOrder,
   submitRequest,
   youtubeThumb,
   type PinReason,
@@ -33,6 +37,7 @@ const TOKEN_KEY = "kisanToken";
 const PIN_KEY = "kisanPin";
 const DATA_KEY = "kisanData";
 const LANG_KEY = "kisanLang";
+const CART_KEY = "kisanCart"; // the order being made: { product id: quantity }
 
 type Tab = "home" | "book" | "account" | "pay" | "shop";
 
@@ -201,6 +206,7 @@ export default function KisanApp() {
           // A different farmer's link on this phone: never show the old account.
           store(DATA_KEY, "");
           store(PIN_KEY, "");
+          store(CART_KEY, "");
           setData(null);
           setState("loading");
         }
@@ -299,7 +305,9 @@ export default function KisanApp() {
                 t("hello", { name: (data!.party.name || "").split(" ")[0] }),
               )
             : tab === "shop"
-              ? shopHead(t("shopDetails"))
+              ? shopHead(
+                  t(data!.shop.app?.takeOrders ? "ordHead" : "shopDetails"),
+                )
               : tab === "pay"
                 ? plainHead(t("payUdhaar"), "account")
                 : plainHead(tab === "book" ? t("tabBooking") : t("tabAccount"))
@@ -368,6 +376,7 @@ export default function KisanApp() {
                   onBook={book}
                   title={title}
                   lang={lang}
+                  onOrders={() => setTab("shop")}
                 />
               )}
               {tab === "account" && (
@@ -394,6 +403,8 @@ export default function KisanApp() {
                   onLang={chooseLang}
                   onNotify={() => setNotifyOpen(true)}
                   onLogout={AUTH.pin ? logout : undefined}
+                  offline={state === "offline"}
+                  onSent={refresh}
                 />
               )}
               {tab === "book" && (
@@ -1177,14 +1188,19 @@ function Home({
   onBook,
   title,
   lang,
+  onOrders,
 }: {
   data: PortalData;
   t: T;
   onBook: (id: string) => void;
   title: string;
   lang: KLang;
+  onOrders: () => void;
 }) {
   const posts = data.posts;
+  const ready = data.requests.filter(
+    (r) => r.kind === "order" && r.status === "ready",
+  );
   // Big cards on top: offers first, then banners with a picture.
   const hero = posts
     .filter((p) => p.kind === "offer" || (p.kind === "banner" && p.image))
@@ -1199,6 +1215,25 @@ function Home({
     !!window.matchMedia?.("(display-mode: standalone)").matches;
   return (
     <div className="flex flex-col gap-3.5">
+      {ready.length > 0 && (
+        <button
+          id="k-order-ready"
+          onClick={onOrders}
+          className="flex w-full items-center gap-3 rounded-[14px] border border-emerald-200 bg-emerald-50 p-3.5 text-left"
+        >
+          <span className="flex h-10 w-10 shrink-0 items-center justify-center rounded-full bg-emerald-700 text-white">
+            <Icon name="box" size={20} />
+          </span>
+          <span className="min-w-0 flex-1">
+            <span className="block text-[15px] font-bold">
+              {t("ordReadyTitle")}
+            </span>
+            <span className="block truncate text-[13px] text-slate-600">
+              {ready[0].item}
+            </span>
+          </span>
+        </button>
+      )}
       {installed && <NotifyCard t={t} lang={lang} />}
       {hero.length > 0 && (
         <Hero posts={hero} t={t} color={color} onBook={onBook} />
@@ -2341,7 +2376,10 @@ function StatusTag({ t, s }: { t: T; s: string }) {
   const cls =
     s === "ready" || s === "received" || s === "done"
       ? "bg-emerald-100 text-emerald-800"
-      : s === "rejected" || s === "not_received"
+      : s === "rejected" ||
+          s === "not_received" ||
+          s === "cancelled" ||
+          s === "expired"
         ? "bg-red-100 text-red-800"
         : s === "accepted"
           ? "bg-sky-100 text-sky-800"
@@ -2357,7 +2395,464 @@ function StatusTag({ t, s }: { t: T; s: string }) {
 
 /* ---------------- Shop: details, stock today, UPI, settings ---------------- */
 
+/** The Shop tab: ordering first when the shop takes orders, else only the shop's details. */
 function ShopTab({
+  offline,
+  onSent,
+  ...p
+}: {
+  data: PortalData;
+  t: T;
+  lang: KLang;
+  onLang: (l: KLang) => void;
+  onNotify: () => void;
+  onLogout?: () => void;
+  offline: boolean;
+  onSent: () => void;
+}) {
+  const [seg, setSeg] = useState<"order" | "about">("order");
+  const mine = p.data.requests.filter((r) => r.kind === "order");
+  const orders = !!p.data.shop.app?.takeOrders;
+  if (!orders && mine.length === 0) return <ShopAbout {...p} />;
+  return (
+    <div>
+      <Segs
+        value={seg}
+        onChange={setSeg}
+        items={[
+          ["order", t2(p.t, orders)],
+          ["about", p.t("aboutShop")],
+        ]}
+      />
+      {seg === "order" ? (
+        <Order
+          data={p.data}
+          t={p.t}
+          mine={mine}
+          open={orders}
+          offline={offline}
+          onSent={onSent}
+        />
+      ) : (
+        <ShopAbout {...p} />
+      )}
+    </div>
+  );
+}
+const t2 = (t: T, orders: boolean) => t(orders ? "ordTab" : "ordMine");
+
+function readCart(): Record<string, number> {
+  try {
+    const c = JSON.parse(store(CART_KEY) || "{}") as Record<string, unknown>;
+    return Object.fromEntries(
+      Object.entries(c).filter(
+        (x): x is [string, number] =>
+          Number.isInteger(x[1]) && (x[1] as number) > 0,
+      ),
+    );
+  } catch {
+    return {};
+  }
+}
+
+const MAX_QTY = 999;
+
+function Stepper({
+  qty,
+  name,
+  t,
+  onChange,
+}: {
+  qty: number;
+  name: string;
+  t: T;
+  onChange: (n: number) => void;
+}) {
+  return (
+    <div className="flex h-10 shrink-0 items-center overflow-hidden rounded-[10px] border border-slate-300">
+      <button
+        aria-label={`${name} −`}
+        className="h-10 w-10 bg-slate-100 text-xl"
+        onClick={() => onChange(qty - 1)}
+      >
+        −
+      </button>
+      <input
+        inputMode="numeric"
+        aria-label={`${name}: ${t("howMany")}`}
+        value={qty}
+        onChange={(e) =>
+          onChange(
+            Math.min(MAX_QTY, Number(e.target.value.replace(/\D/g, "")) || 0),
+          )
+        }
+        className="h-10 w-11 text-center text-[15px] font-bold outline-none"
+      />
+      <button
+        aria-label={`${name} +`}
+        className="h-10 w-10 bg-slate-100 text-xl"
+        onClick={() => onChange(Math.min(MAX_QTY, qty + 1))}
+      >
+        +
+      </button>
+    </div>
+  );
+}
+
+/** Pick items, send the order, see what the shop said. Nothing is paid here. */
+function Order({
+  data,
+  t,
+  mine,
+  open,
+  offline,
+  onSent,
+}: {
+  data: PortalData;
+  t: T;
+  mine: PortalRequest[];
+  open: boolean;
+  offline: boolean;
+  onSent: () => void;
+}) {
+  const [cart, setCartState] = useState<Record<string, number>>(readCart);
+  const [q, setQ] = useState("");
+  const [sheet, setSheet] = useState(false);
+  const [note, setNote] = useState("");
+  const [err, setErr] = useState("");
+  const [busy, setBusy] = useState(false);
+  const [sent, setSent] = useState(false);
+  const setQty = (id: string, n: number) => {
+    const next = { ...cart };
+    if (n > 0) next[id] = n;
+    else delete next[id];
+    setCartState(next);
+    store(CART_KEY, JSON.stringify(next));
+    setErr("");
+    setSent(false);
+  };
+  const stock = data.stock;
+  // Only what the shop still shows and has; the server checks again when the order is sent.
+  const lines = stock.filter((x) => x.inStock && cart[x.id] > 0);
+  const total = lines.reduce((s, x) => s + (x.rate ?? 0) * cart[x.id], 0);
+  const allRates = lines.every((x) => (x.rate ?? 0) > 0);
+  const shown = stock.filter((x) =>
+    x.name.toLowerCase().includes(q.trim().toLowerCase()),
+  );
+  const now = mine.filter((r) => r.status === "new" || r.status === "ready");
+  const old = mine.filter((r) => r.status !== "new" && r.status !== "ready");
+  const send = async () => {
+    setBusy(true);
+    setErr("");
+    try {
+      await submitOrder(
+        AUTH.token,
+        AUTH.pin,
+        lines.map((x) => ({ id: x.id, qty: cart[x.id] })),
+        note.trim(),
+      );
+      setCartState({});
+      store(CART_KEY, "");
+      setNote("");
+      setSheet(false);
+      setSent(true);
+      window.scrollTo({ top: 0 });
+      onSent();
+    } catch (e) {
+      const m = (e as Error)?.message ?? "";
+      setErr(
+        m.startsWith("gone")
+          ? m.length > 5
+            ? t("ordGone", { name: m.slice(5) })
+            : t("ordGoneSome")
+          : m === "too_many_orders"
+            ? t("ordTooMany")
+            : m === "orders_off"
+              ? t("ordOff")
+              : m === "bad_items"
+                ? t("ordTooLong")
+                : sendError(t, e),
+      );
+      if (m.startsWith("gone") || m === "orders_off") onSent(); // show the stock as it is now
+    } finally {
+      setBusy(false);
+    }
+  };
+  return (
+    <div className={`flex flex-col gap-3 ${lines.length ? "pb-16" : ""}`}>
+      {sent && (
+        <div
+          id="k-order-sent"
+          className="rounded-[14px] border border-emerald-200 bg-emerald-50 p-3.5"
+        >
+          <p className="font-semibold text-emerald-800">✓ {t("ordSent")}</p>
+          <p className="mt-0.5 text-[13px] text-slate-600">
+            {t("ordSentHint")}
+          </p>
+        </div>
+      )}
+      {now.map((r) => (
+        <OrderCard key={r.id} r={r} t={t} offline={offline} onDone={onSent} />
+      ))}
+      {open && (
+        <Card className="py-3">
+          <div className="text-[15px] font-bold">{t("ordPick")}</div>
+          <p className="text-[13px] text-slate-500">{t("ordPayShop")}</p>
+          {stock.length > 8 && (
+            <input
+              id="k-order-search"
+              value={q}
+              onChange={(e) => setQ(e.target.value)}
+              placeholder={t("ordSearch")}
+              className="mt-2 h-11 w-full rounded-[10px] border border-slate-300 px-3 text-base"
+            />
+          )}
+          {shown.length === 0 && (
+            <p className="py-4 text-center text-sm text-slate-500">
+              {t(stock.length ? "ordNoMatch" : "ordNoItems")}
+            </p>
+          )}
+          <div className="mt-1">
+            {shown.map((x) => (
+              <div
+                key={x.id}
+                className="flex min-h-[60px] items-center gap-3 border-b border-slate-100 py-2 last:border-0"
+              >
+                <div className="min-w-0 flex-1">
+                  <div className="text-[15px] font-semibold leading-snug">
+                    {x.name}
+                  </div>
+                  <div className="text-[13px] text-slate-500">
+                    {(x.rate ?? 0) > 0
+                      ? `${rs(x.rate!)}${x.unit ? ` / ${x.unit}` : ""}`
+                      : t("ordRateShop")}
+                  </div>
+                </div>
+                {!x.inStock ? (
+                  <span className="rounded-full bg-orange-50 px-2 py-0.5 text-xs font-bold text-orange-700">
+                    {t("outStock")}
+                  </span>
+                ) : cart[x.id] > 0 ? (
+                  <Stepper
+                    qty={cart[x.id]}
+                    name={x.name}
+                    t={t}
+                    onChange={(n) => setQty(x.id, n)}
+                  />
+                ) : (
+                  <button
+                    aria-label={`${x.name}: ${t("ordAdd")}`}
+                    onClick={() => setQty(x.id, 1)}
+                    className="h-10 shrink-0 rounded-[10px] border border-emerald-700 px-4 text-sm font-bold text-emerald-700"
+                  >
+                    + {t("ordAdd")}
+                  </button>
+                )}
+              </div>
+            ))}
+          </div>
+        </Card>
+      )}
+      {old.length > 0 && (
+        <>
+          <h2 className="mt-1 text-base font-bold">{t("ordOld")}</h2>
+          {old.slice(0, 10).map((r) => (
+            <OrderCard
+              key={r.id}
+              r={r}
+              t={t}
+              offline={offline}
+              onDone={onSent}
+            />
+          ))}
+        </>
+      )}
+
+      {open && lines.length > 0 && !sheet && (
+        <div className="fixed bottom-[calc(60px+env(safe-area-inset-bottom))] left-1/2 z-20 w-full max-w-md -translate-x-1/2 px-4 pb-2">
+          <button
+            id="k-order-see"
+            onClick={() => setSheet(true)}
+            className="flex h-[52px] w-full items-center justify-between rounded-[14px] bg-emerald-700 px-4 text-white shadow-lg"
+          >
+            <span className="text-[15px] font-semibold">
+              {t("ordItems", { n: lines.length })}
+              {allRates ? ` · ${t("ordApprox", { amt: rs(total) })}` : ""}
+            </span>
+            <span className="text-[15px] font-bold">{t("ordSee")} →</span>
+          </button>
+        </div>
+      )}
+      {open && sheet && (
+        <div
+          className="fixed inset-0 z-40 flex items-end justify-center bg-black/40"
+          onClick={() => setSheet(false)}
+        >
+          <div
+            id="k-order-sheet"
+            className="max-h-[88vh] w-full max-w-md overflow-y-auto rounded-t-2xl bg-white p-4 pb-[max(16px,env(safe-area-inset-bottom))]"
+            onClick={(e) => e.stopPropagation()}
+          >
+            <div className="flex items-center justify-between">
+              <h2 className="text-lg font-bold">{t("ordYour")}</h2>
+              <button
+                onClick={() => setSheet(false)}
+                className="rounded-lg px-3 py-1 text-sm font-semibold ring-1 ring-slate-300"
+              >
+                {t("close")}
+              </button>
+            </div>
+            {lines.map((x) => (
+              <div
+                key={x.id}
+                className="flex items-center gap-3 border-b border-slate-100 py-2.5"
+              >
+                <div className="min-w-0 flex-1">
+                  <div className="text-[15px] font-semibold leading-snug">
+                    {x.name}
+                  </div>
+                  <div className="text-[13px] text-slate-500">
+                    {(x.rate ?? 0) > 0
+                      ? rs((x.rate ?? 0) * cart[x.id])
+                      : t("ordRateShop")}
+                  </div>
+                </div>
+                <Stepper
+                  qty={cart[x.id]}
+                  name={x.name}
+                  t={t}
+                  onChange={(n) => setQty(x.id, n)}
+                />
+              </div>
+            ))}
+            {lines.length === 0 && (
+              <p className="py-4 text-center text-sm text-slate-500">
+                {t("ordEmpty")}
+              </p>
+            )}
+            {allRates && lines.length > 0 && (
+              <div className="mt-2 flex justify-between text-[16px] font-bold">
+                <span>{t("ordTotal")}</span>
+                <span>{rs(total)}</span>
+              </div>
+            )}
+            <p className="mt-1 text-[13px] text-slate-500">{t("ordFinal")}</p>
+            <label className="mt-3 block text-[13px] text-slate-500">
+              {t("note")}
+              <input
+                id="k-order-note"
+                value={note}
+                maxLength={200}
+                onChange={(e) => setNote(e.target.value)}
+                className="mt-1 h-11 w-full rounded-[10px] border border-slate-300 px-3 text-base text-slate-900"
+              />
+            </label>
+            {err && <p className="mt-2 text-sm text-red-700">{err}</p>}
+            {offline && (
+              <p className="mt-2 text-sm text-amber-800">
+                {t("notifErrOffline")}
+              </p>
+            )}
+            <div className="mt-3">
+              <Btn onClick={send} disabled={busy || offline || !lines.length}>
+                {busy ? t("sending") : t("ordSend")}
+              </Btn>
+            </div>
+          </div>
+        </div>
+      )}
+    </div>
+  );
+}
+
+/** One order: what was asked, what the shop has, and what to do next. */
+function OrderCard({
+  r,
+  t,
+  offline,
+  onDone,
+}: {
+  r: PortalRequest;
+  t: T;
+  offline: boolean;
+  onDone: () => void;
+}) {
+  const [busy, setBusy] = useState(false);
+  const [err, setErr] = useState("");
+  const items = r.items ?? [];
+  const packed = orderLines({ items, answer_items: r.answerItems ?? [] });
+  const active = r.status === "new" || r.status === "ready";
+  const by = fmtDate(addDays(r.updatedAt.slice(0, 10), ORDER_DAYS));
+  const cancel = async () => {
+    if (!confirm(t("ordCancelQ"))) return;
+    setBusy(true);
+    setErr("");
+    try {
+      await cancelOrder(AUTH.token, AUTH.pin, r.id);
+      onDone();
+    } catch (e) {
+      setErr(
+        (e as Error)?.message === "too_late"
+          ? t("ordTooLate")
+          : sendError(t, e),
+      );
+      onDone();
+    } finally {
+      setBusy(false);
+    }
+  };
+  return (
+    <Card className="px-4 py-3.5">
+      <div className="flex items-center gap-2">
+        <div className="min-w-0 flex-1 text-[15px] font-bold">
+          {t("ordOf", { date: fmtDate(r.createdAt.slice(0, 10)) })}
+        </div>
+        <StatusTag t={t} s={r.status} />
+      </div>
+      <div className="mt-1.5 flex flex-col gap-1 text-sm">
+        {items.map((i) => {
+          const got = packed.find((p) => p.id === i.id)?.qty ?? 0;
+          return (
+            <div key={i.id} className="flex justify-between gap-3">
+              <span className="min-w-0">{i.name}</span>
+              <span className="whitespace-nowrap text-right font-semibold">
+                {got === i.qty ? (
+                  `× ${i.qty}`
+                ) : (
+                  <span className="text-amber-800">
+                    {t("ordGiven", { n: got, all: i.qty })}
+                  </span>
+                )}
+              </span>
+            </div>
+          );
+        })}
+      </div>
+      {active && (
+        <p className="mt-2 rounded-[10px] bg-slate-50 px-3 py-2 text-[13px] text-slate-700">
+          {r.status === "ready" ? t("ordPickBy", { date: by }) : t("ordWait")}
+        </p>
+      )}
+      {r.reply && (
+        <div className="mt-2 rounded-[10px] bg-slate-50 px-3 py-1.5 text-sm">
+          {t("shopReply", { text: r.reply })}
+        </div>
+      )}
+      {err && <p className="mt-2 text-sm text-red-700">{err}</p>}
+      {active && (
+        <button
+          onClick={cancel}
+          disabled={busy || offline}
+          className="mt-2 text-sm font-semibold text-slate-600 underline disabled:opacity-50"
+        >
+          {t("ordCancel")}
+        </button>
+      )}
+    </Card>
+  );
+}
+
+function ShopAbout({
   data,
   t,
   lang,
@@ -2420,7 +2915,7 @@ function ShopTab({
         )}
       </Card>
 
-      {data.stock.length > 0 && (
+      {data.stock.length > 0 && !s.app?.takeOrders && (
         <Card className="py-3">
           <div className="mb-1 text-[15px] font-bold">{t("stockToday")}</div>
           {data.stock.map((x) => (

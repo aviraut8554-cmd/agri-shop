@@ -9,7 +9,7 @@ import { KisanRequests, useKisanRequests } from "@/components/KisanRequests";
 import { Badge, Button, Card, Empty, Field, Input, Modal, NumInput, PageTitle, Select, Table, Textarea } from "@/components/ui";
 import { fmtDate, money } from "@/lib/calc";
 import { audit, db, nowIso, stamp, today } from "@/lib/db";
-import { farmerLink, iconKey, makeAppIcons, notifyFarmers, okLink, pushFarmerCount, recentRequests, resetFarmerLink, seenByParty, seenStats, setFarmerPin, shrinkImage, youtubeThumb, type FarmerRequest, type SeenStats } from "@/lib/kisan";
+import { ORDER_DAYS, farmerLink, iconKey, makeAppIcons, notifyFarmers, okLink, pushFarmerCount, recentRequests, resetFarmerLink, seenByParty, seenStats, setFarmerPin, shrinkImage, youtubeThumb, type FarmerRequest, type SeenStats } from "@/lib/kisan";
 import { whatsappLink } from "@/lib/ops2";
 import { planIncludes } from "@/lib/plans";
 import type { KisanAppSettings, Lang, Party, Post, PostKind } from "@/lib/types";
@@ -106,8 +106,8 @@ function RequestsTab({ req }: { req: ReturnType<typeof useKisanRequests> }) {
                 <tr key={r.id}>
                   <td className="whitespace-nowrap">{fmtDate(r.created_at.slice(0, 10))}</td>
                   <td>{r.party_name}</td>
-                  <td>{r.kind === "payment" ? `${money(r.amount)} · ${r.ref}` : `${r.item} × ${r.qty}`}</td>
-                  <td><Badge tone={r.status === "received" || r.status === "done" ? "green" : r.status === "rejected" || r.status === "not_received" ? "red" : "blue"}>{statusLabel(t, r.status)}</Badge></td>
+                  <td>{r.kind === "payment" ? `${money(r.amount)} · ${r.ref}` : r.kind === "order" ? r.item : `${r.item} × ${r.qty}`}</td>
+                  <td><Badge tone={r.status === "received" || r.status === "done" ? "green" : ["rejected", "not_received", "cancelled", "expired"].includes(r.status) ? "red" : "blue"}>{statusLabel(t, r.status)}</Badge></td>
                 </tr>
               ))}
             </tbody>
@@ -119,7 +119,7 @@ function RequestsTab({ req }: { req: ReturnType<typeof useKisanRequests> }) {
 }
 
 function statusLabel(t: (k: string) => string, s: string): string {
-  const m: Record<string, string> = { received: "kcReceived", not_received: "kcNotReceived", accepted: "kcAccept", ready: "kcReady", done: "kcPickedUp", rejected: "kcSayNo", new: "kcWaiting" };
+  const m: Record<string, string> = { received: "kcReceived", not_received: "kcNotReceived", accepted: "kcAccept", ready: "kcReady", done: "kcPickedUp", rejected: "kcSayNo", cancelled: "ordCancelled", expired: "ordExpired", new: "kcWaiting" };
   return t(m[s] ?? s).replace(" ({n})", "");
 }
 
@@ -643,8 +643,16 @@ function SettingsTab() {
       <Card title={t("kcWhatSee")}>
         <fieldset disabled={!owner} className="grid gap-3">
           <label className="flex items-center justify-between gap-2 text-[15px]">{t("kcSeeStock")}<input type="checkbox" className="h-5 w-5 accent-emerald-700" checked={!!s.showStock} onChange={(e) => set({ showStock: e.target.checked })} /></label>
-          <label className="flex items-center justify-between gap-2 text-[15px]">{t("kcSeeRates")}<input type="checkbox" className="h-5 w-5 accent-emerald-700" checked={!!s.showRates} disabled={!s.showStock} onChange={(e) => set({ showRates: e.target.checked })} /></label>
-          {s.showStock && (
+          <label className="flex items-start justify-between gap-3 text-[15px]">
+            <span>
+              {t("kcTakeOrders")}
+              <span className="block text-xs text-slate-500">{t("kcTakeOrdersHint").replace("{n}", String(ORDER_DAYS))}</span>
+            </span>
+            <input id="kc-take-orders" type="checkbox" className="mt-0.5 h-5 w-5 shrink-0 accent-emerald-700" checked={!!s.takeOrders} onChange={(e) => set({ takeOrders: e.target.checked })} />
+          </label>
+          <label className="flex items-center justify-between gap-2 text-[15px]">{t("kcSeeRates")}<input type="checkbox" className="h-5 w-5 accent-emerald-700" checked={!!s.showRates} disabled={!s.showStock && !s.takeOrders} onChange={(e) => set({ showRates: e.target.checked })} /></label>
+          {s.takeOrders && ids.size === 0 && <p className="rounded-[10px] bg-amber-50 p-2 text-sm text-amber-900">{t("kcOrdersNoItems")}</p>}
+          {(s.showStock || s.takeOrders) && (
             <Field label={`${t("kcStockPick")} (${ids.size})`}>
               <p className="mb-1 text-xs text-slate-500">{t("kcStockPickHint")}</p>
               <Input placeholder={t("search")} value={q} onChange={(e) => setQ(e.target.value)} />

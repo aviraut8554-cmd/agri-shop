@@ -43,6 +43,10 @@ const TEXT: Record<Lang, Record<string, (p: Record<string, string>) => Msg>> = {
     received: (p) => ({ title: "Payment received", body: `The shop got your ${p.amt} by UPI. Thank you!` }),
     accepted: (p) => ({ title: "Booking accepted", body: `The shop accepted your booking: ${p.item}.` }),
     ready: (p) => ({ title: "Your booking is ready", body: `${p.item} is ready. Pick it up from the shop.` }),
+    orderReady: (p) => ({ title: "Your order is ready", body: `${p.item}. Pick it up from the shop within 3 days.` }),
+    orderShort: () => ({ title: "Your order is ready, some items short", body: "Open the app to see what the shop has for you." }),
+    orderNo: (p) => ({ title: "The shop cannot give this order", body: p.why || p.item }),
+    orderExpired: (p) => ({ title: "Order closed", body: `${p.item}: 3 days have passed. Order again if you still need it.` }),
     bill: (p) => ({ title: "New bill", body: `Bill ${p.no}: ${p.amt} on udhaar, due ${p.date}. Total due now ${p.bal}.` }),
     receipt: (p) => ({ title: "Payment received", body: `The shop received ${p.amt}. Thank you! Balance now ${p.bal}.` }),
     plan: (p) => ({ title: "Instalment due", body: `Your instalment of ${p.amt} is due. Pay by UPI or at the shop.` }),
@@ -56,6 +60,10 @@ const TEXT: Record<Lang, Record<string, (p: Record<string, string>) => Msg>> = {
     received: (p) => ({ title: "भुगतान मिल गया", body: `दुकान को आपके ${p.amt} UPI से मिल गए। धन्यवाद!` }),
     accepted: (p) => ({ title: "बुकिंग मंज़ूर", body: `दुकान ने आपकी बुकिंग मंज़ूर की: ${p.item}।` }),
     ready: (p) => ({ title: "आपकी बुकिंग तैयार है", body: `${p.item} तैयार है। दुकान से ले जाएँ।` }),
+    orderReady: (p) => ({ title: "आपका ऑर्डर तैयार है", body: `${p.item}। 3 दिन में दुकान से ले जाएँ।` }),
+    orderShort: () => ({ title: "ऑर्डर तैयार है, कुछ सामान कम है", body: "दुकान के पास क्या है, ऐप में देखें।" }),
+    orderNo: (p) => ({ title: "दुकान यह ऑर्डर नहीं दे सकती", body: p.why || p.item }),
+    orderExpired: (p) => ({ title: "ऑर्डर बंद हो गया", body: `${p.item}: 3 दिन पूरे हो गए। अब भी चाहिए तो फिर ऑर्डर करें।` }),
     bill: (p) => ({ title: "नया बिल", body: `बिल ${p.no}: ${p.amt} उधार पर, तारीख ${p.date}। अभी कुल बाकी ${p.bal}।` }),
     receipt: (p) => ({ title: "भुगतान मिल गया", body: `दुकान को ${p.amt} मिल गए। धन्यवाद! अब बाकी ${p.bal}।` }),
     plan: (p) => ({ title: "किश्त बाकी है", body: `आपकी ${p.amt} की किश्त बाकी है। UPI से या दुकान पर भरें।` }),
@@ -69,6 +77,10 @@ const TEXT: Record<Lang, Record<string, (p: Record<string, string>) => Msg>> = {
     received: (p) => ({ title: "पैसे मिळाले", body: `दुकानाला तुमचे ${p.amt} UPI ने मिळाले. धन्यवाद!` }),
     accepted: (p) => ({ title: "बुकिंग मंजूर", body: `दुकानाने तुमची बुकिंग मंजूर केली: ${p.item}.` }),
     ready: (p) => ({ title: "तुमची बुकिंग तयार आहे", body: `${p.item} तयार आहे. दुकानातून घेऊन जा.` }),
+    orderReady: (p) => ({ title: "तुमची ऑर्डर तयार आहे", body: `${p.item}. 3 दिवसांत दुकानातून घेऊन जा.` }),
+    orderShort: () => ({ title: "ऑर्डर तयार आहे, काही माल कमी आहे", body: "दुकानाकडे काय आहे ते ॲपमध्ये पहा." }),
+    orderNo: (p) => ({ title: "दुकान ही ऑर्डर देऊ शकत नाही", body: p.why || p.item }),
+    orderExpired: (p) => ({ title: "ऑर्डर बंद झाली", body: `${p.item}: 3 दिवस पूर्ण झाले. अजून हवे असेल तर पुन्हा ऑर्डर करा.` }),
     bill: (p) => ({ title: "नवे बिल", body: `बिल ${p.no}: ${p.amt} उधारीवर, तारीख ${p.date}. आता एकूण बाकी ${p.bal}.` }),
     receipt: (p) => ({ title: "पैसे मिळाले", body: `दुकानाला ${p.amt} मिळाले. धन्यवाद! आता बाकी ${p.bal}.` }),
     plan: (p) => ({ title: "हप्ता बाकी आहे", body: `तुमचा ${p.amt} चा हप्ता बाकी आहे. UPI ने किंवा दुकानात भरा.` }),
@@ -152,14 +164,16 @@ async function onEvent(req: Request, db: SupabaseClient, body: Record<string, st
 
   if (body.kind === "request") {
     if (app.notifyRequests === false) return json({ sent: 0, why: "setting_off" });
-    const { data: r } = await db.from("farmer_requests").select("id,party_id,kind,status,amount,item,qty").eq("shop_id", shopId).eq("id", body.requestId).maybeSingle();
+    const { data: r } = await db.from("farmer_requests").select("id,party_id,kind,status,amount,item,qty,reply,answer_items").eq("shop_id", shopId).eq("id", body.requestId).maybeSingle();
     if (!r) return json({ error: "not_found" }, 404);
-    const which = r.kind === "payment" && r.status === "received" ? "received" : r.kind === "booking" && (r.status === "ready" || r.status === "accepted") ? r.status : "";
+    const which = r.kind === "payment" && r.status === "received" ? "received" : r.kind === "booking" && (r.status === "ready" || r.status === "accepted") ? r.status
+      : r.kind === "order" && r.status === "ready" ? (Array.isArray(r.answer_items) && r.answer_items.length ? "orderShort" : "orderReady")
+      : r.kind === "order" && r.status === "rejected" ? "orderNo" : "";
     if (!which) return json({ sent: 0, why: "nothing_to_tell" });
     if (!(await claim(db, shopId, `req:${r.id}:${r.status}`))) return json({ sent: 0, why: "already_sent" });
     const subs = await subsFor(db, shopId, [r.party_id]);
-    const item = `${r.item}${Number(r.qty) > 0 ? ` × ${Number(r.qty)}` : ""}`;
-    const sent = await sendTo(db, shopId, subs, (l) => TEXT[l][which]({ amt: rupees(Number(r.amount)), item }), `req-${r.id}`);
+    const item = r.kind === "order" ? String(r.item) : `${r.item}${Number(r.qty) > 0 ? ` × ${Number(r.qty)}` : ""}`;
+    const sent = await sendTo(db, shopId, subs, (l) => TEXT[l][which]({ amt: rupees(Number(r.amount)), item, why: String(r.reply ?? "") }), `req-${r.id}`);
     return json({ sent });
   }
 
@@ -243,6 +257,16 @@ async function onCron(db: SupabaseClient) {
   const nowMonth = istNow.getUTCMonth() + 1; // 1-12
   const nowDom = istNow.getUTCDate();
   const DEFAULT_HOUR = 19;
+  // Orders nobody picked up (or answered) for 3 days close, whatever the hour; the farmer is told.
+  let closed = 0;
+  const { data: gone, error: goneErr } = await db.rpc("kisan_expire_orders");
+  if (goneErr) console.error("expire orders", goneErr.message);
+  for (const o of (gone ?? []) as { id: string; shop_id: string; party_id: string; item: string }[]) {
+    closed++;
+    const app = await shopApp(db, o.shop_id);
+    if (!app || app.notifyRequests === false || !(await claim(db, o.shop_id, `req:${o.id}:expired`))) continue;
+    await sendTo(db, o.shop_id, await subsFor(db, o.shop_id, [o.party_id]), (l) => TEXT[l].orderExpired({ item: o.item }), `req-${o.id}`);
+  }
   const { data: all, error } = await db.from("push_subs").select("endpoint,p256dh,auth,lang,party_id,shop_id");
   if (error) throw error;
   const byShop = new Map<string, Map<string, Sub[]>>();
@@ -335,7 +359,7 @@ async function onCron(db: SupabaseClient) {
       }
     }
   }
-  return json({ sent, today, hour: nowHour });
+  return json({ sent, today, hour: nowHour, closed });
 }
 
 Deno.serve(async (req) => {

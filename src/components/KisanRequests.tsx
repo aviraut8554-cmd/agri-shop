@@ -3,14 +3,16 @@
 // What farmers sent from the Kisan app (UPI payment proofs and bookings), with one tap to answer.
 // Used on the Today screen (phone and PC) and in the Kisan app centre (PC).
 import { useCallback, useEffect, useState } from "react";
+import { useRouter } from "next/navigation";
+import { useLiveQuery } from "dexie-react-hooks";
 import { useApp } from "./AppProvider";
-import { Button } from "./ui";
-import { fmtDate, money } from "@/lib/calc";
+import { Button, Modal, NumInput } from "./ui";
+import { addDays, fmtDate, money } from "@/lib/calc";
 import { db, today } from "@/lib/db";
-import { answerRequest, farmerLink, openRequests, paymentForRequest, requestScreenshot, requestTag, type FarmerRequest } from "@/lib/kisan";
+import { answerOrder, answerRequest, farmerLink, openRequests, orderBilled, orderLines, ORDER_DAYS, paymentForRequest, requestScreenshot, requestTag, saleForOrder, type FarmerRequest } from "@/lib/kisan";
 import { whatsappLink } from "@/lib/ops2";
 import type { Party } from "@/lib/types";
-import { ledger, savePayment } from "@/lib/ops";
+import { batchesWithStock, ledger, savePayment } from "@/lib/ops";
 
 /** Open requests for this shop, refreshed every minute while online. */
 export function useKisanRequests() {
@@ -21,7 +23,15 @@ export function useKisanRequests() {
   const load = useCallback(async () => {
     if (!on || !online) return;
     try {
-      setList(await openRequests(ctx.shopId));
+      const open = await openRequests(ctx.shopId);
+      // An order billed while the internet was off: close it now, from the bill.
+      const left: FarmerRequest[] = [];
+      for (const r of open) {
+        const sale = r.kind === "order" ? await saleForOrder(r.party_id, r.id) : undefined;
+        if (sale) await orderBilled(r.id, sale.id).catch(() => left.push(r));
+        else left.push(r);
+      }
+      setList(left);
       setErr(false);
     } catch {
       setErr(true);
@@ -45,7 +55,7 @@ export function KisanRequests({ list, reload }: { list: FarmerRequest[]; reload:
   if (list.length === 0) return <p className="text-sm text-slate-500">{t("kcNothingWaiting")}</p>;
   return (
     <div className="flex flex-col gap-2">
-      {list.map((r) => <RequestRow key={r.id} r={r} reload={reload} onShot={async () => setShot(await requestScreenshot(r.id))} />)}
+      {list.map((r) => r.kind === "order" ? <OrderRow key={r.id} r={r} reload={reload} /> : <RequestRow key={r.id} r={r} reload={reload} onShot={async () => setShot(await requestScreenshot(r.id))} />)}
       {shot && (
         <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/70 p-4" onClick={() => setShot("")}>
           {/* eslint-disable-next-line @next/next/no-img-element */}
@@ -175,6 +185,124 @@ function RequestRow({ r, reload, onShot }: { r: FarmerRequest; reload: () => voi
       </div>
       </div>
     </div>
+  );
+}
+
+/** Stock that can be sold today (expired batches left out) for the products of an order. */
+function useSellable(ids: string[]) {
+  const key = ids.join(",");
+  return useLiveQuery(async () => {
+    const td = today();
+    const out = new Map<string, number>();
+    for (const id of key ? key.split(",") : []) {
+      const list = await batchesWithStock(id);
+      out.set(id, list.filter((b) => b.qty > 0 && (!b.expiry || b.expiry >= td)).reduce((s, b) => s + b.qty, 0));
+    }
+    return out;
+  }, [key]);
+}
+
+/** One order from the Kisan app: pack it, say what is short, or make the bill when he comes. */
+function OrderRow({ r, reload }: { r: FarmerRequest; reload: () => void }) {
+  const { t } = useApp();
+  const router = useRouter();
+  const [busy, setBusy] = useState(false);
+  const [err, setErr] = useState("");
+  const [shortOpen, setShortOpen] = useState(false);
+  const stock = useSellable(r.items.map((i) => i.id));
+  const packed = orderLines(r);
+  const isShort = (r.answer_items ?? []).length > 0;
+  const run = async (f: () => Promise<void>) => {
+    setBusy(true);
+    setErr("");
+    try {
+      await f();
+      reload();
+    } catch (e) {
+      setErr(t((e as Error).message) || (e as Error).message);
+      if ((e as Error).message === "ordClosed") setTimeout(reload, 2500);
+    } finally {
+      setBusy(false);
+    }
+  };
+  const ready = () => run(() => answerOrder(r.id, "ready"));
+  const no = () =>
+    run(async () => {
+      const reply = prompt(t("ordNoReasonQ"), "");
+      if (reply === null) return;
+      await answerOrder(r.id, "rejected", reply.trim().slice(0, 300));
+    });
+  return (
+    <div id={`kreq-${r.id}`} className="flex gap-3 rounded-[14px] border border-slate-200 bg-white p-3.5 sm:p-4">
+      <span className="mt-1.5 h-2.5 w-2.5 shrink-0 rounded-full bg-emerald-700" />
+      <div className="min-w-0 flex-1">
+        <div className="text-[15px] font-bold leading-snug">
+          {t("ordFrom").replace("{name}", r.party_name).replace("{n}", String(r.items.length))}
+          {r.status === "ready" && <span className="ml-2 rounded-full bg-sky-100 px-2 py-0.5 align-middle text-xs font-semibold text-sky-800">{t(isShort ? "ordPackedPart" : "ordPacked")}</span>}
+        </div>
+        <ul className="mt-1.5 flex flex-col gap-1 text-sm">
+          {r.items.map((i) => {
+            const have = stock?.get(i.id);
+            const qty = packed.find((p) => p.id === i.id)?.qty ?? 0;
+            return (
+              <li key={i.id} className="flex flex-wrap items-baseline justify-between gap-x-3">
+                <span className="min-w-0">
+                  {i.name} <b>× {qty}</b> {i.unit}
+                  {qty !== i.qty && <span className="text-slate-500"> ({t("ordAsked").replace("{n}", String(i.qty))})</span>}
+                </span>
+                {have !== undefined && r.status === "new" && (
+                  <span className={have < i.qty ? "text-xs font-semibold text-red-700" : "text-xs text-slate-500"}>{t("ordInStock").replace("{n}", String(have))}</span>
+                )}
+              </li>
+            );
+          })}
+        </ul>
+        <div className="mt-1 text-[13px] text-slate-500">
+          {r.note ? `“${r.note}” · ` : ""}
+          {fmtDate(r.created_at.slice(0, 10))} · {t("ordCloses").replace("{date}", fmtDate(addDays(r.updated_at.slice(0, 10), ORDER_DAYS)))}
+        </div>
+        {err && <p className="mt-1 text-sm text-red-600">{err}</p>}
+        <div className="mt-2 flex flex-wrap gap-2">
+          {r.status === "new" && (
+            <>
+              <Button disabled={busy} onClick={ready}>{t("ordReadyBtn")}</Button>
+              <Button variant="secondary" disabled={busy} onClick={() => setShortOpen(true)}>{t("ordShortBtn")}</Button>
+              <Button variant="secondary" disabled={busy} onClick={no}>{t("ordNoBtn")}</Button>
+            </>
+          )}
+          <Button variant={r.status === "ready" ? "primary" : "secondary"} disabled={busy} onClick={() => router.push(`/billing/?order=${r.id}`)}>{t("ordBillBtn")}</Button>
+          {r.status === "ready" && <Button variant="secondary" disabled={busy} onClick={no}>{t("ordCloseBtn")}</Button>}
+        </div>
+      </div>
+      {shortOpen && <ShortModal r={r} stock={stock ?? new Map()} onClose={() => setShortOpen(false)} onSave={(given) => run(async () => { await answerOrder(r.id, "ready", "", given); setShortOpen(false); })} err={err} busy={busy} />}
+    </div>
+  );
+}
+
+/** How much of each item the shop can give; the farmer sees it before he comes. */
+function ShortModal({ r, stock, onClose, onSave, err, busy }: { r: FarmerRequest; stock: Map<string, number>; onClose: () => void; onSave: (given: { id: string; qty: number }[]) => void; err: string; busy: boolean }) {
+  const { t } = useApp();
+  const [qty, setQty] = useState<Record<string, number>>(() => Object.fromEntries(r.items.map((i) => [i.id, Math.max(0, Math.min(i.qty, Math.floor(stock.get(i.id) ?? i.qty)))])));
+  const given = r.items.filter((i) => qty[i.id] !== i.qty).map((i) => ({ id: i.id, qty: qty[i.id] }));
+  const nothing = r.items.every((i) => !(qty[i.id] > 0));
+  return (
+    <Modal open onClose={onClose} title={`${t("ordShortBtn")} · ${r.party_name}`}>
+      <p className="mb-3 text-sm text-slate-600">{t("ordShortLead")}</p>
+      <div id="ord-short" className="flex flex-col gap-2">
+        {r.items.map((i) => (
+          <div key={i.id} className="grid grid-cols-[1fr_6rem] items-center gap-3 text-sm">
+            <span>{i.name}<span className="block text-xs text-slate-500">{t("ordAsked").replace("{n}", `${i.qty} ${i.unit}`.trim())}</span></span>
+            <NumInput value={qty[i.id]} onChange={(n) => setQty({ ...qty, [i.id]: Math.max(0, Math.min(i.qty, Math.floor(n))) })} />
+          </div>
+        ))}
+      </div>
+      {nothing && <p className="mt-2 text-sm text-amber-800">{t("ordNothing")}</p>}
+      {err && <p className="mt-2 text-sm text-red-600">{err}</p>}
+      <div className="mt-4 flex gap-2">
+        <Button disabled={busy || nothing} onClick={() => onSave(given)}>{t("ordTellFarmer")}</Button>
+        <Button variant="ghost" onClick={onClose}>{t("cancel")}</Button>
+      </div>
+    </Modal>
   );
 }
 

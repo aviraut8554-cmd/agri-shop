@@ -3,7 +3,9 @@
 import { useCallback, useEffect, useRef, useState } from "react";
 import { useRouter } from "next/navigation";
 import { computeAlerts, snooze, snoozed, type Alert, type AlertGroup } from "@/lib/alerts";
+import { money } from "@/lib/calc";
 import { useApp } from "./AppProvider";
+import { useKisanRequests } from "./KisanRequests";
 import { cx } from "./ui";
 
 const GROUPS: [AlertGroup, string][] = [
@@ -55,7 +57,21 @@ export function Bell() {
     return () => document.removeEventListener("mousedown", close);
   }, [open]);
 
-  const visible = alerts.filter((a) => !hidden[a.id]);
+  // New payments, bookings and orders from the Kisan app come first.
+  const kisan = useKisanRequests();
+  const fromApp: Alert[] = (kisan.on ? (kisan.list ?? []) : [])
+    .filter((r) => r.status === "new")
+    .slice(0, 8)
+    .map((r) => ({
+      id: `kreq:${r.id}`,
+      level: "amber",
+      group: "farmers",
+      title: t(r.kind === "order" ? "alOrder" : r.kind === "booking" ? "alBooking" : "alAppPay").replace("{name}", r.party_name),
+      detail: r.kind === "payment" ? money(r.amount) : r.item,
+      href: "/",
+    }));
+
+  const visible = [...fromApp, ...alerts].filter((a) => !hidden[a.id]);
   const urgent = visible.filter((a) => a.level !== "blue").length;
 
   return (

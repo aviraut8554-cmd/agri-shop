@@ -1,7 +1,7 @@
 import "fake-indexeddb/auto";
 import { test } from "node:test";
 import assert from "node:assert/strict";
-import { cleanRef, okLink, refLooksRight, youtubeThumb } from "../src/lib/kisan";
+import { cleanRef, okLink, orderLines, refLooksRight, youtubeThumb } from "../src/lib/kisan";
 import { kt, KTEXT } from "../src/lib/kisanText";
 
 test("UPI ref check: spaces allowed, 6-40 letters or digits", () => {
@@ -42,4 +42,14 @@ test("server copy of the dues maths is the same as the app's", async () => {
   const srv = fs.readFileSync("supabase/functions/kisan-push/khata.ts", "utf8");
   const part = (s: string) => s.slice(s.indexOf("export function openDocsFrom"), s.indexOf("return docs;"));
   assert.equal(part(srv), part(app), "run: python3 scripts/copy-khata.py, then redeploy kisan-push");
+});
+
+test("orders: the bill takes the packed quantity, and leaves out what the shop does not have", () => {
+  const items = [
+    { id: "a", name: "Urea", unit: "bag", qty: 4, rate: 266.5 },
+    { id: "b", name: "DAP", unit: "bag", qty: 2, rate: null },
+    { id: "c", name: "Zinc", unit: "kg", qty: 1, rate: null },
+  ];
+  assert.deepEqual(orderLines({ items, answer_items: [] }).map((i) => [i.id, i.qty]), [["a", 4], ["b", 2], ["c", 1]]);
+  assert.deepEqual(orderLines({ items, answer_items: [{ id: "a", qty: 3 }, { id: "c", qty: 0 }] }).map((i) => [i.id, i.qty]), [["a", 3], ["b", 2]]);
 });

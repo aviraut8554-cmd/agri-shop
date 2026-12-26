@@ -17,7 +17,7 @@ import type { Batch, Estimate, LineItem, Party, Product, Sale } from "@/lib/type
 import { farmerRating, lateAmount, lateDays, type Rating } from "@/lib/credit";
 import Link from "next/link";
 import { saveEstimate, setEstimateStatus } from "@/lib/ops2";
-import { notifyFarmerSoon } from "@/lib/kisan";
+import { getRequest, notifyFarmerSoon, orderBilled, orderLines, saleForOrder } from "@/lib/kisan";
 
 type BatchQ = Batch & { qty: number };
 interface Row {
@@ -54,6 +54,8 @@ function BillingPage() {
   const fromEstimate = params.get("from"); // turn an estimate into a bill
   const partyParam = params.get("party"); // start a bill for this farmer
   const copyId = params.get("copy"); // start again from a bill that was undone
+  const orderParam = params.get("order"); // make the bill for a Kisan app order
+  const [order, setOrder] = useState<{ id: string; partyId: string } | null>(null); // the order this bill is for
   const [openLines, setOpenLines] = useState<Set<string>>(new Set());
   const isEstimate = params.get("mode") === "estimate" || !!estimateId;
   const [estimate, setEstimate] = useState<Estimate | null>(null);
@@ -101,6 +103,52 @@ function BillingPage() {
       if (p && !p.deleted) setParty(p);
     });
   }, [partyParam]);
+
+  // A Kisan app order: its farmer and items, today's rates, oldest-expiring batches first.
+  useEffect(() => {
+    if (!orderParam) return;
+    let live = true;
+    (async () => {
+      const r = await getRequest(orderParam).catch(() => null);
+      if (!live) return;
+      if (!r || r.kind !== "order") return setErr(t("ordLoadFail"));
+      const made = await saleForOrder(r.party_id, r.id);
+      if (made || !["new", "ready"].includes(r.status)) return setErr(made ? t("ordAlreadyBilled").replace("{no}", made.billNo) : t("ordClosed"));
+      const loaded: Row[] = [];
+      const short: string[] = [];
+      const day = today();
+      for (const i of orderLines(r)) {
+        const p = await db.products.get(i.id);
+        if (!p || p.deleted) {
+          short.push(`${i.name}: 0/${i.qty}`);
+          continue;
+        }
+        const batches = await batchesFor(p.id, null);
+        let left = i.qty;
+        for (const b of batches.filter((x) => x.qty > 0 && (!x.expiry || x.expiry >= day))) {
+          if (left <= 0) break;
+          const qty = Math.min(left, b.qty);
+          left -= qty;
+          loaded.push({
+            key: crypto.randomUUID(),
+            product: p,
+            batches,
+            line: calcSaleLine({ productId: p.id, batchId: b.id, name: p.name, hsn: p.hsn, batchNo: b.batchNo, expiry: b.expiry, unit: p.unit, qty, rate: p.saleRate || p.mrp, discountPct: 0, gstRate: p.gstRate, taxable: 0, tax: 0, amount: 0 }),
+          });
+        }
+        if (left > 0) short.push(`${i.name}: ${i.qty - left}/${i.qty}`);
+      }
+      const p = await db.parties.get(r.party_id);
+      if (!live) return;
+      setParty(p && !p.deleted ? p : null);
+      setRows(loaded);
+      setOrder({ id: r.id, partyId: r.party_id });
+      setErr(short.length ? t("ordShortStock").replace("{list}", short.join(", ")) : "");
+    })();
+    return () => {
+      live = false;
+    };
+  }, [orderParam, t]);
 
   // After "Undo": the cancelled bill's farmer and items, ready to fix and save again.
   useEffect(() => {
@@ -278,6 +326,7 @@ function BillingPage() {
     setPayMode("cash");
     setSeason("");
     setErr("");
+    setOrder(null);
     setDate(today());
     setTimeout(() => document.getElementById("item-search")?.focus(), 50);
   };
@@ -419,6 +468,8 @@ function BillingPage() {
         paidUpi,
         dueDate,
         season,
+        // Only while the bill is still for the farmer who ordered.
+        orderId: order && party?.id === order.partyId ? order.id : undefined,
       };
       if (editing) {
         if (!can("editBills")) throw new Error("ownerOnly");
@@ -427,6 +478,8 @@ function BillingPage() {
       } else {
         const sale = await saveSale(ctx, input);
         if (fromEstimate && estimate) await setEstimateStatus(ctx, estimate.id, "converted", sale.id);
+        // Offline: the Today screen closes the order later, from the bill.
+        if (sale.orderId) void orderBilled(sale.orderId, sale.id).catch(() => undefined);
         if (party && sale.credit > 0.5) notifyFarmerSoon(shop, has, { kind: "bill", saleId: sale.id });
         // PC: the printer is at the counter, print straight away. Phone: the saved screen offers WhatsApp, PDF and print.
         const pc = typeof window !== "undefined" && window.innerWidth >= 1024;

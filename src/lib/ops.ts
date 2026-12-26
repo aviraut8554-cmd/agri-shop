@@ -198,6 +198,7 @@ export interface SaleInput {
   paidUpi: number;
   dueDate: string;
   season: string;
+  orderId?: string; // Kisan app order this bill is for
 }
 
 export async function saveSale(ctx: Ctx, input: SaleInput): Promise<Sale> {
@@ -230,6 +231,7 @@ export async function saveSale(ctx: Ctx, input: SaleInput): Promise<Sale> {
         dueDate: credit > 0 ? input.dueDate : "",
         season: credit > 0 ? input.season : "",
         status: "active" as const,
+        ...(input.orderId ? { orderId: input.orderId } : {}),
       });
       await db.sales.add(sale);
       for (const li of input.items) {
