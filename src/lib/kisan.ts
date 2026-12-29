@@ -3,7 +3,7 @@
 // Shop side: read and answer what farmers sent, and make a farmer's link.
 import { supa, syncNow } from "./cloud";
 import { db, nowIso } from "./db";
-import type { Adjustment, Feature, KisanAppSettings, Party, Payment, Post, Return, Sale, Shop } from "./types";
+import type { Adjustment, Feature, KisanAppSettings, Party, Payment, Post, Product, Return, Sale, Shop } from "./types";
 
 /* ---------------- Farmer side ---------------- */
 
@@ -19,6 +19,10 @@ export interface OrderItem {
 export interface OrderGiven {
   id: string;
   qty: number;
+}
+/** The day (in India) of a moment saved in UTC: "2026-12-29T20:10Z" is already the 30th here. */
+export function indiaDate(iso: string): string {
+  return new Date(Date.parse(iso) + 5.5 * 3600000).toISOString().slice(0, 10);
 }
 /** An order not picked up (or not answered) closes by itself after this many days. */
 export const ORDER_DAYS = 3;
@@ -37,10 +41,34 @@ export interface PortalRequest {
   postId: string;
   items?: OrderItem[];
   answerItems?: OrderGiven[];
+  // Orders paid in the app (amount > 0)
+  refund?: number; // to give back to the farmer: short or refused items
+  refunded?: number; // given back so far
+  refundRef?: string;
+  paidAt?: string | null; // when the shop found the money
+  code?: string; // pick-up code, only once the order is packed
   createdAt: string;
   updatedAt: string;
 }
-export type RequestStatus = "new" | "received" | "not_received" | "accepted" | "ready" | "done" | "rejected" | "cancelled" | "expired";
+/** "unpaid": the farmer is still paying; the shop does not see it yet. */
+export type RequestStatus = "unpaid" | "new" | "received" | "not_received" | "accepted" | "ready" | "done" | "rejected" | "cancelled" | "expired";
+
+/** One product as the farmer sees it. */
+export interface ShopItem {
+  id: string;
+  name: string;
+  unit?: string;
+  rate: number | null; // null = the shop has not set one
+  inStock: boolean;
+  nameLocal?: string;
+  company?: string;
+  category?: string;
+  technical?: string;
+  photo?: string; // path in the product-photos bucket, without the size ending
+  mrp?: number | null;
+  few?: number | null; // only when 5 or fewer are left
+  hot?: number | null; // 1 = on the most bills in the last 30 days
+}
 
 export interface PortalData {
   shop: { id: string; name: string; phone: string; address: string; upiId: string; app: KisanAppSettings };
@@ -50,7 +78,7 @@ export interface PortalData {
   returns: Return[];
   adjustments: Adjustment[];
   posts: Post[];
-  stock: { id: string; name: string; unit?: string; rate: number | null; inStock: boolean }[];
+  stock: ShopItem[];
   requests: PortalRequest[];
 }
 export type PinReason = "pin_needed" | "pin_wrong" | "pin_locked" | "pin_not_set";
@@ -115,13 +143,24 @@ export async function submitRequest(token: string, pin: string, r: { kind: "paym
   return d.id ?? "";
 }
 
-/** The farmer sends an order (pick-up and payment at the shop). */
-export async function submitOrder(token: string, pin: string, items: { id: string; qty: number }[], note: string): Promise<string> {
-  const { data, error } = await supa().rpc("farmer_order", { p_token: token, p_items: items, p_note: note, p_pin: pin || null });
+/**
+ * Check the cart on the server and fix its rates. amount > 0: pay exactly this by UPI, then payOrder().
+ * amount 0 (the shop has no UPI ID): the order has gone to the shop and is paid there.
+ */
+export async function checkout(token: string, pin: string, items: { id: string; qty: number }[], note: string): Promise<{ id: string; amount: number }> {
+  const { data, error } = await supa().rpc("farmer_checkout", { p_token: token, p_items: items, p_note: note, p_pin: pin || null });
   if (error) throw error;
-  const d = data as { id?: string; error?: string; name?: string };
-  if (d.error) throw new Error(d.error === "gone" ? `gone|${d.name ?? ""}` : d.error);
-  return d.id ?? "";
+  const d = data as { id?: string; amount?: number; error?: string; name?: string; left?: number };
+  if (d.error) throw new Error([d.error, d.name, d.left].filter((x) => x !== undefined).join("|"));
+  return { id: d.id ?? "", amount: Number(d.amount ?? 0) };
+}
+
+/** The farmer has paid: send his UPI number (or a screenshot) so the shop can find the money. */
+export async function payOrder(token: string, pin: string, id: string, ref: string, screenshot: string | null): Promise<void> {
+  const { data, error } = await supa().rpc("farmer_order_pay", { p_token: token, p_id: id, p_ref: ref, p_screenshot: screenshot, p_pin: pin || null });
+  if (error) throw error;
+  const d = data as { error?: string };
+  if (d.error) throw new Error(d.error);
 }
 
 export async function cancelOrder(token: string, pin: string, id: string): Promise<void> {
@@ -205,19 +244,25 @@ export interface FarmerRequest {
   items: OrderItem[];
   answer_items: OrderGiven[];
   sale_id: string;
+  code: string;
+  paid_at: string | null;
+  refund: number;
+  refunded: number;
+  refund_due: number;
+  refund_ref: string;
   created_at: string;
   updated_at: string;
 }
 
-const LIST_COLS = "id, shop_id, party_id, party_name, kind, status, amount, ref, note, post_id, item, qty, advance, reply, payment_id, items, answer_items, sale_id, created_at, updated_at";
+const LIST_COLS = "id, shop_id, party_id, party_name, kind, status, amount, ref, note, post_id, item, qty, advance, reply, payment_id, items, answer_items, sale_id, code, paid_at, refund, refunded, refund_due, refund_ref, created_at, updated_at";
 
-/** Requests still waiting for the shop (new payments, bookings and orders, and goods not yet picked up). */
+/** Waiting for the shop: new payments, bookings and orders, goods not yet picked up, and money to give back. */
 export async function openRequests(shopId: string): Promise<FarmerRequest[]> {
   const { data, error } = await supa()
     .from("farmer_requests")
     .select(LIST_COLS + ", has_screenshot")
     .eq("shop_id", shopId)
-    .in("status", ["new", "accepted", "ready"])
+    .or("status.in.(new,accepted,ready),and(kind.eq.order,status.eq.received),refund_due.gt.0")
     .order("created_at", { ascending: true })
     .limit(200);
   if (error) throw error;
@@ -230,6 +275,7 @@ export async function recentRequests(shopId: string, days = 30): Promise<FarmerR
     .from("farmer_requests")
     .select(LIST_COLS)
     .eq("shop_id", shopId)
+    .neq("status", "unpaid") // the farmer is still paying
     .gte("created_at", since)
     .order("created_at", { ascending: false })
     .limit(300);
@@ -249,13 +295,41 @@ export async function answerRequest(id: string, status: RequestStatus, reply = "
   if (status === "received" || status === "accepted" || status === "ready") void notifyFarmers({ kind: "request", requestId: id }).catch(() => undefined);
 }
 
+/** An order paid in the app: the shop looked in its UPI app and found the money, or did not. */
+export async function answerOrderPayment(id: string, found: boolean, reply = ""): Promise<void> {
+  const { data, error } = await supa()
+    .from("farmer_requests")
+    .update({ status: found ? "received" : "not_received", reply, updated_at: new Date().toISOString() })
+    .eq("id", id)
+    .eq("status", "new")
+    .select("id");
+  if (error) throw error;
+  if (!data?.length) throw new Error("ordClosed");
+  void notifyFarmers({ kind: "request", requestId: id }).catch(() => undefined);
+}
+
+/** The shop sent the farmer's money back (short or refused items). updated_at stays: it is the day the order was packed. */
+export async function refundSent(r: Pick<FarmerRequest, "id" | "refund">, ref: string): Promise<void> {
+  const { error } = await supa()
+    .from("farmer_requests")
+    .update({ refunded: r.refund, refund_ref: ref.trim().slice(0, 60), refunded_at: new Date().toISOString() })
+    .eq("id", r.id);
+  if (error) throw error;
+  void notifyFarmers({ kind: "request", requestId: r.id, what: "refund" }).catch(() => undefined);
+}
+
+/** What the farmer has paid for this order, after what must go back to him. */
+export function orderPaid(r: Pick<FarmerRequest, "amount" | "refund" | "paid_at">): number {
+  return r.paid_at ? Math.max(0, Math.round((Number(r.amount) - Number(r.refund)) * 100) / 100) : 0;
+}
+
 /** Order: packed (short = only the lines the shop has less of), or not possible. Fails if the farmer cancelled meanwhile. */
 export async function answerOrder(id: string, status: "ready" | "rejected", reply = "", given: OrderGiven[] = []): Promise<void> {
   const { data, error } = await supa()
     .from("farmer_requests")
     .update({ status, reply, answer_items: given, updated_at: new Date().toISOString() })
     .eq("id", id)
-    .in("status", ["new", "ready"])
+    .in("status", ["new", "received", "ready"])
     .select("id");
   if (error) throw error;
   if (!data?.length) throw new Error("ordClosed");
@@ -363,6 +437,79 @@ export async function shrinkImage(file: Blob, maxW: number, maxH: number, maxByt
   }
 }
 
+/* ---------------- Product photos ---------------- */
+
+const PHOTOS = "product-photos";
+
+/** Public address of a product photo: "s" for lists (about 15 KB), "l" for the product page. */
+export function photoUrl(path: string, size: "s" | "l"): string {
+  return supa().storage.from(PHOTOS).getPublicUrl(`${path}-${size}.jpg`).data.publicUrl;
+}
+
+const toBlob = async (dataUrl: string) => (await fetch(dataUrl)).blob();
+
+/** A very detailed photo may not fit at full size: make it smaller rather than refuse it. */
+async function fitPhoto(file: Blob, px: number, maxBytes: number): Promise<string> {
+  for (const k of [1, 0.75, 0.55]) {
+    try {
+      return await shrinkImage(file, px * k, px * k, maxBytes);
+    } catch (e) {
+      if ((e as Error).message !== "errPictureBig") throw e;
+    }
+  }
+  throw new Error("errPictureBig");
+}
+
+/** Saves both sizes and puts the photo on the product. A new photo gets a new address, so phones never show an old one. */
+export async function savePhoto(product: Pick<Product, "id" | "shopId" | "photo">, file: Blob): Promise<string> {
+  const [small, large] = await Promise.all([fitPhoto(file, 360, 24_000), fitPhoto(file, 1000, 130_000)]);
+  const path = `${product.shopId}/${product.id}/${Date.now().toString(36)}`;
+  const box = supa().storage.from(PHOTOS);
+  const opts = { contentType: "image/jpeg", cacheControl: "31536000" };
+  for (const [size, img] of [["s", small], ["l", large]] as const) {
+    const { error } = await box.upload(`${path}-${size}.jpg`, await toBlob(img), opts);
+    if (error) throw error;
+  }
+  await db.products.update(product.id, { photo: path, updatedAt: nowIso() });
+  void dropPhotoFiles(product.photo);
+  void syncNow(product.shopId).catch(() => undefined);
+  return path;
+}
+
+export async function removePhoto(product: Pick<Product, "id" | "shopId" | "photo">): Promise<void> {
+  await db.products.update(product.id, { photo: "", updatedAt: nowIso() });
+  void dropPhotoFiles(product.photo);
+  void syncNow(product.shopId).catch(() => undefined);
+}
+
+async function dropPhotoFiles(path: string | undefined): Promise<void> {
+  if (!path) return;
+  await supa().storage.from(PHOTOS).remove([`${path}-s.jpg`, `${path}-l.jpg`]).catch(() => undefined);
+}
+
+/* ---------------- Pack sizes ---------------- */
+
+const PACK = /^(.*\S)\s+(\d+(?:\.\d+)?)\s*(ml|ltr|litre|liter|l|kg|gms|gm|gram|g)\.?$/i;
+
+/** "Coragen 60ml" -> { base: "Coragen", pack: "60ml", size: 60 }. Without a pack size at the end, the whole name is the base. */
+export function packOf(name: string): { base: string; pack: string; size: number } {
+  const m = name.trim().match(PACK);
+  if (!m) return { base: name.trim(), pack: "", size: 0 };
+  const n = Number(m[2]);
+  return { base: m[1], pack: `${m[2]}${m[3]}`, size: /^(l|ltr|litre|liter|kg)$/i.test(m[3]) ? n * 1000 : n };
+}
+
+/** Pack sizes of the same product (same name, company and kind), smallest first. The shop keeps each size as its own product. */
+export function groupPacks<I extends ShopItem>(items: I[]): I[][] {
+  const by = new Map<string, I[]>();
+  for (const x of items) {
+    const p = packOf(x.name);
+    const key = p.pack ? `${p.base}|${x.company ?? ""}|${x.category ?? ""}`.toLowerCase() : x.id;
+    by.set(key, [...(by.get(key) ?? []), x]);
+  }
+  return [...by.values()].map((g) => g.sort((a, b) => packOf(a.name).size - packOf(b.name).size));
+}
+
 /** YouTube / Instagram links open in their own apps; this only checks it is a web link. */
 export function okLink(s: string): boolean {
   return /^https:\/\/[^\s]+\.[^\s]+/.test(s.trim());
@@ -384,7 +531,7 @@ export async function seenByParty(shopId: string): Promise<Map<string, string>> 
 
 let lastShopId = "";
 type NotifyEvent =
-  | { kind: "request"; requestId: string }
+  | { kind: "request"; requestId: string; what?: "refund" }
   | { kind: "post"; postId: string; shopId: string }
   | { kind: "bill"; saleId: string; shopId: string }
   | { kind: "payment"; paymentId: string; shopId: string };

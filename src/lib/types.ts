@@ -52,7 +52,7 @@ export interface KisanAppSettings {
   showStock?: boolean; // show "in stock / out of stock" for chosen products
   showRates?: boolean; // also show today's rate for those products
   stockIds?: string[]; // products shown in the stock list (and open for orders)
-  takeOrders?: boolean; // farmers can order those products for pick-up at the shop (default off)
+  takeOrders?: boolean; // farmers can buy those products in the app, paid by UPI, for pick-up at the shop (default off)
   advancePct?: number; // default advance for bookings, % (default 10)
   timings?: string; // shop timings shown under "About shop"
   shortName?: string; // name under the icon on the farmer's home screen (up to 12 letters)
@@ -119,6 +119,7 @@ export interface Product extends SyncFields {
   reorderLevel: number;
   batchTracked: 0 | 1;
   active: 0 | 1;
+  photo?: string; // picture for the Kisan app: path in the product-photos storage ("" = none)
   scarce?: 0 | 1; // short supply (e.g. urea/DAP shortage): warn before selling it on udhaar to late payers
 }
 

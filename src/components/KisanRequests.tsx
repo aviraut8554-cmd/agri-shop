@@ -9,7 +9,7 @@ import { useApp } from "./AppProvider";
 import { Button, Modal, NumInput } from "./ui";
 import { addDays, fmtDate, money } from "@/lib/calc";
 import { db, today } from "@/lib/db";
-import { answerOrder, answerRequest, farmerLink, openRequests, orderBilled, orderLines, ORDER_DAYS, paymentForRequest, requestScreenshot, requestTag, saleForOrder, type FarmerRequest } from "@/lib/kisan";
+import { answerOrder, answerOrderPayment, answerRequest, farmerLink, indiaDate, openRequests, orderBilled, orderLines, ORDER_DAYS, paymentForRequest, refundSent, requestScreenshot, requestTag, saleForOrder, type FarmerRequest } from "@/lib/kisan";
 import { whatsappLink } from "@/lib/ops2";
 import type { Party } from "@/lib/types";
 import { batchesWithStock, ledger, savePayment } from "@/lib/ops";
@@ -27,9 +27,15 @@ export function useKisanRequests() {
       // An order billed while the internet was off: close it now, from the bill.
       const left: FarmerRequest[] = [];
       for (const r of open) {
-        const sale = r.kind === "order" ? await saleForOrder(r.party_id, r.id) : undefined;
-        if (sale) await orderBilled(r.id, sale.id).catch(() => left.push(r));
-        else left.push(r);
+        const sale = r.kind === "order" && ["received", "ready", "new"].includes(r.status) ? await saleForOrder(r.party_id, r.id) : undefined;
+        if (!sale) {
+          left.push(r);
+          continue;
+        }
+        const closed = await orderBilled(r.id, sale.id).then(() => true, () => false);
+        // Billed, but money for a short item must still go back to the farmer.
+        if (!closed) left.push(r);
+        else if (Number(r.refund_due ?? 0) > 0) left.push({ ...r, status: "done" });
       }
       setList(left);
       setErr(false);
@@ -55,7 +61,10 @@ export function KisanRequests({ list, reload }: { list: FarmerRequest[]; reload:
   if (list.length === 0) return <p className="text-sm text-slate-500">{t("kcNothingWaiting")}</p>;
   return (
     <div className="flex flex-col gap-2">
-      {list.map((r) => r.kind === "order" ? <OrderRow key={r.id} r={r} reload={reload} /> : <RequestRow key={r.id} r={r} reload={reload} onShot={async () => setShot(await requestScreenshot(r.id))} />)}
+      {list.map((r) => {
+        const onShot = async () => setShot(await requestScreenshot(r.id));
+        return r.kind === "order" ? <OrderRow key={r.id} r={r} reload={reload} onShot={onShot} /> : <RequestRow key={r.id} r={r} reload={reload} onShot={onShot} />;
+      })}
       {shot && (
         <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/70 p-4" onClick={() => setShot("")}>
           {/* eslint-disable-next-line @next/next/no-img-element */}
@@ -162,7 +171,7 @@ function RequestRow({ r, reload, onShot }: { r: FarmerRequest; reload: () => voi
         {isPay
           ? [`Ref ${r.ref}`, r.screenshot ? t("kcShot") : "", t("kcCheckUpi"), r.note ? `“${r.note}”` : ""].filter(Boolean).join(" · ")
           : [r.advance > 0 ? fill("kcAdvSentShort", { amt: money(r.advance).replace(/\.00$/, "") }) : t("kcNoAdv"), r.note ? `“${r.note}”` : ""].filter(Boolean).join(" · ")}
-        <span className="ml-1 text-xs text-slate-400">· {fmtDate(r.created_at.slice(0, 10))}</span>
+        <span className="ml-1 text-xs text-slate-400">· {fmtDate(indiaDate(r.created_at))}</span>
       </div>
       {err && <p className="mt-1 text-sm text-red-600">{err}</p>}
       <div className="mt-2 flex flex-wrap gap-2">
@@ -202,16 +211,28 @@ function useSellable(ids: string[]) {
   }, [key]);
 }
 
-/** One order from the Kisan app: pack it, say what is short, or make the bill when he comes. */
-function OrderRow({ r, reload }: { r: FarmerRequest; reload: () => void }) {
+const rs = (n: number) => money(n).replace(/\.00$/, "");
+
+/**
+ * One order from the Kisan app. Paid in the app: check the money, pack, make the bill when he comes, and give
+ * back what could not be given. From a shop without a UPI ID: pack it, and he pays at the counter.
+ */
+function OrderRow({ r, reload, onShot }: { r: FarmerRequest; reload: () => void; onShot: () => void }) {
   const { t } = useApp();
   const router = useRouter();
   const [busy, setBusy] = useState(false);
   const [err, setErr] = useState("");
   const [shortOpen, setShortOpen] = useState(false);
+  const [copied, setCopied] = useState(false);
   const stock = useSellable(r.items.map((i) => i.id));
+  const party = useLiveQuery(() => db.parties.get(r.party_id), [r.party_id]);
   const packed = orderLines(r);
   const isShort = (r.answer_items ?? []).length > 0;
+  const paid = Number(r.amount) > 0;
+  const checking = paid && r.status === "new"; // the farmer says he paid; nobody has looked yet
+  const toPack = r.status === "received" || (!paid && r.status === "new");
+  const due = Number(r.refund_due ?? 0);
+  const fill = (k: string, p: Record<string, string | number>) => Object.entries(p).reduce((s, [a, b]) => s.split(`{${a}}`).join(String(b)), t(k));
   const run = async (f: () => Promise<void>) => {
     setBusy(true);
     setErr("");
@@ -225,21 +246,66 @@ function OrderRow({ r, reload }: { r: FarmerRequest; reload: () => void }) {
       setBusy(false);
     }
   };
+  const moneyIn = () =>
+    run(async () => {
+      if (!confirm(fill("opInQ", { amt: rs(r.amount) }))) return;
+      const ref = r.ref.replace(/\s/g, "");
+      const same = ref ? await db.payments.filter((p) => !p.deleted && (p.reference ?? "").replace(/\s/g, "").toUpperCase() === ref).first() : undefined;
+      if (same && !confirm(fill("opDupQ", { ref, amt: rs(same.amount), date: fmtDate(same.date) }))) return;
+      await answerOrderPayment(r.id, true);
+    });
+  const noMoney = () =>
+    run(async () => {
+      const reply = prompt(fill("opNoQ", { amt: rs(r.amount) }), "");
+      if (reply === null) return;
+      await answerOrderPayment(r.id, false, reply.trim().slice(0, 300));
+    });
   const ready = () => run(() => answerOrder(r.id, "ready"));
   const no = () =>
     run(async () => {
-      const reply = prompt(t("ordNoReasonQ"), "");
+      const reply = prompt(paid ? fill("opRejectQ", { name: r.party_name, amt: rs(r.amount) }) : t("ordNoReasonQ"), "");
       if (reply === null) return;
       await answerOrder(r.id, "rejected", reply.trim().slice(0, 300));
     });
+  const returned = () =>
+    run(async () => {
+      const ref = prompt(fill("opBackQ", { amt: rs(due) }), "");
+      if (ref === null) return;
+      await refundSent(r, ref);
+    });
+  const open = ["new", "received", "ready"].includes(r.status);
+  const packedOn = indiaDate(r.updated_at);
+  const badge = checking ? "opCheck" : r.status === "received" ? "opPack" : r.status === "ready" ? (isShort ? "ordPackedPart" : "ordPacked") : r.status === "rejected" ? "opRejected" : "";
   return (
     <div id={`kreq-${r.id}`} className="flex gap-3 rounded-[14px] border border-slate-200 bg-white p-3.5 sm:p-4">
       <span className="mt-1.5 h-2.5 w-2.5 shrink-0 rounded-full bg-emerald-700" />
       <div className="min-w-0 flex-1">
-        <div className="text-[15px] font-bold leading-snug">
-          {t("ordFrom").replace("{name}", r.party_name).replace("{n}", String(r.items.length))}
-          {r.status === "ready" && <span className="ml-2 rounded-full bg-sky-100 px-2 py-0.5 align-middle text-xs font-semibold text-sky-800">{t(isShort ? "ordPackedPart" : "ordPacked")}</span>}
+        <div className="flex flex-wrap items-start justify-between gap-x-3 gap-y-1">
+          <div className="text-[15px] font-bold leading-snug">
+            {t("ordFrom").replace("{name}", r.party_name).replace("{n}", String(r.items.length))}
+            {r.status === "ready" && r.code && <span className="font-normal text-slate-600"> · {fill("opCode", { code: r.code })}</span>}
+          </div>
+          {badge && <span className={`rounded-full px-2.5 py-0.5 text-xs font-semibold ${checking ? "bg-amber-100 text-amber-900" : r.status === "received" ? "bg-emerald-100 text-emerald-900" : r.status === "rejected" ? "bg-red-100 text-red-900" : "bg-sky-100 text-sky-800"}`}>{t(badge)}</span>}
         </div>
+        {party?.village && <div className="text-[13px] text-slate-500">{party.village}</div>}
+
+        {checking && (
+          <div className="mt-2 flex flex-wrap items-center justify-between gap-2 rounded-[12px] bg-slate-50 px-3.5 py-3">
+            <div>
+              <div className="text-[24px] font-bold leading-tight">{rs(r.amount)}</div>
+              <div className="text-sm text-slate-600">{r.ref ? fill("opRef", { ref: r.ref }) : t("opNoRef")}</div>
+            </div>
+            {r.ref && (
+              <Button variant="secondary" onClick={() => navigator.clipboard?.writeText(r.ref).then(() => setCopied(true), () => undefined)}>
+                {copied ? "✓ " : ""}{t("opCopy")}
+              </Button>
+            )}
+          </div>
+        )}
+        {paid && !checking && r.paid_at && r.status !== "rejected" && (
+          <div className="text-[13px] font-semibold text-emerald-800">✓ {fill("opPaid", { amt: rs(r.amount) })}{r.ref ? ` · ${r.ref}` : ""}</div>
+        )}
+
         <ul className="mt-1.5 flex flex-col gap-1 text-sm">
           {r.items.map((i) => {
             const have = stock?.get(i.id);
@@ -250,7 +316,7 @@ function OrderRow({ r, reload }: { r: FarmerRequest; reload: () => void }) {
                   {i.name} <b>× {qty}</b> {i.unit}
                   {qty !== i.qty && <span className="text-slate-500"> ({t("ordAsked").replace("{n}", String(i.qty))})</span>}
                 </span>
-                {have !== undefined && r.status === "new" && (
+                {have !== undefined && (checking || toPack) && (
                   <span className={have < i.qty ? "text-xs font-semibold text-red-700" : "text-xs text-slate-500"}>{t("ordInStock").replace("{n}", String(have))}</span>
                 )}
               </li>
@@ -259,20 +325,41 @@ function OrderRow({ r, reload }: { r: FarmerRequest; reload: () => void }) {
         </ul>
         <div className="mt-1 text-[13px] text-slate-500">
           {r.note ? `“${r.note}” · ` : ""}
-          {fmtDate(r.created_at.slice(0, 10))} · {t("ordCloses").replace("{date}", fmtDate(addDays(r.updated_at.slice(0, 10), ORDER_DAYS)))}
+          {fmtDate(indiaDate(r.created_at))}
+          {!paid && open && ` · ${t("ordCloses").replace("{date}", fmtDate(addDays(packedOn, ORDER_DAYS)))}`}
+          {paid && r.status === "ready" && addDays(packedOn, ORDER_DAYS) < today() && <b className="text-amber-800"> · {fill("opWaiting", { date: fmtDate(packedOn) })}</b>}
         </div>
+
+        {due > 0 && (
+          <div id={`kback-${r.id}`} className="mt-2 rounded-[12px] border border-amber-300 bg-amber-50 px-3.5 py-3">
+            <div className="text-[15px] font-bold text-amber-950">{fill("opBack", { amt: rs(due), name: r.party_name })}</div>
+            <p className="mt-0.5 text-[13px] leading-relaxed text-amber-950">{fill(r.status === "rejected" ? "opBackWhyNo" : "opBackWhyShort", { phone: party?.phone ?? "" })}</p>
+            <Button className="mt-2" variant={r.status === "ready" ? "secondary" : "primary"} disabled={busy} onClick={returned}>{t("opBackDone")}</Button>
+          </div>
+        )}
+        {checking && <p className="mt-2 text-[13px] leading-relaxed text-slate-600">{fill(r.ref ? "opFind" : "opFindShot", { amt: rs(r.amount), name: r.party_name })}</p>}
         {err && <p className="mt-1 text-sm text-red-600">{err}</p>}
         <div className="mt-2 flex flex-wrap gap-2">
-          {r.status === "new" && (
+          {checking && (
+            <>
+              <Button disabled={busy} onClick={moneyIn}>{t("opIn")}</Button>
+              <Button variant="secondary" disabled={busy} onClick={noMoney}>{t("opNo")}</Button>
+              {r.screenshot && <Button variant="secondary" disabled={busy} onClick={onShot}>{t("kcViewShot")}</Button>}
+            </>
+          )}
+          {toPack && (
             <>
               <Button disabled={busy} onClick={ready}>{t("ordReadyBtn")}</Button>
               <Button variant="secondary" disabled={busy} onClick={() => setShortOpen(true)}>{t("ordShortBtn")}</Button>
               <Button variant="secondary" disabled={busy} onClick={no}>{t("ordNoBtn")}</Button>
             </>
           )}
-          <Button variant={r.status === "ready" ? "primary" : "secondary"} disabled={busy} onClick={() => router.push(`/billing/?order=${r.id}`)}>{t("ordBillBtn")}</Button>
+          {open && !checking && (
+            <Button variant={r.status === "ready" ? "primary" : "secondary"} disabled={busy} onClick={() => router.push(`/billing/?order=${r.id}`)}>{t(paid && r.status === "ready" ? "opHere" : "ordBillBtn")}</Button>
+          )}
           {r.status === "ready" && <Button variant="secondary" disabled={busy} onClick={no}>{t("ordCloseBtn")}</Button>}
         </div>
+        {paid && r.status === "ready" && <p className="mt-1.5 text-[13px] text-slate-500">{t("opHereHint")}</p>}
       </div>
       {shortOpen && <ShortModal r={r} stock={stock ?? new Map()} onClose={() => setShortOpen(false)} onSave={(given) => run(async () => { await answerOrder(r.id, "ready", "", given); setShortOpen(false); })} err={err} busy={busy} />}
     </div>
@@ -285,6 +372,8 @@ function ShortModal({ r, stock, onClose, onSave, err, busy }: { r: FarmerRequest
   const [qty, setQty] = useState<Record<string, number>>(() => Object.fromEntries(r.items.map((i) => [i.id, Math.max(0, Math.min(i.qty, Math.floor(stock.get(i.id) ?? i.qty)))])));
   const given = r.items.filter((i) => qty[i.id] !== i.qty).map((i) => ({ id: i.id, qty: qty[i.id] }));
   const nothing = r.items.every((i) => !(qty[i.id] > 0));
+  // Paid in the app: what is short must go back to him (whole rupees, as the server counts it).
+  const back = Number(r.amount) > 0 ? Number(r.amount) - Math.round(r.items.reduce((s, i) => s + (i.rate ?? 0) * qty[i.id], 0) + 1e-9) : 0;
   return (
     <Modal open onClose={onClose} title={`${t("ordShortBtn")} · ${r.party_name}`}>
       <p className="mb-3 text-sm text-slate-600">{t("ordShortLead")}</p>
@@ -296,6 +385,7 @@ function ShortModal({ r, stock, onClose, onSave, err, busy }: { r: FarmerRequest
           </div>
         ))}
       </div>
+      {!nothing && back > 0 && <p id="ord-back" className="mt-2 text-sm font-semibold text-amber-900">{t("opShortBack").replace("{amt}", rs(back))}</p>}
       {nothing && <p className="mt-2 text-sm text-amber-800">{t("ordNothing")}</p>}
       {err && <p className="mt-2 text-sm text-red-600">{err}</p>}
       <div className="mt-4 flex gap-2">

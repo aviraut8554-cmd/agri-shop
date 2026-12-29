@@ -37,6 +37,12 @@ const shortNo = (no: string) => (no.match(/(\d+)$/)?.[1] ?? no);
 
 const TEXT: Record<Lang, Record<string, (p: Record<string, string>) => Msg>> = {
   en: {
+    payIn: (p) => ({ title: "Payment received", body: `The shop got your ${p.amt} and is packing your order.` }),
+    payNo: (p) => ({ title: "The shop did not find your payment", body: p.why || `${p.amt}: open the app, check the UPI number and send it again.` }),
+    paidReady: (p) => ({ title: `Packed. Pick-up code ${p.code}`, body: `${p.item}. Show the code at the shop.` }),
+    paidShort: (p) => ({ title: `Packed, some items short. Code ${p.code}`, body: `The shop will return ${p.back} to you. Open the app to see what is packed.` }),
+    paidNo: (p) => ({ title: "The shop cannot give this order", body: `The shop will return your ${p.back}.${p.why ? ` ${p.why}` : ""}` }),
+    refunded: (p) => ({ title: "Money returned", body: `The shop returned ${p.back} to you.${p.ref ? ` UPI ref ${p.ref}.` : ""}` }),
     dueSoon: (p) => ({ title: "Bill date coming up", body: `Bill ${p.no}: ${p.amt} is due on ${p.date}. Pay by UPI or at the shop.` }),
     dueToday: (p) => ({ title: "Bill date is today", body: `Bill ${p.no}: ${p.amt} is due today. Pay by UPI or at the shop.` }),
     late: (p) => ({ title: "Udhaar still due", body: `${p.amt} is past its bill date (${p.days} days). Pay by UPI or at the shop.` }),
@@ -54,6 +60,12 @@ const TEXT: Record<Lang, Record<string, (p: Record<string, string>) => Msg>> = {
     harvest: (p) => ({ title: "A gentle reminder", body: `After the harvest, please clear your ${p.amt} at ${p.shop}. Thank you.` }),
   },
   hi: {
+    payIn: (p) => ({ title: "पैसे मिल गए", body: `दुकान को आपके ${p.amt} मिल गए। ऑर्डर पैक हो रहा है।` }),
+    payNo: (p) => ({ title: "दुकान को आपका भुगतान नहीं मिला", body: p.why || `${p.amt}: ऐप खोलें, UPI नंबर देखकर फिर भेजें।` }),
+    paidReady: (p) => ({ title: `ऑर्डर पैक है। कोड ${p.code}`, body: `${p.item}। दुकान पर कोड दिखाएं।` }),
+    paidShort: (p) => ({ title: `पैक है, कुछ सामान कम। कोड ${p.code}`, body: `दुकान आपको ${p.back} लौटाएगी। क्या पैक है, ऐप में देखें।` }),
+    paidNo: (p) => ({ title: "दुकान यह ऑर्डर नहीं दे सकती", body: `दुकान आपके ${p.back} लौटाएगी।${p.why ? ` ${p.why}` : ""}` }),
+    refunded: (p) => ({ title: "पैसे लौटा दिए", body: `दुकान ने आपको ${p.back} लौटा दिए।${p.ref ? ` UPI रेफ ${p.ref}।` : ""}` }),
     dueSoon: (p) => ({ title: "बिल की तारीख आ रही है", body: `बिल ${p.no}: ${p.amt} की तारीख ${p.date} है। UPI से या दुकान पर भरें।` }),
     dueToday: (p) => ({ title: "आज बिल की तारीख है", body: `बिल ${p.no}: ${p.amt} की तारीख आज है। UPI से या दुकान पर भरें।` }),
     late: (p) => ({ title: "उधार अभी बाकी है", body: `${p.amt} की बिल तारीख निकल गई (${p.days} दिन)। UPI से या दुकान पर भरें।` }),
@@ -71,6 +83,12 @@ const TEXT: Record<Lang, Record<string, (p: Record<string, string>) => Msg>> = {
     harvest: (p) => ({ title: "एक याद", body: `फसल के बाद ${p.shop} पर अपना ${p.amt} चुका दें। धन्यवाद।` }),
   },
   mr: {
+    payIn: (p) => ({ title: "पैसे मिळाले", body: `दुकानाला तुमचे ${p.amt} मिळाले. ऑर्डर पॅक होत आहे.` }),
+    payNo: (p) => ({ title: "दुकानाला तुमचे पेमेंट सापडले नाही", body: p.why || `${p.amt}: ॲप उघडा, UPI नंबर पाहून पुन्हा पाठवा.` }),
+    paidReady: (p) => ({ title: `ऑर्डर पॅक आहे. कोड ${p.code}`, body: `${p.item}. दुकानात कोड दाखवा.` }),
+    paidShort: (p) => ({ title: `पॅक आहे, काही माल कमी. कोड ${p.code}`, body: `दुकान तुम्हाला ${p.back} परत करेल. काय पॅक आहे ते ॲपमध्ये पहा.` }),
+    paidNo: (p) => ({ title: "दुकान ही ऑर्डर देऊ शकत नाही", body: `दुकान तुमचे ${p.back} परत करेल.${p.why ? ` ${p.why}` : ""}` }),
+    refunded: (p) => ({ title: "पैसे परत केले", body: `दुकानाने तुम्हाला ${p.back} परत केले.${p.ref ? ` UPI रेफ ${p.ref}.` : ""}` }),
     dueSoon: (p) => ({ title: "बिलाची तारीख जवळ आली", body: `बिल ${p.no}: ${p.amt} ची तारीख ${p.date} आहे. UPI ने किंवा दुकानात भरा.` }),
     dueToday: (p) => ({ title: "आज बिलाची तारीख आहे", body: `बिल ${p.no}: ${p.amt} ची तारीख आज आहे. UPI ने किंवा दुकानात भरा.` }),
     late: (p) => ({ title: "उधारी अजून बाकी आहे", body: `${p.amt} ची बिल तारीख उलटून गेली (${p.days} दिवस). UPI ने किंवा दुकानात भरा.` }),
@@ -164,16 +182,23 @@ async function onEvent(req: Request, db: SupabaseClient, body: Record<string, st
 
   if (body.kind === "request") {
     if (app.notifyRequests === false) return json({ sent: 0, why: "setting_off" });
-    const { data: r } = await db.from("farmer_requests").select("id,party_id,kind,status,amount,item,qty,reply,answer_items").eq("shop_id", shopId).eq("id", body.requestId).maybeSingle();
+    const { data: r } = await db.from("farmer_requests").select("id,party_id,kind,status,amount,item,qty,reply,answer_items,ref,code,refund,refunded,refund_ref").eq("shop_id", shopId).eq("id", body.requestId).maybeSingle();
     if (!r) return json({ error: "not_found" }, 404);
-    const which = r.kind === "payment" && r.status === "received" ? "received" : r.kind === "booking" && (r.status === "ready" || r.status === "accepted") ? r.status
-      : r.kind === "order" && r.status === "ready" ? (Array.isArray(r.answer_items) && r.answer_items.length ? "orderShort" : "orderReady")
+    const short = Array.isArray(r.answer_items) && r.answer_items.length > 0;
+    const prepaid = r.kind === "order" && Number(r.amount) > 0;
+    const which = body.what === "refund" ? (prepaid && Number(r.refunded) > 0 ? "refunded" : "")
+      : r.kind === "payment" && r.status === "received" ? "received" : r.kind === "booking" && (r.status === "ready" || r.status === "accepted") ? r.status
+      : prepaid ? ({ received: "payIn", not_received: "payNo", ready: short && Number(r.refund) > 0 ? "paidShort" : "paidReady", rejected: "paidNo" } as Record<string, string>)[r.status] ?? ""
+      : r.kind === "order" && r.status === "ready" ? (short ? "orderShort" : "orderReady")
       : r.kind === "order" && r.status === "rejected" ? "orderNo" : "";
     if (!which) return json({ sent: 0, why: "nothing_to_tell" });
-    if (!(await claim(db, shopId, `req:${r.id}:${r.status}`))) return json({ sent: 0, why: "already_sent" });
+    // "Not found" can come again after he sends another number; a refund can come in two parts.
+    const once = which === "payNo" ? `:${r.ref || "shot"}` : which === "refunded" ? `:refund:${Number(r.refunded)}` : "";
+    if (!(await claim(db, shopId, `req:${r.id}:${r.status}${once}`))) return json({ sent: 0, why: "already_sent" });
     const subs = await subsFor(db, shopId, [r.party_id]);
     const item = r.kind === "order" ? String(r.item) : `${r.item}${Number(r.qty) > 0 ? ` × ${Number(r.qty)}` : ""}`;
-    const sent = await sendTo(db, shopId, subs, (l) => TEXT[l][which]({ amt: rupees(Number(r.amount)), item, why: String(r.reply ?? "") }), `req-${r.id}`);
+    const back = rupees(which === "refunded" ? Number(r.refunded) : Math.max(Number(r.refund) - Number(r.refunded), 0));
+    const sent = await sendTo(db, shopId, subs, (l) => TEXT[l][which]({ amt: rupees(Number(r.amount)), item, why: String(r.reply ?? ""), code: String(r.code ?? ""), back, ref: String(r.refund_ref ?? "") }), `req-${r.id}`);
     return json({ sent });
   }
 

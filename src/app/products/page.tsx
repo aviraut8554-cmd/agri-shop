@@ -7,6 +7,7 @@ import { useRouter, useSearchParams } from "next/navigation";
 import { Suspended } from "@/components/Suspended";
 import { NoProducts } from "@/components/StartSetup";
 import { useApp } from "@/components/AppProvider";
+import { ProductPhoto } from "@/components/ProductPhoto";
 import { Badge, Button, Card, Empty, Field, Input, Modal, NumInput, PageTitle, Select, Table } from "@/components/ui";
 import { CATALOG, searchCatalog } from "@/lib/catalog";
 import { allRows, audit, db, nowIso, stamp } from "@/lib/db";
@@ -37,7 +38,7 @@ const blank = (): Omit<Product, "id" | "shopId" | "createdAt" | "updatedAt"> => 
   active: 1,
 });
 
-type Filter = "" | "expired" | "near" | "low" | "out" | "nohsn" | "inactive";
+type Filter = "" | "expired" | "near" | "low" | "out" | "nohsn" | "inactive" | "nophoto";
 const FILTERS: [Filter, string][] = [
   ["", "filterAll"],
   ["expired", "filterExpired"],
@@ -85,8 +86,11 @@ export default function Page() {
 }
 
 function ProductsPage() {
-  const { t, can } = useApp();
+  const { t, can, has, shop } = useApp();
   const router = useRouter();
+  // Photos are for the Kisan app: shown only when the shop has it.
+  const photos = has("kisanApp") && can("prices");
+  const online = useMemo(() => new Set(photos ? (shop.kisanApp?.stockIds ?? []) : []), [photos, shop.kisanApp?.stockIds]);
   const filter = (useSearchParams().get("filter") ?? "") as Filter;
   const setFilter = (f: Filter) => router.replace(f ? `/products/?filter=${f}` : "/products/");
   const [q, setQ] = useState("");
@@ -109,9 +113,10 @@ function ProductsPage() {
       if (p.active && qty <= 0) c.out = (c.out ?? 0) + 1;
       if (p.active && !p.hsn.trim()) c.nohsn = (c.nohsn ?? 0) + 1;
       if (!p.active) c.inactive = (c.inactive ?? 0) + 1;
+      if (p.active && !p.photo && online.has(p.id)) c.nophoto = (c.nophoto ?? 0) + 1;
     }
     return c;
-  }, [products, info]);
+  }, [products, info, online]);
   const list = useMemo(() => {
     const s = q.toLowerCase();
     return (products ?? []).filter((p) => {
@@ -127,10 +132,11 @@ function ProductsPage() {
         case "out": return p.active && qty <= 0;
         case "nohsn": return p.active && !p.hsn.trim();
         case "inactive": return !p.active;
+        case "nophoto": return !!p.active && !p.photo && online.has(p.id);
         default: return true;
       }
     }).sort((a, b) => (filter === "expired" || filter === "near" ? (info?.get(a.id)?.nearest ?? "9").localeCompare(info?.get(b.id)?.nearest ?? "9") : 0));
-  }, [products, q, cat, filter, info]);
+  }, [products, q, cat, filter, info, online]);
 
   return (
     <>
@@ -148,12 +154,12 @@ function ProductsPage() {
       </PageTitle>
       <Card>
         <div className="mb-3 flex flex-wrap gap-2">
-          {FILTERS.map(([f, label]) => (
+          {(counts.nophoto || filter === "nophoto" ? [...FILTERS, ["nophoto", "filterNoPhoto"] as [Filter, string]] : FILTERS).map(([f, label]) => (
             <button
               key={f || "all"}
               onClick={() => setFilter(f)}
               // Phone: only the everyday filters, the rest behind "More".
-              className={`${!moreFilters && filter !== f && !["", "low", "near"].includes(f) && !(f === "expired" && counts.expired) ? "ph-hide " : ""}rounded-full px-3 py-1.5 text-sm font-medium ${filter === f ? "bg-emerald-700 text-white" : f === "expired" && counts.expired ? "bg-red-50 text-red-700 ring-1 ring-red-200" : "bg-slate-100 text-slate-700"}`}
+              className={`${!moreFilters && filter !== f && !["", "low", "near", "nophoto"].includes(f) && !(f === "expired" && counts.expired) ? "ph-hide " : ""}rounded-full px-3 py-1.5 text-sm font-medium ${filter === f ? "bg-emerald-700 text-white" : f === "expired" && counts.expired ? "bg-red-50 text-red-700 ring-1 ring-red-200" : "bg-slate-100 text-slate-700"}`}
             >
               {t(label)}
               {f && info && counts[f] ? ` (${counts[f]})` : ""}
@@ -185,6 +191,7 @@ function ProductsPage() {
                 const left = i?.nearest ? daysBetween(td, i.nearest) : null;
                 return (
                   <div key={p.id} className={`flex items-center gap-3 py-3 ${p.active ? "" : "opacity-50"}`}>
+                    {photos && <ProductPhoto product={p} size={44} />}
                     <button className="min-w-0 flex-1 text-left" onClick={() => setView(p)}>
                       <div className="truncate font-medium">{p.name}</div>
                       <div className="text-xs text-slate-500">
@@ -268,7 +275,9 @@ function ProductsPage() {
 }
 
 function ProductForm({ product, onClose }: { product: Product | null; onClose: () => void }) {
-  const { t, ctx } = useApp();
+  const { t, ctx, has } = useApp();
+  // The photo is saved on its own as soon as it is taken, so show it live.
+  const now = useLiveQuery(() => (product ? db.products.get(product.id) : undefined), [product?.id]);
   const [f, setF] = useState(product ?? blank());
   const [open, setOpen] = useState({ batchNo: "", expiry: "", qty: 0, rate: 0 });
   const [err, setErr] = useState("");
@@ -279,7 +288,9 @@ function ProductForm({ product, onClose }: { product: Product | null; onClose: (
     if (!f.name.trim()) return setErr(t("enterProductName"));
     if (f.saleRate > f.mrp && f.mrp > 0) return setErr(t("aboveMrp"));
     if (product) {
-      await db.products.update(product.id, { ...f, updatedAt: nowIso() });
+      const { photo: _photo, ...rest } = f;
+      void _photo;
+      await db.products.update(product.id, { ...rest, updatedAt: nowIso() });
       await audit(ctx.shopId, ctx.user, "products", product.id, "update", f.name);
     } else {
       const p = stamp(ctx.shopId, ctx.user, { ...f, saleRate: f.saleRate || f.mrp });
@@ -291,6 +302,7 @@ function ProductForm({ product, onClose }: { product: Product | null; onClose: (
   };
   return (
     <Modal open onClose={onClose} title={product ? t("edit") : `${t("add")} ${t("products")}`} wide>
+      {now && has("kisanApp") && <div className="mb-3"><ProductPhoto product={now} size={72} withLinks /></div>}
       <div className="grid gap-3 sm:grid-cols-2">
         <Field label={t("name")}>
           <Input autoFocus value={f.name} onChange={(e) => set("name", e.target.value)} />

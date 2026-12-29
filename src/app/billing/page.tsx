@@ -17,7 +17,7 @@ import type { Batch, Estimate, LineItem, Party, Product, Sale } from "@/lib/type
 import { farmerRating, lateAmount, lateDays, type Rating } from "@/lib/credit";
 import Link from "next/link";
 import { saveEstimate, setEstimateStatus } from "@/lib/ops2";
-import { getRequest, notifyFarmerSoon, orderBilled, orderLines, saleForOrder } from "@/lib/kisan";
+import { getRequest, notifyFarmerSoon, orderBilled, orderLines, orderPaid, saleForOrder } from "@/lib/kisan";
 
 type BatchQ = Batch & { qty: number };
 interface Row {
@@ -55,7 +55,8 @@ function BillingPage() {
   const partyParam = params.get("party"); // start a bill for this farmer
   const copyId = params.get("copy"); // start again from a bill that was undone
   const orderParam = params.get("order"); // make the bill for a Kisan app order
-  const [order, setOrder] = useState<{ id: string; partyId: string } | null>(null); // the order this bill is for
+  // The order this bill is for; paid: money already taken in the app, at the rates of that day.
+  const [order, setOrder] = useState<{ id: string; partyId: string; paid: number; rates: Record<string, number> } | null>(null);
   const [openLines, setOpenLines] = useState<Set<string>>(new Set());
   const isEstimate = params.get("mode") === "estimate" || !!estimateId;
   const [estimate, setEstimate] = useState<Estimate | null>(null);
@@ -113,10 +114,13 @@ function BillingPage() {
       if (!live) return;
       if (!r || r.kind !== "order") return setErr(t("ordLoadFail"));
       const made = await saleForOrder(r.party_id, r.id);
-      if (made || !["new", "ready"].includes(r.status)) return setErr(made ? t("ordAlreadyBilled").replace("{no}", made.billNo) : t("ordClosed"));
+      if (!made && Number(r.amount) > 0 && r.status === "new") return setErr(t("opFirst"));
+      if (made || !["new", "received", "ready"].includes(r.status)) return setErr(made ? t("ordAlreadyBilled").replace("{no}", made.billNo) : t("ordClosed"));
       const loaded: Row[] = [];
       const short: string[] = [];
       const day = today();
+      const paid = orderPaid(r);
+      const rates: Record<string, number> = paid > 0 ? Object.fromEntries(r.items.map((i) => [i.id, Number(i.rate ?? 0)])) : {};
       for (const i of orderLines(r)) {
         const p = await db.products.get(i.id);
         if (!p || p.deleted) {
@@ -133,7 +137,7 @@ function BillingPage() {
             key: crypto.randomUUID(),
             product: p,
             batches,
-            line: calcSaleLine({ productId: p.id, batchId: b.id, name: p.name, hsn: p.hsn, batchNo: b.batchNo, expiry: b.expiry, unit: p.unit, qty, rate: p.saleRate || p.mrp, discountPct: 0, gstRate: p.gstRate, taxable: 0, tax: 0, amount: 0 }),
+            line: calcSaleLine({ productId: p.id, batchId: b.id, name: p.name, hsn: p.hsn, batchNo: b.batchNo, expiry: b.expiry, unit: p.unit, qty, rate: rates[p.id] || p.saleRate || p.mrp, discountPct: 0, gstRate: p.gstRate, taxable: 0, tax: 0, amount: 0 }),
           });
         }
         if (left > 0) short.push(`${i.name}: ${i.qty - left}/${i.qty}`);
@@ -142,7 +146,8 @@ function BillingPage() {
       if (!live) return;
       setParty(p && !p.deleted ? p : null);
       setRows(loaded);
-      setOrder({ id: r.id, partyId: r.party_id });
+      setOrder({ id: r.id, partyId: r.party_id, paid, rates });
+      if (paid > 0) setPayMode("upi");
       setErr(short.length ? t("ordShortStock").replace("{list}", short.join(", ")) : "");
     })();
     return () => {
@@ -235,6 +240,8 @@ function BillingPage() {
   const paidCash = payMode === "cash" ? tot.total : payMode === "mix" ? cash : 0;
   const paidUpi = payMode === "upi" ? tot.total : payMode === "mix" ? upi : 0;
   const credit = Math.max(0, Math.round((tot.total - paidCash - paidUpi) * 100) / 100);
+  const paidInApp = !!order?.paid && party?.id === order.partyId;
+  const appDiff = paidInApp ? Math.round((tot.total - order!.paid) * 100) / 100 : 0; // bill minus what he paid in the app
   const td = today();
 
   /** Add a product (or more of it) to the bill: earliest-expiring usable batch, current rate. */
@@ -395,6 +402,8 @@ function BillingPage() {
   const lineRateError = (r: Row): string => {
     const name = r.line.name;
     const fill = (k: string, p: Record<string, string | number>) => Object.entries(p).reduce((s, [a, b]) => s.replace(`{${a}}`, String(b)), t(k).replace("{name}", name));
+    // The farmer already paid this rate in the app, even if today's rate is different.
+    if (order?.paid && party?.id === order.partyId && r.line.rate > 0 && r.line.rate === order.rates[r.line.productId] && r.line.discountPct === 0) return "";
     if (r.line.rate < 0) return fill("errRateNegative", {});
     if (r.line.rate === 0) return fill("errRateZero", {});
     if (r.line.discountPct < 0 || r.line.discountPct > 100) return fill("errDiscountRange", {});
@@ -456,6 +465,12 @@ function BillingPage() {
     if (overLimit && !confirm(`${t("overLimit")}. ${t("continueQ")}`)) return;
     if (creditStopped && user.role !== "owner") return setErr(t("errCreditStopStaff").replace("{n}", String(partyLate)));
     if (creditStopped && !confirm(`${t("creditStopped").replace("{n}", String(partyLate))}. ${t("continueQ")}`)) return;
+    if (paidInApp && Math.abs(appDiff) > 0.5) {
+      const q = t(appDiff > 0 ? "opMoreQ" : "opLessQ").replace("{paid}", money(order!.paid)).replace("{bill}", money(tot.total)).replace("{diff}", money(Math.abs(appDiff)));
+      if (payMode === "upi" && !confirm(q)) return;
+    }
+    // The money is already in the shop's UPI: it must not be written as cash or udhaar.
+    if (paidInApp && paidUpi < Math.min(order!.paid, tot.total) - 0.5) return setErr(t("opKeepUpi").replace("{amt}", money(order!.paid)));
     setBusy(true);
     try {
       const input = {
@@ -506,6 +521,14 @@ function BillingPage() {
       {(isEstimate || editing || (fromEstimate && estimate)) && (
         <div className="mb-3 hidden text-lg font-bold lg:block">
           {isEstimate ? (estimate ? `${t("edit")} — ${estimate.no}` : t("newEstimate")) : editing ? `${t("edit")} — ${editing.billNo}` : `${t("billing")} ← ${estimate?.no}`}
+        </div>
+      )}
+      {paidInApp && (
+        <div id="paid-in-app" className="mb-3 rounded-[12px] border border-emerald-300 bg-emerald-50 px-4 py-3 text-[15px] font-semibold text-emerald-900">
+          ✓ {t("opBill").replace("{amt}", money(order!.paid))}
+          {rows.length > 0 && Math.abs(appDiff) > 0.5 && (
+            <span className="block font-normal text-amber-900">{t(appDiff > 0 ? "opBillMore" : "opBillLess").replace("{diff}", money(Math.abs(appDiff)))}</span>
+          )}
         </div>
       )}
       <div className="grid gap-4 lg:grid-cols-[1fr_340px] lg:gap-5">

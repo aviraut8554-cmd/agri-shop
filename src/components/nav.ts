@@ -49,7 +49,10 @@ export const SECTIONS: Section[] = [
     also: ["/party/"],
   },
   // Its own section: managed from the PC only.
-  { id: "kisan", key: "sec_kisan", icon: "📱", items: [{ href: "/kisan/", key: "kisanApp", feature: "kisanApp", notStaff: true, pcOnly: true }] },
+  { id: "kisan", key: "sec_kisan", icon: "📱", items: [
+      { href: "/kisan/", key: "kisanApp", feature: "kisanApp", notStaff: true, pcOnly: true },
+      { href: "/kisan/products/", key: "osTitle", feature: "kisanApp", notStaff: true, pcOnly: true },
+    ] },
   {
     id: "stock",
     key: "sec_stock",

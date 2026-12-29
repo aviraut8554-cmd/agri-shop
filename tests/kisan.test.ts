@@ -53,3 +53,28 @@ test("orders: the bill takes the packed quantity, and leaves out what the shop d
   assert.deepEqual(orderLines({ items, answer_items: [] }).map((i) => [i.id, i.qty]), [["a", 4], ["b", 2], ["c", 1]]);
   assert.deepEqual(orderLines({ items, answer_items: [{ id: "a", qty: 3 }, { id: "c", qty: 0 }] }).map((i) => [i.id, i.qty]), [["a", 3], ["b", 2]]);
 });
+
+test("pack sizes of one product stand together, smallest first", async () => {
+  const { packOf, groupPacks } = await import("../src/lib/kisan");
+  assert.deepEqual(packOf("Coragen 60ml"), { base: "Coragen", pack: "60ml", size: 60 });
+  assert.deepEqual(packOf("2,4-D Amine Salt 58% SL 1L"), { base: "2,4-D Amine Salt 58% SL", pack: "1L", size: 1000 });
+  assert.deepEqual(packOf("10:26:26 50kg"), { base: "10:26:26", pack: "50kg", size: 50000 });
+  assert.deepEqual(packOf("oxygen"), { base: "oxygen", pack: "", size: 0 });
+  assert.equal(packOf("Soybean JS-335").pack, "");
+  const x = (id: string, name: string, company = "A", category = "pesticide") => ({ id, name, company, category, rate: 1, inStock: true });
+  const g = groupPacks([x("1", "Saaf 1kg"), x("2", "Saaf 250g"), x("3", "Saaf 500g", "B"), x("4", "oxygen"), x("5", "oxygen")]);
+  assert.deepEqual(g.map((y) => y.map((z) => z.id)), [["2", "1"], ["3"], ["4"], ["5"]]);
+});
+
+test("what the farmer has paid for an order, after refunds", async () => {
+  const { orderPaid } = await import("../src/lib/kisan");
+  assert.equal(orderPaid({ amount: 1153, refund: 0, paid_at: null }), 0); // nobody has checked the money
+  assert.equal(orderPaid({ amount: 1153, refund: 0, paid_at: "2026-12-30" }), 1153);
+  assert.equal(orderPaid({ amount: 1153, refund: 533, paid_at: "2026-12-30" }), 620);
+});
+
+test("the day of an order is the day in India", async () => {
+  const { indiaDate } = await import("../src/lib/kisan");
+  assert.equal(indiaDate("2026-12-29T20:10:00Z"), "2026-12-30");
+  assert.equal(indiaDate("2026-12-30T10:00:00+00:00"), "2026-12-30");
+});

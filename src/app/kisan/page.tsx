@@ -9,7 +9,7 @@ import { KisanRequests, useKisanRequests } from "@/components/KisanRequests";
 import { Badge, Button, Card, Empty, Field, Input, Modal, NumInput, PageTitle, Select, Table, Textarea } from "@/components/ui";
 import { fmtDate, money } from "@/lib/calc";
 import { audit, db, nowIso, stamp, today } from "@/lib/db";
-import { ORDER_DAYS, farmerLink, iconKey, makeAppIcons, notifyFarmers, okLink, pushFarmerCount, recentRequests, resetFarmerLink, seenByParty, seenStats, setFarmerPin, shrinkImage, youtubeThumb, type FarmerRequest, type SeenStats } from "@/lib/kisan";
+import { farmerLink, iconKey, makeAppIcons, notifyFarmers, okLink, pushFarmerCount, recentRequests, resetFarmerLink, seenByParty, seenStats, setFarmerPin, shrinkImage, youtubeThumb, type FarmerRequest, type SeenStats } from "@/lib/kisan";
 import { whatsappLink } from "@/lib/ops2";
 import { planIncludes } from "@/lib/plans";
 import type { KisanAppSettings, Lang, Party, Post, PostKind } from "@/lib/types";
@@ -88,7 +88,7 @@ function RequestsTab({ req }: { req: ReturnType<typeof useKisanRequests> }) {
   useEffect(() => {
     if (!online) return;
     let live = true;
-    recentRequests(ctx.shopId).then((r) => live && setRecent(r.filter((x) => !["new", "accepted", "ready"].includes(x.status)))).catch(() => {});
+    recentRequests(ctx.shopId).then((r) => live && setRecent(r.filter((x) => !["new", "accepted", "ready"].includes(x.status) && !(x.kind === "order" && x.status === "received")))).catch(() => {});
     return () => {
       live = false;
     };
@@ -106,7 +106,7 @@ function RequestsTab({ req }: { req: ReturnType<typeof useKisanRequests> }) {
                 <tr key={r.id}>
                   <td className="whitespace-nowrap">{fmtDate(r.created_at.slice(0, 10))}</td>
                   <td>{r.party_name}</td>
-                  <td>{r.kind === "payment" ? `${money(r.amount)} · ${r.ref}` : r.kind === "order" ? r.item : `${r.item} × ${r.qty}`}</td>
+                  <td>{r.kind === "payment" ? `${money(r.amount)} · ${r.ref}` : r.kind === "order" ? `${r.item}${r.amount > 0 ? ` · ${money(r.amount)}` : ""}` : `${r.item} × ${r.qty}`}</td>
                   <td><Badge tone={r.status === "received" || r.status === "done" ? "green" : ["rejected", "not_received", "cancelled", "expired"].includes(r.status) ? "red" : "blue"}>{statusLabel(t, r.status)}</Badge></td>
                 </tr>
               ))}
@@ -490,21 +490,17 @@ function SettingsTab() {
   const { t, shop, member, ctx, online } = useApp();
   const owner = member.role === "owner";
   const [s, setS] = useState<KisanAppSettings>(() => ({ advancePct: 10, lang: "mr", ...(shop.kisanApp ?? {}) }));
-  const [q, setQ] = useState("");
   const [saved, setSaved] = useState(false);
   const [err, setErr] = useState("");
   const file = useRef<HTMLInputElement>(null);
-  const products = useLiveQuery(async () => (await db.products.toArray()).filter((p) => !p.deleted && p.active !== 0).sort((a, b) => a.name.localeCompare(b.name)), []);
+  // Products are chosen on their own page (Online shop products).
+  const inShop = useLiveQuery(async () => {
+    const ids = shop.kisanApp?.stockIds ?? [];
+    return (await db.products.bulkGet(ids)).filter((p) => !!p && !p.deleted && p.active !== 0).map((p) => p!);
+  }, [shop.kisanApp?.stockIds]);
   const set = (patch: Partial<KisanAppSettings>) => {
     setS((x) => ({ ...x, ...patch }));
     setSaved(false);
-  };
-  const ids = new Set(s.stockIds ?? []);
-  const toggle = (id: string) => {
-    const next = new Set(ids);
-    if (next.has(id)) next.delete(id);
-    else next.add(id);
-    set({ stockIds: [...next] });
   };
   const logo = async (f: File | undefined) => {
     if (!f) return;
@@ -530,13 +526,12 @@ function SettingsTab() {
     const icons = await makeAppIcons(s.name || shop.name, s.color || "", s.logo || undefined)
       .then((i) => ({ ...i, key: iconKey(s.name || shop.name, s.color || "", s.logo || "") }))
       .catch(() => undefined);
-    const next: KisanAppSettings = { ...s, shortName: (s.shortName ?? "").trim().slice(0, 12) || undefined, icons };
+    const next: KisanAppSettings = { ...s, stockIds: (await db.shops.get(shop.id))?.kisanApp?.stockIds ?? [], shortName: (s.shortName ?? "").trim().slice(0, 12) || undefined, icons };
     setS(next);
     await db.shops.update(shop.id, { kisanApp: next, updatedAt: nowIso() });
     await audit(ctx.shopId, ctx.user, "shops", shop.id, "update", "Kisan app settings");
     setSaved(true);
   };
-  const shown = (products ?? []).filter((p) => !q.trim() || p.name.toLowerCase().includes(q.trim().toLowerCase()));
   const name = s.name || shop.name;
   return (
     <>
@@ -642,28 +637,27 @@ function SettingsTab() {
       </Card>
       <Card title={t("kcWhatSee")}>
         <fieldset disabled={!owner} className="grid gap-3">
-          <label className="flex items-center justify-between gap-2 text-[15px]">{t("kcSeeStock")}<input type="checkbox" className="h-5 w-5 accent-emerald-700" checked={!!s.showStock} onChange={(e) => set({ showStock: e.target.checked })} /></label>
           <label className="flex items-start justify-between gap-3 text-[15px]">
             <span>
-              {t("kcTakeOrders")}
-              <span className="block text-xs text-slate-500">{t("kcTakeOrdersHint").replace("{n}", String(ORDER_DAYS))}</span>
+              <span className="font-semibold">{t("kcTakeOrders")}</span>
+              <span className="block text-xs text-slate-500">{t("kcTakeOrdersHint")}</span>
             </span>
             <input id="kc-take-orders" type="checkbox" className="mt-0.5 h-5 w-5 shrink-0 accent-emerald-700" checked={!!s.takeOrders} onChange={(e) => set({ takeOrders: e.target.checked })} />
           </label>
-          <label className="flex items-center justify-between gap-2 text-[15px]">{t("kcSeeRates")}<input type="checkbox" className="h-5 w-5 accent-emerald-700" checked={!!s.showRates} disabled={!s.showStock && !s.takeOrders} onChange={(e) => set({ showRates: e.target.checked })} /></label>
-          {s.takeOrders && ids.size === 0 && <p className="rounded-[10px] bg-amber-50 p-2 text-sm text-amber-900">{t("kcOrdersNoItems")}</p>}
+          {s.takeOrders && !shop.upiId?.trim() && <p className="rounded-[10px] bg-amber-50 p-2 text-sm text-amber-900">{t("kcOrderUpi")}</p>}
+          {!s.takeOrders && (
+            <>
+              <label className="flex items-center justify-between gap-2 text-[15px]">{t("kcSeeStock")}<input id="kc-show-stock" type="checkbox" className="h-5 w-5 accent-emerald-700" checked={!!s.showStock} onChange={(e) => set({ showStock: e.target.checked })} /></label>
+              <label className="flex items-center justify-between gap-2 text-[15px]">{t("kcSeeRates")}<input type="checkbox" className="h-5 w-5 accent-emerald-700" checked={!!s.showRates} disabled={!s.showStock} onChange={(e) => set({ showRates: e.target.checked })} /></label>
+            </>
+          )}
           {(s.showStock || s.takeOrders) && (
-            <Field label={`${t("kcStockPick")} (${ids.size})`}>
-              <p className="mb-1 text-xs text-slate-500">{t("kcStockPickHint")}</p>
-              <Input placeholder={t("search")} value={q} onChange={(e) => setQ(e.target.value)} />
-              <div className="mt-2 max-h-56 overflow-y-auto rounded-[10px] border border-slate-200">
-                {shown.map((p) => (
-                  <label key={p.id} className="flex items-center gap-2 border-b border-slate-100 px-3 py-1.5 text-sm last:border-0">
-                    <input type="checkbox" className="h-4 w-4 accent-emerald-700" checked={ids.has(p.id)} onChange={() => toggle(p.id)} /> {p.name}
-                  </label>
-                ))}
-              </div>
-            </Field>
+            <div className="rounded-[12px] border border-slate-200 p-3 text-[15px]">
+              <div className="font-semibold">{t("osCount").replace("{n}", String(inShop?.length ?? 0))}</div>
+              {inShop && inShop.length === 0 && s.takeOrders && <p className="mt-1 text-sm text-amber-900">{t("kcOrdersNoItems")}</p>}
+              {!!inShop?.length && inShop.some((p) => !(p.saleRate || p.mrp)) && <p className="mt-0.5 text-sm text-amber-900">{t("osMissing").replace("{n}", String(inShop.filter((p) => !(p.saleRate || p.mrp)).length))}</p>}
+              <Link id="kc-open-products" href="/kisan/products/" className="mt-1.5 inline-block font-semibold text-emerald-800 underline">{t("osOpen")}</Link>
+            </div>
           )}
           <Field label={t("kcTimings")}><Textarea rows={2} value={s.timings ?? ""} maxLength={200} placeholder="8 am – 8 pm · Sunday closed" onChange={(e) => set({ timings: e.target.value })} /></Field>
           <Field label={t("kcDefaultAdv")}><NumInput value={s.advancePct ?? 10} onChange={(n) => set({ advancePct: Math.max(0, Math.min(100, n)) })} /></Field>
