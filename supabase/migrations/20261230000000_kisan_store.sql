@@ -192,7 +192,7 @@ $do$;
 
 -- Checks the cart and fixes its rates. Shop with a UPI ID: an 'unpaid' order and the exact amount to pay.
 -- Shop without one: the order goes straight to the shop and is paid there, as before.
--- (farmer_order, the version before this one, is dropped once every phone has the new app.)
+-- (farmer_order, the version before this one, is dropped in the next migration.)
 create or replace function public.farmer_checkout(p_token text, p_items jsonb, p_note text default '', p_pin text default null)
 returns jsonb
 language plpgsql
