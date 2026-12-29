@@ -3,6 +3,7 @@
 export type KLang = "en" | "hi" | "mr";
 
 const en = {
+  drawnPack: "This is a drawing. The real pack looks different.",
   totalWord: "Total",
   ordYour: "Your order",
   storeSub: "Pay here, pick up from the shop",
@@ -351,6 +352,7 @@ export type KKey = keyof typeof en;
 type KDict = Record<KKey, string>;
 
 const hi: KDict = {
+  drawnPack: "यह चित्र है। असली पैक अलग दिखता है।",
   totalWord: "कुल",
   ordYour: "आपका ऑर्डर",
   storeSub: "यहीं पैसे दें, दुकान से ले जाएं",
@@ -696,6 +698,7 @@ const hi: KDict = {
 };
 
 const mr: KDict = {
+  drawnPack: "हे चित्र आहे. खरा पॅक वेगळा दिसतो.",
   totalWord: "एकूण",
   ordYour: "तुमची ऑर्डर",
   storeSub: "इथेच पैसे भरा, दुकानातून घेऊन जा",

@@ -9,8 +9,10 @@ import { addDays, fmtDate } from "@/lib/calc";
 import { cancelOrder, checkout, cleanRef, groupPacks, indiaDate, ORDER_DAYS, orderLines, packOf, payOrder, photoUrl, refLooksRight, type PortalData, type PortalRequest, type ShopItem } from "@/lib/kisan";
 import type { KKey } from "@/lib/kisanText";
 import { upiUri } from "@/lib/ops2";
+import { lookOf } from "@/lib/productLook";
 import { matchScore } from "@/lib/search";
 import { Icon } from "@/components/icons";
+import { PackArt } from "./PackArt";
 import { AUTH, Btn, Card, CART_KEY, rs, sendError, Shot, store, when, type T } from "./parts";
 
 export type ShopView =
@@ -74,57 +76,21 @@ export function cartLines(stock: ShopItem[], cart: Record<string, number>): Shop
 
 /* ---------------- Pictures ---------------- */
 
-const LOOK: Record<string, { bg: string; ink: string; art: "bag" | "bottle" | "pouch" }> = {
-  seed: { bg: "#F6EFCF", ink: "#8A6A00", art: "pouch" },
-  fertilizer: { bg: "#DCE9F7", ink: "#1D5FA8", art: "bag" },
-  pesticide: { bg: "#EAE3F6", ink: "#6A3FA0", art: "bottle" },
-  bio: { bg: "#DDF0DC", ink: "#2F7D32", art: "bottle" },
-  other: { bg: "#E7EBE8", ink: "#4B5B52", art: "pouch" },
+/** One plain example of each kind, for the category buttons. */
+const SAMPLE: Record<string, { name?: string; technical?: string; category: string; unit: string }> = {
+  seed: { name: "Soybean", category: "seed", unit: "pkt" },
+  fertilizer: { name: "NPK", category: "fertilizer", unit: "bag" },
+  pesticide: { technical: "Imidacloprid", category: "pesticide", unit: "btl" },
+  bio: { category: "bio", unit: "btl" },
+  other: { category: "other", unit: "pkt" },
 };
 
-/** A plain drawn pack, shown until the shop adds a photo (and while the photo loads). */
-function PackArt({ cat, unit, size }: { cat: string; unit?: string; size: number }) {
-  const look = LOOK[cat] ?? LOOK.other;
-  const art = look.art === "bottle" && ["pkt", "kg", "g", "bag", "box"].includes(unit ?? "") ? "pouch" : look.art;
-  return (
-    <svg aria-hidden width={size} height={Math.round((size * 130) / 120)} viewBox="0 0 120 130" style={{ color: look.ink }}>
-      {art === "bag" && (
-        <>
-          <path d="M24 14h72l4 10-3 6c5 28 6 60 2 88-1 5-4 7-9 7H30c-5 0-8-2-9-7-4-28-3-60 2-88l-3-6z" fill="currentColor" />
-          <path d="M24 14h72l4 10H20z" fill="#000" opacity=".18" />
-          <path d="M28 19h64" stroke="#fff" strokeWidth="2" strokeDasharray="5 4" opacity=".8" />
-          <path d="M22 44h76c1 14 1 32 0 46H22c-1-14-1-32 0-46z" fill="#fff" opacity=".94" />
-          <path d="M60 82V62M60 70c-10 0-13-6-13-12 9 0 13 5 13 12zM60 64c0-8 5-12 13-12 0 8-5 12-13 12z" fill="currentColor" stroke="currentColor" strokeWidth="2.5" strokeLinejoin="round" />
-        </>
-      )}
-      {art === "bottle" && (
-        <>
-          <rect x="46" y="6" width="28" height="18" rx="4" fill="#2B332E" />
-          <path d="M48 24h24v8c0 5 18 9 18 22v62c0 6-4 9-9 9H39c-5 0-9-3-9-9V54c0-13 18-17 18-22z" fill="currentColor" />
-          <path d="M30 62h60v42H30z" fill="#fff" opacity=".95" />
-          <path d="M60 70c8 9 11 13 11 18a11 11 0 0 1-22 0c0-5 3-9 11-18z" fill="currentColor" />
-          <path d="M38 52c2-6 8-8 11-12" stroke="#fff" strokeWidth="4" strokeLinecap="round" fill="none" opacity=".45" />
-        </>
-      )}
-      {art === "pouch" && (
-        <>
-          <path d="M26 10l7 5 7-5 7 5 7-5 6 5 7-5 7 5 7-5 7 5 6-5v110H26z" fill="currentColor" />
-          <path d="M26 24h68" stroke="#fff" strokeWidth="2" opacity=".6" />
-          <circle cx="60" cy="64" r="25" fill="#fff" opacity=".95" />
-          <path d="M60 82c-9-7-12-15-8-25 9 3 13 12 8 25zM61 82c1-9 6-15 14-16 1 9-5 15-14 16z" fill="currentColor" />
-        </>
-      )}
-      {art !== "bottle" && <path d="M38 103h44M46 112h28" stroke="#fff" strokeWidth="4" strokeLinecap="round" opacity=".75" />}
-    </svg>
-  );
-}
-
-function Picture({ x, art, large, className = "" }: { x: Pick<ShopItem, "category" | "unit" | "photo">; art: number; large?: boolean; className?: string }) {
+/** The shop's photo; until there is one (and while it loads), a drawing of the pack. */
+function Picture({ x, art, large, className = "" }: { x: Pick<ShopItem, "category" | "unit" | "photo" | "name" | "technical">; art: number; large?: boolean; className?: string }) {
   const [bad, setBad] = useState("");
-  const cat = catOf(x as ShopItem);
   return (
-    <span className={`relative flex shrink-0 items-center justify-center overflow-hidden ${className}`} style={{ background: (LOOK[cat] ?? LOOK.other).bg }}>
-      <PackArt cat={cat} unit={x.unit} size={art} />
+    <span className={`relative flex shrink-0 items-center justify-center overflow-hidden ${className}`} style={{ background: lookOf(x).tint }}>
+      <PackArt x={x} size={art} />
       {x.photo && bad !== x.photo && (
         // eslint-disable-next-line @next/next/no-img-element
         <img src={photoUrl(x.photo, large ? "l" : "s")} alt="" loading={large ? "eager" : "lazy"} decoding="async" onError={() => setBad(x.photo!)} className="absolute inset-0 h-full w-full bg-white object-contain" />
@@ -316,8 +282,8 @@ export function ShopHome(p: ShopProps & { onAbout: () => void }) {
             <nav aria-label={t("allItems")} className="grid grid-cols-4 gap-2.5">
               {cats.map((c) => (
                 <button key={c} id={`k-cat-${c}`} onClick={() => go({ v: "list", cat: c })} className="flex min-w-0 flex-col items-center gap-1.5 text-[13px] font-semibold">
-                  <span className="flex h-[76px] w-full items-center justify-center rounded-[16px]" style={{ background: LOOK[c].bg }}>
-                    <PackArt cat={c} size={50} />
+                  <span className="flex h-[76px] w-full items-center justify-center rounded-[16px]" style={{ background: lookOf(SAMPLE[c]).tint }}>
+                    <PackArt x={SAMPLE[c]} size={52} />
                   </span>
                   <span className="max-w-full truncate">{catName(t, c)}</span>
                 </button>
@@ -449,6 +415,7 @@ export function ProductPage({ id, pays, ...p }: ShopProps & { id: string; pays: 
   return (
     <div className="-mx-4 -mt-3">
       <Picture key={x.id} x={x} art={210} large className="aspect-[4/3] w-full" />
+      {!x.photo && <p id="k-drawing" className="bg-white px-4 pt-2.5 text-[13px] text-slate-600">{t("drawnPack")}</p>}
       <div className="flex flex-col gap-3.5 border-b border-slate-200 bg-white px-4 pb-5 pt-4">
         <div>
           <div className="text-sm text-slate-600">{[x.company, catName(t, cat)].filter(Boolean).join(" · ")}</div>
@@ -1059,7 +1026,7 @@ export function OrderPage({ id, data, t, go, offline, onSent, notify }: { id: st
           const x = data.stock.find((y) => y.id === i.id);
           return (
             <div key={i.id} className="flex items-center gap-3 border-b border-slate-100 py-2.5 last:border-0">
-              <Picture x={x ?? { category: "other", unit: i.unit, photo: "" }} art={34} className="h-[54px] w-12 rounded-[10px]" />
+              <Picture x={x ?? { name: i.name, category: "other", unit: i.unit, photo: "" }} art={34} className="h-[54px] w-12 rounded-[10px]" />
               <span className="min-w-0 flex-1 text-[15px] font-semibold leading-snug">
                 {i.name}
                 {got === i.qty ? <span className="font-normal text-slate-600"> × {i.qty}</span> : <span className="block text-sm text-orange-800">{t("ordGiven", { n: got, all: i.qty })}</span>}

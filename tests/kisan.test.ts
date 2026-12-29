@@ -78,3 +78,23 @@ test("the day of an order is the day in India", async () => {
   assert.equal(indiaDate("2026-12-29T20:10:00Z"), "2026-12-30");
   assert.equal(indiaDate("2026-12-30T10:00:00+00:00"), "2026-12-30");
 });
+
+test("the drawing shows the right use for every medicine on the ready list", async () => {
+  const { purposeOf, lookOf } = await import("../src/lib/productLook");
+  const { CATALOG } = await import("../src/lib/catalog");
+  const want: Record<string, string> = { insecticide: "insect", fungicide: "fungus", herbicide: "weed", growth: "plant" };
+  let n = 0;
+  for (const c of CATALOG) {
+    if (!(c.kind in want)) continue;
+    n++;
+    assert.equal(purposeOf(c.category, c.technical, c.name), want[c.kind], `${c.name}: ${c.technical}`);
+  }
+  assert.ok(n > 100);
+  // An insecticide mixed with a fungicide, or something unknown: no claim.
+  assert.equal(purposeOf("pesticide", "Thiamethoxam 25% + Mancozeb 50%"), "other");
+  assert.equal(purposeOf("pesticide", ""), "other");
+  assert.deepEqual(lookOf({ name: "10:26:26 50kg", category: "fertilizer", unit: "bag" }).grade, ["10:26:26"]);
+  assert.deepEqual(lookOf({ name: "Ammonium Sulphate 50kg", category: "fertilizer", unit: "bag" }).grade, ["AMMONIUM", "SULPHATE"]);
+  assert.equal(lookOf({ name: "Bt Cotton 475g", category: "seed", unit: "pkt" }).crop, "cotton");
+  assert.equal(lookOf({ name: "Roundup 1L", category: "pesticide", unit: "btl", technical: "Glyphosate 41% SL" }).shape, "can");
+});
