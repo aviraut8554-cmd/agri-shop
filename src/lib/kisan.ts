@@ -102,6 +102,55 @@ export async function loadPortal(token: string, installed: boolean, pin = ""): P
   return { ok: true, data: d };
 }
 
+export interface FarmerCropProfile {
+  id: string;
+  shopId: string;
+  farmerId: string;
+  createdAt: string;
+  updatedAt: string;
+  createdBy?: string;
+  season: string;
+  cropName: string;
+  variety: string;
+  acreage: number;
+  sowingDate: string;
+  irrigation: string;
+  soilType: string;
+  notes: string;
+  status: "active" | "completed";
+}
+export type FarmerCropProfileInput = Omit<FarmerCropProfile, "id" | "shopId" | "farmerId" | "createdAt" | "updatedAt" | "createdBy"> & { id?: string };
+
+export async function farmerCropProfiles(token: string, pin = ""): Promise<FarmerCropProfile[]> {
+  const { data, error } = await supa().rpc("farmer_crop_profiles", { p_token: token, p_pin: pin || null });
+  if (error) throw error;
+  const result = data as { profiles?: FarmerCropProfile[]; error?: string; reason?: string };
+  if (result.error) throw new Error(result.reason ? result.error + "|" + result.reason : result.error);
+  return result.profiles ?? [];
+}
+
+export async function saveFarmerCropProfile(token: string, pin: string, profile: FarmerCropProfileInput): Promise<FarmerCropProfile> {
+  const { data, error } = await supa().rpc("farmer_save_crop_profile", {
+    p_token: token,
+    p_pin: pin || null,
+    p_id: profile.id ?? "",
+    p_season: profile.season,
+    p_crop_name: profile.cropName,
+    p_variety: profile.variety,
+    p_acreage: profile.acreage,
+    p_sowing_date: profile.sowingDate,
+    p_irrigation: profile.irrigation,
+    p_soil_type: profile.soilType,
+    p_notes: profile.notes,
+    p_status: profile.status,
+  });
+  if (error) throw error;
+  const result = data as { profile?: FarmerCropProfile; error?: string; reason?: string };
+  if (result.error) throw new Error(result.reason ? result.error + "|" + result.reason : result.error);
+  if (!result.profile) throw new Error("crop_profile_save_failed");
+  return result.profile;
+}
+
 /** Public key for phone notifications (the private one stays on the server). */
 export const PUSH_PUBLIC_KEY = "BKfirI8LrW-_uQje5AHSQf68SNkQrSM4q78sY80suUWIHUGdARdasurwIYinvmGgI3JtbJ1U9EQTKlJHQLn-_-A";
 
