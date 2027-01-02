@@ -38,7 +38,8 @@ export interface Shop extends SyncFields {
   interestGraceDays?: number; // days after due date before interest starts
   creditStopDays?: number; // no new udhaar (staff) for farmers with a bill this many days late; 0/empty = off
   staffCanPurchase?: 0 | 1; // billing staff may enter purchases (default yes)
-  features?: Partial<Record<Feature, 0 | 1>>;\n  cropProfilePromptEnabled?: boolean; // owner can suppress the annual first-bill prompt without disabling crop records // optional parts of the app (missing = on)
+  features?: Partial<Record<Feature, 0 | 1>>; // optional parts of the app (missing = on)
+  cropProfilePromptEnabled?: boolean; // owner can suppress the annual first-bill prompt without disabling crop records
   kisanApp?: KisanAppSettings; // what farmers see in the Kisan app (Pro Max)
   monthlyExpenses?: MonthlyExpense[]; // rent, salaries, electricity… reminded on Today when due
 }
@@ -93,7 +94,7 @@ export interface Post extends SyncFields {
 
 /** Optional parts of the app the owner can switch off to keep screens simple. */
 export type Feature = "estimates" | "orders" | "schemes" | "interest" | "compliance" | "insights" | "reminders" | "recovery" | "marketing" | "reorder" | "kisanApp";
-export const FEATURES: Feature[] = ["compliance", "estimates", "orders", "schemes", "interest", "insights", "reminders", "recovery", "marketing", "reorder", "kisanApp", "cropTracking"];
+export const FEATURES: Feature[] = ["compliance", "estimates", "orders", "schemes", "interest", "insights", "reminders", "recovery", "marketing", "reorder", "kisanApp"];
 
 export interface CropProfile extends SyncFields {
   farmerId: string;
