@@ -161,6 +161,25 @@ function CropPage() {
     setTarget(""); setSeverity("medium"); setIrrigationSource(""); setDurationMinutes(0);
     setQualityGrade(""); setSellingPrice(0); setFollowUpDate(""); setMsg(editingActivity ? "Activity updated." : "Activity saved.");
   };
+  const editActivity = (row: CropActivity) => {
+    setEditingActivity(row);
+    setKind(row.kind);
+    setActivityDate(row.date);
+    const matchesInventory = (data?.products ?? []).some((p) => p.name === row.productName);
+    setProduct(row.productName ? (matchesInventory ? row.productName : "__custom") : "");
+    setCustomProduct(matchesInventory ? "" : row.productName ?? "");
+    setQty(row.quantity ?? 0); setUnit(row.unit || "kg"); setArea(row.area ?? 0);
+    setCost(row.actualCost ?? 0); setNotes(row.notes ?? ""); setTarget(row.target ?? "");
+    setSeverity(row.severity ?? "medium"); setIrrigationSource(row.irrigationSource ?? "");
+    setDurationMinutes(row.durationMinutes ?? 0); setQualityGrade(row.qualityGrade ?? "");
+    setSellingPrice(row.sellingPrice ?? 0); setFollowUpDate(row.followUpDate ?? "");
+    setMsg("");
+  };
+  const cancelActivityEdit = () => {
+    setEditingActivity(null); setProduct(""); setCustomProduct(""); setQty(0); setArea(0);
+    setCost(0); setNotes(""); setTarget(""); setSeverity("medium"); setIrrigationSource("");
+    setDurationMinutes(0); setQualityGrade(""); setSellingPrice(0); setFollowUpDate("");
+  };
   const removeActivity = async (row: CropActivity) => {
     await db.cropActivities.update(row.id, { deleted: 1, updatedAt: nowIso() });
     await audit(ctx.shopId, ctx.user, "cropActivities", row.id, "delete", row.kind);
@@ -239,8 +258,8 @@ function CropPage() {
         <Field label="Follow-up date (optional)"><Input type="date" value={followUpDate} onChange={e=>setFollowUpDate(e.target.value)}/></Field>
         <Field label={kind==="pest_observation" ? "Symptoms / observation notes" : "Notes"}><Input value={notes} onChange={e=>setNotes(e.target.value)}/></Field>
       </div>
-      <div className="mt-3 flex gap-2"><Button onClick={saveActivity}>Save activity</Button><Button variant="secondary" onClick={()=>setActivityCrop(null)}>Close timeline</Button></div>
-      <div className="mt-4 divide-y divide-slate-100">{cropActivities.map(a=><div key={a.id} className="flex flex-wrap items-center justify-between gap-2 py-3 text-sm"><div><b className="capitalize">{a.kind.replaceAll("_"," ")}</b><div className="text-slate-500">{a.date} · {a.productName || a.notes || "—"} · {a.quantity} {a.unit} · ₹{a.actualCost.toLocaleString("en-IN")}</div>{a.notes && <div className="text-xs text-slate-500">{a.notes}</div>}</div><Button variant="ghost" onClick={()=>removeActivity(a)}>Delete</Button></div>)}</div>
+      <div className="mt-3 flex gap-2"><Button onClick={saveActivity}>{editingActivity ? "Update activity" : "Save activity"}</Button>{editingActivity && <Button variant="secondary" onClick={cancelActivityEdit}>Cancel edit</Button>}<Button variant="secondary" onClick={()=>{setActivityCrop(null);cancelActivityEdit();}}>Close timeline</Button></div>
+      <div className="mt-4 divide-y divide-slate-100">{cropActivities.map(a=><div key={a.id} className="flex flex-wrap items-center justify-between gap-2 py-3 text-sm"><div><b className="capitalize">{a.kind.replaceAll("_"," ")}</b><div className="text-slate-500">{a.date} · {a.productName || a.notes || "—"} · {a.quantity} {a.unit} · ₹{a.actualCost.toLocaleString("en-IN")}</div>{a.notes && <div className="text-xs text-slate-500">{a.notes}</div>}</div><div className="flex gap-2"><Button variant="secondary" onClick={()=>editActivity(a)}>Edit</Button><Button variant="ghost" onClick={()=>removeActivity(a)}>Delete</Button></div></div>)}</div>
       <div className="mt-3 rounded-lg bg-slate-50 p-3 text-sm">
         <div className="font-semibold">Recorded expenditure: ₹{cropActivities.reduce((n,a)=>n+a.actualCost,0).toLocaleString("en-IN")}</div>
         <div className="mt-1 text-slate-600">Per acre: ₹{activityCrop.acreage > 0 ? (cropActivities.reduce((n,a)=>n+a.actualCost,0) / activityCrop.acreage).toLocaleString("en-IN", { maximumFractionDigits: 2 }) : "—"}</div>
