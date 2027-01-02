@@ -12,21 +12,33 @@ import type { CropActivity, CropProfile } from "@/lib/types";
 type ActivityKind = CropActivity["kind"];
 const SEASONS = ["Kharif 2027", "Rabi 2026-27", "Summer 2027", "Zaid 2027", "Annual 2027"];
 const CROPS = ["Soybean", "Cotton", "Tur (Pigeon pea)", "Chana (Chickpea)", "Wheat", "Maize", "Jowar", "Bajra", "Sugarcane", "Onion", "Turmeric", "Groundnut", "Vegetables", "Other"];
-const VARIETIES = ["JS-335", "MAUS-612", "KDS-344", "KDS-726", "KDS-992 (Phule Durva)", "Other"];
+const VARIETIES_BY_CROP: Record<string, string[]> = {
+  Soybean: ["JS-335", "MAUS-612", "KDS-344", "KDS-726", "KDS-992 (Phule Durva)", "Other"],
+  Jowar: ["Maldandi (M-35-1)", "CSV-15", "CSV-20", "CSH-14", "CSH-16", "Phule Vasudha", "Other"],
+  Cotton: ["Bt Cotton", "Non-Bt Cotton", "Other"],
+  "Tur (Pigeon pea)": ["BDN-711", "BSMR-736", "PKV-TARA", "Other"],
+  "Chana (Chickpea)": ["Vijay", "Digvijay", "Phule Vikram", "Other"],
+  Wheat: ["Lok-1", "HD-2967", "GW-496", "Other"],
+  Maize: ["African Tall", "HQPM-1", "Other"],
+  Bajra: ["ICTP-8203", "Other"],
+  Sugarcane: ["Co-86032", "CoM-0265", "Other"],
+  Onion: ["N-53", "Bhima Super", "Bhima Shakti", "Other"],
+  Turmeric: ["Selam", "Rajapuri", "Pratibha", "Other"],
+  Groundnut: ["JL-24", "TAG-24", "Other"],
+  Vegetables: ["Local variety", "Hybrid", "Other"],
+};
 const IRRIGATION = ["Rainfed", "Well", "Borewell", "Canal", "Drip", "Sprinkler", "Other"];
 const SOILS = ["Black soil", "Medium black soil", "Deep black soil", "Red soil", "Sandy soil", "Loamy soil", "Laterite soil", "Other"];
 const UNITS = ["kg", "g", "litre", "ml", "bag", "packet", "bottle", "acre", "hour", "day", "quintal", "ton"];
 function ChoiceField({ value, options, onChange, placeholder }: { value: string; options: string[]; onChange: (v: string) => void; placeholder: string }) {
-  const known = options.includes(value);
-  const custom = value !== "" && !known;
+  const custom = value === "__custom" || (value !== "" && !options.includes(value));
   return <div className="space-y-2">
-    <Select value={known ? value : custom ? "__custom" : ""} onChange={e=>onChange(e.target.value === "__custom" ? "__custom" : e.target.value)}>
+    <Select value={custom ? "__custom" : value} onChange={e=>onChange(e.target.value)}>
       <option value="">Select {placeholder}</option>
       {options.map(option=><option key={option} value={option}>{option}</option>)}
       <option value="__custom">Other / enter manually</option>
     </Select>
-    {custom && <Input value={value === "__custom" ? "" : value} onChange={e=>onChange(e.target.value)} placeholder={"Enter " + placeholder.toLowerCase()} /> }
-    {value === "__custom" && <Input value="" onChange={e=>onChange(e.target.value)} placeholder={"Enter " + placeholder.toLowerCase()} /> }
+    {custom && <Input value={value === "__custom" ? "" : value} onChange={e=>onChange(e.target.value)} placeholder={"Enter " + placeholder.toLowerCase()} />}
   </div>;
 }
 const KINDS: ActivityKind[] = ["fertilizer", "pesticide", "irrigation", "pest_observation", "harvest"];
@@ -115,8 +127,8 @@ function CropPage() {
       <div className="grid gap-3 sm:grid-cols-2 lg:grid-cols-3">
         <Field label="Farmer"><Input value={farmerName(editing.farmerId)} disabled /></Field>
         <Field label="Season"><ChoiceField value={editing.season} options={SEASONS} onChange={v=>setEditing({...editing,season:v})} placeholder="season"/></Field>
-        <Field label="Crop name"><ChoiceField value={editing.cropName} options={CROPS} onChange={v=>setEditing({...editing,cropName:v})} placeholder="crop"/></Field>
-        <Field label="Variety"><ChoiceField value={editing.variety} options={VARIETIES} onChange={v=>setEditing({...editing,variety:v})} placeholder="variety"/></Field>
+        <Field label="Crop name"><ChoiceField value={editing.cropName} options={CROPS.filter(x=>x!=="Other")} onChange={v=>setEditing({...editing,cropName:v,variety:""})} placeholder="crop"/></Field>
+        <Field label="Variety"><ChoiceField value={editing.variety} options={VARIETIES_BY_CROP[editing.cropName] ?? ["Other"]} onChange={v=>setEditing({...editing,variety:v})} placeholder="variety"/></Field>
         <Field label="Area (acres)"><NumInput value={editing.acreage} onChange={v=>setEditing({...editing,acreage:v})}/></Field>
         <Field label="Sowing date"><Input type="date" value={editing.sowingDate} onChange={e=>setEditing({...editing,sowingDate:e.target.value})}/></Field>
         <Field label="Irrigation"><ChoiceField value={editing.irrigation} options={IRRIGATION} onChange={v=>setEditing({...editing,irrigation:v})} placeholder="irrigation"/></Field>
