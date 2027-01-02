@@ -10,6 +10,25 @@ import { audit, db, nowIso, uid, today } from "@/lib/db";
 import type { CropActivity, CropProfile } from "@/lib/types";
 
 type ActivityKind = CropActivity["kind"];
+const SEASONS = ["Kharif 2027", "Rabi 2026-27", "Summer 2027", "Zaid 2027", "Annual 2027"];
+const CROPS = ["Soybean", "Cotton", "Tur (Pigeon pea)", "Chana (Chickpea)", "Wheat", "Maize", "Jowar", "Bajra", "Sugarcane", "Onion", "Turmeric", "Groundnut", "Vegetables", "Other"];
+const VARIETIES = ["JS-335", "MAUS-612", "KDS-344", "KDS-726", "KDS-992 (Phule Durva)", "Other"];
+const IRRIGATION = ["Rainfed", "Well", "Borewell", "Canal", "Drip", "Sprinkler", "Other"];
+const SOILS = ["Black soil", "Medium black soil", "Deep black soil", "Red soil", "Sandy soil", "Loamy soil", "Laterite soil", "Other"];
+const UNITS = ["kg", "g", "litre", "ml", "bag", "packet", "bottle", "acre", "hour", "day", "quintal", "ton"];
+function ChoiceField({ value, options, onChange, placeholder }: { value: string; options: string[]; onChange: (v: string) => void; placeholder: string }) {
+  const known = options.includes(value);
+  const custom = value !== "" && !known;
+  return <div className="space-y-2">
+    <Select value={known ? value : custom ? "__custom" : ""} onChange={e=>onChange(e.target.value === "__custom" ? "__custom" : e.target.value)}>
+      <option value="">Select {placeholder}</option>
+      {options.map(option=><option key={option} value={option}>{option}</option>)}
+      <option value="__custom">Other / enter manually</option>
+    </Select>
+    {custom && <Input value={value === "__custom" ? "" : value} onChange={e=>onChange(e.target.value)} placeholder={"Enter " + placeholder.toLowerCase()} /> }
+    {value === "__custom" && <Input value="" onChange={e=>onChange(e.target.value)} placeholder={"Enter " + placeholder.toLowerCase()} /> }
+  </div>;
+}
 const KINDS: ActivityKind[] = ["fertilizer", "pesticide", "irrigation", "pest_observation", "harvest"];
 const blank = (shopId: string, partyId: string, userId: string): CropProfile => ({
   id: uid(), shopId, createdAt: nowIso(), updatedAt: nowIso(), createdBy: userId,
@@ -93,13 +112,13 @@ function CropPage() {
     {editing && <Card title={editing.id ? "Crop profile details" : "New crop profile"}>
       <div className="grid gap-3 sm:grid-cols-2 lg:grid-cols-3">
         <Field label="Farmer"><Input value={farmerName(editing.farmerId)} disabled /></Field>
-        <Field label="Season"><Input value={editing.season} onChange={e=>setEditing({...editing,season:e.target.value})}/></Field>
-        <Field label="Crop name"><Input value={editing.cropName} onChange={e=>setEditing({...editing,cropName:e.target.value})}/></Field>
-        <Field label="Variety"><Input value={editing.variety} onChange={e=>setEditing({...editing,variety:e.target.value})}/></Field>
+        <Field label="Season"><ChoiceField value={editing.season} options={SEASONS} onChange={v=>setEditing({...editing,season:v})} placeholder="season"/></Field>
+        <Field label="Crop name"><ChoiceField value={editing.cropName} options={CROPS} onChange={v=>setEditing({...editing,cropName:v})} placeholder="crop"/></Field>
+        <Field label="Variety"><ChoiceField value={editing.variety} options={VARIETIES} onChange={v=>setEditing({...editing,variety:v})} placeholder="variety"/></Field>
         <Field label="Area (acres)"><NumInput value={editing.acreage} onChange={v=>setEditing({...editing,acreage:v})}/></Field>
         <Field label="Sowing date"><Input type="date" value={editing.sowingDate} onChange={e=>setEditing({...editing,sowingDate:e.target.value})}/></Field>
-        <Field label="Irrigation"><Input value={editing.irrigation} onChange={e=>setEditing({...editing,irrigation:e.target.value})} placeholder="Rainfed / well / drip"/></Field>
-        <Field label="Soil type"><Input value={editing.soilType} onChange={e=>setEditing({...editing,soilType:e.target.value})}/></Field>
+        <Field label="Irrigation"><ChoiceField value={editing.irrigation} options={IRRIGATION} onChange={v=>setEditing({...editing,irrigation:v})} placeholder="irrigation"/></Field>
+        <Field label="Soil type"><ChoiceField value={editing.soilType} options={SOILS} onChange={v=>setEditing({...editing,soilType:v})} placeholder="soil type"/></Field>
         <Field label="Status"><Select value={editing.status} onChange={e=>setEditing({...editing,status:e.target.value as CropProfile["status"]})}><option value="active">Active</option><option value="completed">Completed</option></Select></Field>
         <Field label="Notes" className="sm:col-span-2 lg:col-span-3"><Textarea value={editing.notes} onChange={e=>setEditing({...editing,notes:e.target.value})}/></Field>
       </div>
@@ -121,9 +140,9 @@ function CropPage() {
       <div className="grid gap-3 sm:grid-cols-3">
         <Field label="Activity type"><Select value={kind} onChange={e=>setKind(e.target.value as ActivityKind)}>{KINDS.map(k=><option key={k} value={k}>{k.replaceAll("_"," ")}</option>)}</Select></Field>
         <Field label="Date"><Input type="date" value={activityDate} onChange={e=>setActivityDate(e.target.value)}/></Field>
-        <Field label="Product / activity"><Input list="crop-products" value={product} onChange={e=>setProduct(e.target.value)} placeholder="Product or observation"/><datalist id="crop-products">{(data?.products??[]).map(p=><option key={p.id} value={p.name}/>)}</datalist></Field>
+        <Field label="Product / activity"><Select value={product} onChange={e=>setProduct(e.target.value)}><option value="">Select product / activity</option>{(data?.products??[]).map(p=><option key={p.id} value={p.name}>{p.name}</option>)}<option value="__custom">Other / enter manually</option></Select>{product==="__custom" && <Input value="" onChange={e=>setProduct(e.target.value)} placeholder="Enter product or activity"/>}</Field>
         <Field label="Quantity"><NumInput value={qty} onChange={setQty}/></Field>
-        <Field label="Unit"><Input value={unit} onChange={e=>setUnit(e.target.value)}/></Field>
+        <Field label="Unit"><Select value={unit} onChange={e=>setUnit(e.target.value)}>{UNITS.map(u=><option key={u} value={u}>{u}</option>)}</Select></Field>
         <Field label="Area covered (acres)"><NumInput value={area} onChange={setArea}/></Field>
         <Field label="Actual expenditure (₹)"><NumInput value={cost} onChange={setCost}/></Field>
         <Field label="Notes"><Input value={notes} onChange={e=>setNotes(e.target.value)}/></Field>
