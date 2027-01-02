@@ -54,7 +54,9 @@ export default function Page() {
 
 function CropPage() {
   const { shop, ctx } = useApp();
-  const [farmerId, setFarmerId] = useState("");
+  const searchParams = useSearchParams();
+  const presetFarmerId = searchParams.get("farmer") ?? "";
+  const [farmerId, setFarmerId] = useState(presetFarmerId);
   const [editing, setEditing] = useState<CropProfile | null>(null);
   const [activityCrop, setActivityCrop] = useState<CropProfile | null>(null);
   const [kind, setKind] = useState<ActivityKind>("fertilizer");
@@ -116,13 +118,15 @@ function CropPage() {
   return <>
     <PageTitle>Farmer Crop Profiles</PageTitle>
     <p className="mb-4 text-sm text-slate-600">Track each farmer’s fields, crop seasons, farm activities and actual input expenditure. This module does not provide pesticide or fertilizer dosage advice.</p>
-    <Card title="Create crop profile">
+    {!presetFarmerId && <Card title="Create crop profile">
       <div className="grid gap-3 sm:grid-cols-3">
         <Field label="Farmer"><Select value={farmerId} onChange={e=>setFarmerId(e.target.value)}><option value="">Select farmer</option>{farmers.map(f=><option key={f.id} value={f.id}>{f.name} · {f.village}</option>)}</Select></Field>
         <div className="flex items-end"><Button onClick={addCrop}>+ Add crop profile</Button></div>
         <div className="flex items-end text-xs text-slate-500">{farmers.length} farmers available</div>
       </div>
-    </Card>
+    </Card>}
+    {presetFarmerId && <div className="mb-3 rounded-xl border border-emerald-200 bg-emerald-50 px-4 py-3 text-sm text-emerald-900">Creating crop profile for <b>{farmerName(presetFarmerId)}</b> from the saved bill.</div>}
+    {presetFarmerId && !editing && <div className="mb-4"><Button onClick={addCrop}>+ Add crop profile for {farmerName(presetFarmerId)}</Button></div>}
     {editing && <Card title={editing.id ? "Crop profile details" : "New crop profile"}>
       <div className="grid gap-3 sm:grid-cols-2 lg:grid-cols-3">
         <Field label="Farmer"><Input value={farmerName(editing.farmerId)} disabled /></Field>
