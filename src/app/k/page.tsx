@@ -12,6 +12,8 @@ import { ledgerFrom, openDocsFrom } from "@/lib/khata";
 import {
   cleanRef,
   farmerAppUrl,
+  farmerCropProfiles,
+  saveFarmerCropProfile,
   farmerPush,
   farmerPushTest,
   loadPortal,
@@ -21,6 +23,8 @@ import {
   youtubeThumb,
   type PinReason,
   type PinShop,
+  type FarmerCropProfile,
+  type FarmerCropProfileInput,
   type PortalData,
   type PortalRequest,
 } from "@/lib/kisan";
@@ -553,6 +557,8 @@ export default function KisanApp() {
                   t={t}
                   go={go}
                   offline={state === "offline"}
+                  token={token}
+                  pin={AUTH.pin}
                 />
               )}
               {tab === "pay" && (
@@ -1587,11 +1593,15 @@ function Account({
   t,
   go,
   offline,
+  token,
+  pin,
 }: {
   data: PortalData;
   t: T;
   go: (t: Tab) => void;
   offline: boolean;
+  token: string;
+  pin: string;
 }) {
   const k = useKhata(data);
   const [seg, setSeg] = useState<"bills" | "pay">("bills");
@@ -1710,6 +1720,7 @@ function Account({
         )}
       </Card>
 
+      <FarmerCropProfiles token={token} pin={pin} offline={offline} />
       <Segs
         value={seg}
         onChange={setSeg}
