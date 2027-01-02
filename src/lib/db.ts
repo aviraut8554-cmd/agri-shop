@@ -54,7 +54,8 @@ export class AgriDB extends Dexie {
   schemes!: Table<Scheme, string>;
   posChecks!: Table<PosCheck, string>;
   posts!: Table<Post, string>;
-  cropProfiles!: Table<CropProfile, string>;\n  cropActivities!: Table<CropActivity, string>;
+  cropProfiles!: Table<CropProfile, string>;
+  cropActivities!: Table<CropActivity, string>;
   /** Local only: things a browser can remember but not sync, such as the backup folder. */
   handles!: Table<{ key: string; value: unknown }, string>;
 
