@@ -31,14 +31,15 @@ const IRRIGATION = ["Rainfed", "Well", "Borewell", "Canal", "Drip", "Sprinkler",
 const SOILS = ["Black soil", "Medium black soil", "Deep black soil", "Red soil", "Sandy soil", "Loamy soil", "Laterite soil", "Other"];
 const UNITS = ["kg", "g", "litre", "ml", "bag", "packet", "bottle", "acre", "hour", "day", "quintal", "ton"];
 function ChoiceField({ value, options, onChange, placeholder }: { value: string; options: string[]; onChange: (v: string) => void; placeholder: string }) {
-  const custom = value === "__custom" || (value !== "" && !options.includes(value));
+  const choices = options.filter((option) => option !== "Other");
+  const custom = value === "__custom" || (value !== "" && !choices.includes(value));
   return <div className="space-y-2">
-    <Select value={custom ? "__custom" : value} onChange={e=>onChange(e.target.value)}>
+    <Select value={custom ? "__custom" : value} onChange={(e) => onChange(e.target.value === "Other" ? "__custom" : e.target.value)}>
       <option value="">Select {placeholder}</option>
-      {options.map(option=><option key={option} value={option}>{option}</option>)}
+      {choices.map((option) => <option key={option} value={option}>{option}</option>)}
       <option value="__custom">Other / enter manually</option>
     </Select>
-    {custom && <Input value={value === "__custom" ? "" : value} onChange={e=>onChange(e.target.value)} placeholder={"Enter " + placeholder.toLowerCase()} />}
+    {custom && <Input value={value === "__custom" ? "" : value} onChange={(e) => onChange(e.target.value)} placeholder={"Enter " + placeholder.toLowerCase()} />}
   </div>;
 }
 const KINDS: ActivityKind[] = ["fertilizer", "pesticide", "irrigation", "pest_observation", "harvest"];
@@ -63,6 +64,7 @@ function CropPage() {
   const [kind, setKind] = useState<ActivityKind>("fertilizer");
   const [activityDate, setActivityDate] = useState(today());
   const [product, setProduct] = useState("");
+  const [customProduct, setCustomProduct] = useState("");
   const [qty, setQty] = useState(0);
   const [unit, setUnit] = useState("kg");
   const [area, setArea] = useState(0);
@@ -122,15 +124,16 @@ function CropPage() {
   };
   const saveActivity = async () => {
     if (!activityCrop) return;
-    if ((kind==="fertilizer"||kind==="pesticide") && !product.trim()) return setMsg("Enter product or input name.");
+    const productName = product === "__custom" ? customProduct.trim() : product.trim();
+    if ((kind==="fertilizer"||kind==="pesticide") && !productName) return setMsg("Enter product or input name.");
     const row: CropActivity = {
       id: uid(), shopId: shop.id, createdAt: nowIso(), updatedAt: nowIso(), createdBy: ctx.user,
       cropId: activityCrop.id, farmerId: activityCrop.farmerId, kind, date: activityDate,
-      productName: product, quantity: qty, unit, area, actualCost: cost, notes,
+      productName, quantity: qty, unit, area, actualCost: cost, notes,
     };
     await db.cropActivities.put(row);
     await audit(ctx.shopId, ctx.user, "cropActivities", row.id, "create", kind);
-    setProduct(""); setQty(0); setArea(0); setCost(0); setNotes(""); setMsg("Activity saved.");
+    setProduct(""); setCustomProduct(""); setQty(0); setArea(0); setCost(0); setNotes(""); setMsg("Activity saved.");
   };
   const removeActivity = async (row: CropActivity) => {
     await db.cropActivities.update(row.id, { deleted: 1, updatedAt: nowIso() });
@@ -196,7 +199,7 @@ function CropPage() {
       <div className="grid gap-3 sm:grid-cols-3">
         <Field label="Activity type"><Select value={kind} onChange={e=>setKind(e.target.value as ActivityKind)}>{KINDS.map(k=><option key={k} value={k}>{k.replaceAll("_"," ")}</option>)}</Select></Field>
         <Field label="Date"><Input type="date" value={activityDate} onChange={e=>setActivityDate(e.target.value)}/></Field>
-        <Field label="Product / activity"><Select value={product} onChange={e=>setProduct(e.target.value)}><option value="">Select product / activity</option>{(data?.products??[]).map(p=><option key={p.id} value={p.name}>{p.name}</option>)}<option value="__custom">Other / enter manually</option></Select>{product==="__custom" && <Input value="" onChange={e=>setProduct(e.target.value)} placeholder="Enter product or activity"/>}</Field>
+        <Field label="Product / activity"><Select value={product} onChange={e=>{setProduct(e.target.value);setCustomProduct("");}}><option value="">Select product / activity</option>{(data?.products??[]).map(p=><option key={p.id} value={p.name}>{p.name}</option>)}<option value="__custom">Other / enter manually</option></Select>{product==="__custom" && <Input value={customProduct} onChange={e=>setCustomProduct(e.target.value)} placeholder="Enter product or activity"/>}</Field>
         <Field label="Quantity"><NumInput value={qty} onChange={setQty}/></Field>
         <Field label="Unit"><Select value={unit} onChange={e=>setUnit(e.target.value)}>{UNITS.map(u=><option key={u} value={u}>{u}</option>)}</Select></Field>
         <Field label="Area covered (acres)"><NumInput value={area} onChange={setArea}/></Field>
