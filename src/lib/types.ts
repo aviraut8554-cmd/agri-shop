@@ -121,6 +121,12 @@ export interface CropActivity extends SyncFields {
   notes: string;
   followUpDate?: string;
   saleItemId?: string;
+  target?: string; // pest or disease observed
+  severity?: "low" | "medium" | "high" | "severe";
+  irrigationSource?: string;
+  durationMinutes?: number;
+  qualityGrade?: string;
+  sellingPrice?: number; // amount per recorded harvest unit
 }
 
 export interface User extends SyncFields {
