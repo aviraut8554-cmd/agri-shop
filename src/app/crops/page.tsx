@@ -64,6 +64,8 @@ function CropPage() {
   const [editing, setEditing] = useState<CropProfile | null>(null);
   const [activityCrop, setActivityCrop] = useState<CropProfile | null>(null);
   const [editingActivity, setEditingActivity] = useState<CropActivity | null>(null);
+  const activitySaveLock = useRef(false);
+  const [activitySaving, setActivitySaving] = useState(false);
   const [kind, setKind] = useState<ActivityKind>("fertilizer");
   const [activityDate, setActivityDate] = useState(today());
   const [product, setProduct] = useState("");
@@ -170,26 +172,36 @@ function CropPage() {
       if (!sale || !Number.isInteger(itemIndex) || !sale.items[itemIndex]) return setMsg("The selected bill item could not be found for this farmer.");
       linkedSale = { id: sale.id, itemIndex };
     }
-    const now = nowIso();
-    const row: CropActivity = {
-      ...(editingActivity ?? { id: uid(), shopId: shop.id, createdAt: now, createdBy: ctx.user }),
-      shopId: shop.id, updatedAt: now, cropId: activityCrop.id, farmerId: activityCrop.farmerId,
-      kind, date: activityDate,
-      productName: kind === "fertilizer" || kind === "pesticide" ? productName : "",
-      quantity: qty, unit, area, actualCost: cost, notes,
-      ...(linkedSale ? { sourceSaleId: linkedSale.id, sourceSaleItemIndex: linkedSale.itemIndex } : {}),
-      target: target.trim(), severity: kind === "pest_observation" ? severity : undefined,
-      irrigationSource: kind === "irrigation" ? irrigationSource : "",
-      durationMinutes: kind === "irrigation" ? durationMinutes : 0,
-      qualityGrade: kind === "harvest" ? qualityGrade : "",
-      sellingPrice: kind === "harvest" ? sellingPrice : 0,
-      followUpDate,
-    };
-    await db.cropActivities.put(row);
-    await audit(ctx.shopId, ctx.user, "cropActivities", row.id, editingActivity ? "update" : "create", kind);
-    setEditingActivity(null); setProduct(""); setCustomProduct(""); setSourceSaleRef(""); setQty(0); setArea(0); setCost(0); setNotes("");
-    setTarget(""); setSeverity("medium"); setIrrigationSource(""); setDurationMinutes(0);
-    setQualityGrade(""); setSellingPrice(0); setFollowUpDate(""); setMsg(editingActivity ? "Activity updated." : "Activity saved.");
+    if (activitySaveLock.current) return;
+    activitySaveLock.current = true;
+    setActivitySaving(true);
+    try {
+      const now = nowIso();
+      const row: CropActivity = {
+        ...(editingActivity ?? { id: uid(), shopId: shop.id, createdAt: now, createdBy: ctx.user }),
+        shopId: shop.id, updatedAt: now, cropId: activityCrop.id, farmerId: activityCrop.farmerId,
+        kind, date: activityDate,
+        productName: kind === "fertilizer" || kind === "pesticide" ? productName : "",
+        quantity: qty, unit, area, actualCost: cost, notes,
+        ...(linkedSale ? { sourceSaleId: linkedSale.id, sourceSaleItemIndex: linkedSale.itemIndex } : {}),
+        target: target.trim(), severity: kind === "pest_observation" ? severity : undefined,
+        irrigationSource: kind === "irrigation" ? irrigationSource : "",
+        durationMinutes: kind === "irrigation" ? durationMinutes : 0,
+        qualityGrade: kind === "harvest" ? qualityGrade : "",
+        sellingPrice: kind === "harvest" ? sellingPrice : 0,
+        followUpDate,
+      };
+      await db.cropActivities.put(row);
+      await audit(ctx.shopId, ctx.user, "cropActivities", row.id, editingActivity ? "update" : "create", kind);
+      setEditingActivity(null); setProduct(""); setCustomProduct(""); setSourceSaleRef(""); setQty(0); setArea(0); setCost(0); setNotes("");
+      setTarget(""); setSeverity("medium"); setIrrigationSource(""); setDurationMinutes(0);
+      setQualityGrade(""); setSellingPrice(0); setFollowUpDate(""); setMsg(editingActivity ? "Activity updated." : "Activity saved.");
+    } catch (error) {
+      setMsg("Could not save activity: " + (error instanceof Error ? error.message : String(error)));
+    } finally {
+      activitySaveLock.current = false;
+      setActivitySaving(false);
+    }
   };
   const editActivity = (row: CropActivity) => {
     setEditingActivity(row);
@@ -312,8 +324,8 @@ function CropPage() {
         <Field label="Follow-up date (optional)"><Input type="date" value={followUpDate} onChange={e=>setFollowUpDate(e.target.value)}/></Field>
         <Field label={kind==="pest_observation" ? "Symptoms / observation notes" : "Notes"}><Input value={notes} onChange={e=>setNotes(e.target.value)}/></Field>
       </div>
-      <div className="mt-3 flex gap-2"><Button onClick={saveActivity}>{editingActivity ? "Update activity" : "Save activity"}</Button>{editingActivity && <Button variant="secondary" onClick={cancelActivityEdit}>Cancel edit</Button>}<Button variant="secondary" onClick={()=>{setActivityCrop(null);cancelActivityEdit();}}>Close timeline</Button></div>
-      <div className="mt-4 divide-y divide-slate-100">{cropActivities.map(a=><div key={a.id} className="flex flex-wrap items-center justify-between gap-2 py-3 text-sm"><div><b className="capitalize">{a.kind.replaceAll("_"," ")}</b><div className="text-slate-500">{a.date} · {a.productName || a.target || a.notes || "—"} · {a.quantity} {a.unit} · Cost ₹{a.actualCost.toLocaleString("en-IN")}</div>{a.kind==="pest_observation" && <div className="text-xs text-slate-600">Severity: {a.severity || "not recorded"}</div>}{a.kind==="irrigation" && <div className="text-xs text-slate-600">Source: {a.irrigationSource || "not recorded"} · Duration: {a.durationMinutes || 0} minutes</div>}{a.kind==="harvest" && <div className="text-xs text-slate-600">Grade: {a.qualityGrade || "not recorded"} · Selling price: ₹{(a.sellingPrice || 0).toLocaleString("en-IN")} / {a.unit} · Gross sale value: ₹{((a.quantity || 0) * (a.sellingPrice || 0)).toLocaleString("en-IN")}</div>}{a.followUpDate && <div className="text-xs font-semibold text-amber-700">Follow up: {a.followUpDate}</div>}{linkedBillLine(a) && <div className="text-xs text-slate-600">Bill reference: {linkedBillLine(a)}</div>}{a.notes && <div className="text-xs text-slate-500">{a.notes}</div>}</div><div className="flex gap-2"><Button variant="secondary" onClick={()=>editActivity(a)}>Edit</Button><Button variant="ghost" onClick={()=>removeActivity(a)}>Delete</Button></div></div>)}</div>
+      <div className="mt-3 flex gap-2"><Button onClick={saveActivity} disabled={activitySaving}>{activitySaving ? "Saving…" : editingActivity ? "Update activity" : "Save activity"}</Button>{editingActivity && <Button variant="secondary" onClick={cancelActivityEdit}>Cancel edit</Button>}<Button variant="secondary" onClick={()=>{setActivityCrop(null);cancelActivityEdit();}}>Close timeline</Button></div>
+      <div className="mt-4 divide-y divide-slate-100">{cropActivities.map(a=><div key={a.id} className="flex flex-wrap items-center justify-between gap-2 py-3 text-sm"><div><b className="capitalize">{a.kind.replaceAll("_"," ")}</b><div className="text-slate-500">{a.date} · {a.productName || a.target || a.notes || "—"} · {a.quantity} {a.unit} · Cost ₹{a.actualCost.toLocaleString("en-IN")}</div>{a.kind==="pest_observation" && <div className="text-xs text-slate-600">Severity: {a.severity || "not recorded"}</div>}{a.kind==="irrigation" && <div className="text-xs text-slate-600">Source: {a.irrigationSource || "not recorded"} · Duration: {a.durationMinutes || 0} minutes</div>}{a.kind==="harvest" && <div className="text-xs text-slate-600">Yield/acre: {a.area > 0 ? (a.quantity / a.area).toLocaleString("en-IN", { maximumFractionDigits: 2 }) + " " + a.unit : "area not recorded"} · Grade: {a.qualityGrade || "not recorded"} · Selling price: ₹{(a.sellingPrice || 0).toLocaleString("en-IN")} / {a.unit} · Gross sale value: ₹{((a.quantity || 0) * (a.sellingPrice || 0)).toLocaleString("en-IN")}</div>}{a.followUpDate && <div className="text-xs font-semibold text-amber-700">Follow up: {a.followUpDate}</div>}{linkedBillLine(a) && <div className="text-xs text-slate-600">Bill reference: {linkedBillLine(a)}</div>}{a.notes && <div className="text-xs text-slate-500">{a.notes}</div>}</div><div className="flex gap-2"><Button variant="secondary" onClick={()=>editActivity(a)}>Edit</Button><Button variant="ghost" onClick={()=>removeActivity(a)}>Delete</Button></div></div>)}</div>
       <div className="mt-3 rounded-lg bg-slate-50 p-3 text-sm">
         <div className="font-semibold">Recorded expenditure: ₹{cropActivities.reduce((n,a)=>n+a.actualCost,0).toLocaleString("en-IN")}</div>
         <div className="mt-1 text-slate-600">Per acre: ₹{activityCrop.acreage > 0 ? (cropActivities.reduce((n,a)=>n+a.actualCost,0) / activityCrop.acreage).toLocaleString("en-IN", { maximumFractionDigits: 2 }) : "—"}</div>
