@@ -50,7 +50,6 @@ function CropPage() {
     };
   }, [shop.id]);
   const farmers = data?.farmers ?? [];
-  const selectedFarmer = farmers.find(x=>x.id===farmerId);
   const farmerName = (id:string) => farmers.find(x=>x.id===id)?.name ?? "Unknown farmer";
   const cropActivities = useMemo(()=>activityCrop ? (data?.activities??[]).filter(x=>x.cropId===activityCrop.id) : [],[data?.activities,activityCrop]);
   const saveCrop = async () => {
