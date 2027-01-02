@@ -121,6 +121,8 @@ export interface CropActivity extends SyncFields {
   notes: string;
   followUpDate?: string;
   saleItemId?: string;
+  sourceSaleId?: string;
+  sourceSaleItemIndex?: number;
   target?: string; // pest or disease observed
   severity?: "low" | "medium" | "high" | "severe";
   irrigationSource?: string;
