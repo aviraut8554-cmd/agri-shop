@@ -21,7 +21,7 @@ export default function Page() {
 }
 
 function CropPage() {
-  const { shop, ctx, t, can } = useApp();
+  const { shop, ctx } = useApp();
   const [farmerId, setFarmerId] = useState("");
   const [editing, setEditing] = useState<CropProfile | null>(null);
   const [activityCrop, setActivityCrop] = useState<CropProfile | null>(null);
@@ -42,10 +42,10 @@ function CropPage() {
       db.cropActivities.where("shopId").equals(shop.id).toArray(),
     ]);
     return {
-      crops: crops.filter(x => !x.deleted).sort((a,b)=>b.updatedAt.localeCompare(a.updatedAt)),
-      farmers: parties.filter(x=>x.type==="farmer"&&!x.deleted).sort((a,b)=>a.name.localeCompare(b.name)),
-      products: products.filter(x=>x.active&&!x.deleted).sort((a,b)=>a.name.localeCompare(b.name)),
-      activities: activities.filter(x=>!x.deleted).sort((a,b)=>b.date.localeCompare(a.date)),
+      crops: crops.filter(x => x.shopId===shop.id && !x.deleted).sort((a,b)=>b.updatedAt.localeCompare(a.updatedAt)),
+      farmers: parties.filter(x=>x.shopId===shop.id && x.type==="farmer"&&!x.deleted).sort((a,b)=>a.name.localeCompare(b.name)),
+      products: products.filter(x=>x.shopId===shop.id && x.active&&!x.deleted).sort((a,b)=>a.name.localeCompare(b.name)),
+      activities: activities.filter(x=>x.shopId===shop.id && !x.deleted).sort((a,b)=>b.date.localeCompare(a.date)),
     };
   }, [shop.id]);
   const farmers = data?.farmers ?? [];
@@ -112,7 +112,7 @@ function CropPage() {
         <p className="text-sm text-slate-600">{farmerName(c.farmerId)} · {c.variety || "Variety not specified"}</p>
         <p className="mt-1 text-xs text-slate-500">Sown: {c.sowingDate} · {c.irrigation || "Irrigation not specified"} · {c.soilType || "Soil not specified"}</p>
         {c.notes && <p className="mt-2 text-sm">{c.notes}</p>}
-        <div className="mt-3 flex gap-2"><Button size="sm" onClick={()=>setActivityCrop(c)}>Activity timeline</Button><Button size="sm" variant="secondary" onClick={()=>setEditing(c)}>Edit</Button></div>
+        <div className="mt-3 flex gap-2"><Button onClick={()=>setActivityCrop(c)}>Activity timeline</Button><Button variant="secondary" onClick={()=>setEditing(c)}>Edit</Button></div>
       </Card>)}
     </div>
     {data && data.crops.length===0 && <Empty>No crop profiles yet. Select a farmer above to create the first profile.</Empty>}
@@ -129,7 +129,7 @@ function CropPage() {
         <Field label="Notes"><Input value={notes} onChange={e=>setNotes(e.target.value)}/></Field>
       </div>
       <div className="mt-3 flex gap-2"><Button onClick={saveActivity}>Save activity</Button><Button variant="secondary" onClick={()=>setActivityCrop(null)}>Close timeline</Button></div>
-      <div className="mt-4 divide-y divide-slate-100">{cropActivities.map(a=><div key={a.id} className="flex flex-wrap items-center justify-between gap-2 py-3 text-sm"><div><b className="capitalize">{a.kind.replaceAll("_"," ")}</b><div className="text-slate-500">{a.date} · {a.productName || a.notes || "—"} · {a.quantity} {a.unit} · ₹{a.actualCost.toLocaleString("en-IN")}</div>{a.notes && <div className="text-xs text-slate-500">{a.notes}</div>}</div><Button size="sm" variant="ghost" onClick={()=>removeActivity(a)}>Delete</Button></div>)}</div>
+      <div className="mt-4 divide-y divide-slate-100">{cropActivities.map(a=><div key={a.id} className="flex flex-wrap items-center justify-between gap-2 py-3 text-sm"><div><b className="capitalize">{a.kind.replaceAll("_"," ")}</b><div className="text-slate-500">{a.date} · {a.productName || a.notes || "—"} · {a.quantity} {a.unit} · ₹{a.actualCost.toLocaleString("en-IN")}</div>{a.notes && <div className="text-xs text-slate-500">{a.notes}</div>}</div><Button variant="ghost" onClick={()=>removeActivity(a)}>Delete</Button></div>)}</div>
       <p className="mt-3 text-sm font-semibold">Recorded expenditure: ₹{cropActivities.reduce((n,a)=>n+a.actualCost,0).toLocaleString("en-IN")}</p>
     </Card>}
   </>;
