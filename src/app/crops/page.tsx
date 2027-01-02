@@ -168,9 +168,9 @@ function CropPage() {
     if (!activityDate || !Number.isFinite(qty) || qty < 0 || !Number.isFinite(area) || area < 0 || area > activityCrop.acreage || !Number.isFinite(cost) || cost < 0) {
       return setMsg("Check the activity date, quantity, area and expenditure.");
     }
-    if ((kind === "fertilizer" || kind === "pesticide") && !productName) return setMsg("Select an inventory item or enter the product name.");
+    if ((kind === "fertilizer" || kind === "pesticide") && (!productName || qty <= 0 || area <= 0)) return setMsg("Select a product and enter quantity and treated area.");
     if (kind === "pest_observation" && !target.trim()) return setMsg("Enter the pest or disease observed.");
-    if (kind === "harvest" && (qty <= 0 || !Number.isFinite(sellingPrice) || sellingPrice < 0)) return setMsg("Enter the harvest quantity and a valid selling price.");
+    if (kind === "harvest" && (qty <= 0 || area <= 0 || !Number.isFinite(sellingPrice) || sellingPrice < 0)) return setMsg("Enter total yield, harvested area and a valid selling price.");
     let linkedSale: { id: string; itemIndex: number } | null = null;
     if (sourceSaleRef) {
       const [saleId, itemIndexText] = sourceSaleRef.split(":");
