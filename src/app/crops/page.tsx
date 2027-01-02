@@ -59,6 +59,7 @@ function CropPage() {
   const { shop, ctx } = useApp();
   const searchParams = useSearchParams();
   const presetFarmerId = searchParams.get("farmer") ?? "";
+  const presetViewOnly = searchParams.get("view") === "1";
   const [farmerId, setFarmerId] = useState(presetFarmerId);
   const autoOpenedFor = useRef("");
   const [editing, setEditing] = useState<CropProfile | null>(null);
@@ -103,7 +104,7 @@ function CropPage() {
   const farmers = data?.farmers ?? [];
   const presetFarmer = farmers.find((f) => f.id === presetFarmerId);
   useEffect(() => {
-    if (!presetFarmerId || !data || autoOpenedFor.current === presetFarmerId) return;
+    if (!presetFarmerId || presetViewOnly || !data || autoOpenedFor.current === presetFarmerId) return;
     const farmer = data.farmers.find((f) => f.id === presetFarmerId);
     if (!farmer) {
       setMsg("The farmer selected on the bill is still syncing to this device. Please sync and try again.");
@@ -112,7 +113,7 @@ function CropPage() {
     autoOpenedFor.current = presetFarmerId;
     setFarmerId(farmer.id);
     setEditing(blank(shop.id, farmer.id, ctx.user));
-  }, [presetFarmerId, data, shop.id, ctx.user]);
+  }, [presetFarmerId, presetViewOnly, data, shop.id, ctx.user]);
   const farmerName = (id:string) => farmers.find(x=>x.id===id)?.name ?? "Unknown farmer";
   const cropActivities = useMemo(()=>activityCrop ? (data?.activities??[]).filter(x=>x.cropId===activityCrop.id) : [],[data?.activities,activityCrop]);
   const reports = useMemo(() => {
@@ -243,8 +244,9 @@ function CropPage() {
         <div className="flex items-end text-xs text-slate-500">{farmers.length} farmers available</div>
       </div>
     </Card>}
-    {presetFarmerId && <div className="mb-3 rounded-xl border border-emerald-200 bg-emerald-50 px-4 py-3 text-sm text-emerald-900">Creating crop profile for <b>{farmerName(presetFarmerId)}</b> from the saved bill.</div>}
-    {presetFarmerId && !editing && <div className="mb-4"><Button onClick={addCrop}>+ Add crop profile for {farmerName(presetFarmerId)}</Button></div>}
+    {presetFarmerId && <div className="mb-3 rounded-xl border border-emerald-200 bg-emerald-50 px-4 py-3 text-sm text-emerald-900">{presetViewOnly ? "Existing crop profiles for " : "Creating crop profile for "}<b>{farmerName(presetFarmerId)}</b>{presetViewOnly ? "." : " from the saved bill."}</div>}
+    {presetFarmerId && presetViewOnly && !editing && <div className="mb-4"><Button onClick={addCrop}>+ Add another crop for {farmerName(presetFarmerId)}</Button></div>}
+    {presetFarmerId && !presetViewOnly && !editing && <div className="mb-4"><Button onClick={addCrop}>+ Add crop profile for {farmerName(presetFarmerId)}</Button></div>}
     {editing && <Card title={editing.id ? "Crop profile details" : "New crop profile"}>
       <div className="grid gap-3 sm:grid-cols-2 lg:grid-cols-3">
         <Field label="Farmer"><Input value={farmerName(editing.farmerId)} disabled /></Field>
@@ -278,7 +280,7 @@ function CropPage() {
     </Card>}
     {msg && <p className="my-3 text-sm text-emerald-700">{msg}</p>}
     <div className="grid gap-3 lg:grid-cols-2">
-      {(data?.crops??[]).map(c=><Card key={c.id} title={c.cropName}>
+      {(data?.crops??[]).filter(c=>!presetFarmerId || c.farmerId===presetFarmerId).map(c=><Card key={c.id} title={c.cropName}>
         <div className="mb-2 flex flex-wrap gap-2"><Badge>{c.season}</Badge><Badge>{c.acreage} acres</Badge><Badge>{c.status}</Badge></div>
         <p className="text-sm text-slate-600">{farmerName(c.farmerId)} · {c.variety || "Variety not specified"}</p>
         <p className="mt-1 text-xs text-slate-500">Sown: {c.sowingDate} · {c.irrigation || "Irrigation not specified"} · {c.soilType || "Soil not specified"}</p>
@@ -303,7 +305,7 @@ function CropPage() {
         <div className="mt-3 flex gap-2"><Button onClick={()=>setActivityCrop(c)}>Activity timeline</Button><Button variant="secondary" onClick={()=>setEditing(c)}>Edit</Button></div>
       </Card>)}
     </div>
-    {data && data.crops.length===0 && <Empty>No crop profiles yet. Select a farmer above to create the first profile.</Empty>}
+    {data && data.crops.filter(c=>!presetFarmerId || c.farmerId===presetFarmerId).length===0 && <Empty>{presetViewOnly ? "No crop profiles exist for this farmer yet." : "No crop profiles yet. Select a farmer above to create the first profile."}</Empty>}
     {activityCrop && <Card title={`Activity timeline · ${activityCrop.cropName}`}>
       <p className="mb-3 text-sm text-slate-600">{farmerName(activityCrop.farmerId)} · {activityCrop.acreage} acres · {activityCrop.season}</p>
       <div className="grid gap-3 sm:grid-cols-3">
