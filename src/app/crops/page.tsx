@@ -55,17 +55,19 @@ function CropPage() {
   const [notes, setNotes] = useState("");
   const [msg, setMsg] = useState("");
   const data = useLiveQuery(async () => {
-    const [crops, parties, products, activities] = await Promise.all([
+    const [crops, parties, products, activities, sales] = await Promise.all([
       db.cropProfiles.toArray(),
       db.parties.toArray(),
       db.products.toArray(),
       db.cropActivities.toArray(),
+      db.sales.toArray(),
     ]);
     return {
       crops: crops.filter(x => x.shopId===shop.id && !x.deleted).sort((a,b)=>b.updatedAt.localeCompare(a.updatedAt)),
       farmers: parties.filter(x=>x.shopId===shop.id && x.type==="farmer"&&!x.deleted).sort((a,b)=>a.name.localeCompare(b.name)),
       products: products.filter(x=>x.shopId===shop.id && x.active&&!x.deleted).sort((a,b)=>a.name.localeCompare(b.name)),
       activities: activities.filter(x=>x.shopId===shop.id && !x.deleted).sort((a,b)=>b.date.localeCompare(a.date)),
+      sales: sales.filter(x=>x.shopId===shop.id && !x.deleted && x.status==="active").sort((a,b)=>b.date.localeCompare(a.date)),
     };
   }, [shop.id]);
   const farmers = data?.farmers ?? [];
@@ -131,6 +133,23 @@ function CropPage() {
         <p className="text-sm text-slate-600">{farmerName(c.farmerId)} · {c.variety || "Variety not specified"}</p>
         <p className="mt-1 text-xs text-slate-500">Sown: {c.sowingDate} · {c.irrigation || "Irrigation not specified"} · {c.soilType || "Soil not specified"}</p>
         {c.notes && <p className="mt-2 text-sm">{c.notes}</p>}
+        {(() => {
+          const lastBill = (data?.sales ?? []).find(s => s.partyId === c.farmerId);
+          return <div className="mt-3 rounded-lg border border-slate-200 bg-slate-50 p-3">
+            <p className="text-xs font-semibold uppercase tracking-wide text-slate-500">Last bill</p>
+            {lastBill ? <>
+              <div className="mt-1 flex flex-wrap items-center justify-between gap-2 text-sm">
+                <span className="font-semibold">Bill #{lastBill.billNo}</span>
+                <span>{lastBill.date}</span>
+              </div>
+              <div className="mt-1 flex flex-wrap gap-x-4 gap-y-1 text-sm">
+                <span>Total: <b>₹{lastBill.total.toLocaleString("en-IN")}</b></span>
+                <span>Paid: ₹{(lastBill.paidCash + lastBill.paidUpi).toLocaleString("en-IN")}</span>
+                <span>Credit: ₹{lastBill.credit.toLocaleString("en-IN")}</span>
+              </div>
+            </> : <p className="mt-1 text-sm text-slate-500">No bill found for this farmer.</p>}
+          </div>;
+        })()}
         <div className="mt-3 flex gap-2"><Button onClick={()=>setActivityCrop(c)}>Activity timeline</Button><Button variant="secondary" onClick={()=>setEditing(c)}>Edit</Button></div>
       </Card>)}
     </div>
