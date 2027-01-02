@@ -638,6 +638,15 @@ function FeaturesCard() {
   return (
     <Card title={t("featuresTitle")}>
       <p className="mb-3 text-sm text-slate-600">{t("featuresHint")}</p>
+      <div className="mb-3 rounded-xl border border-slate-200 p-3">
+        <label className="flex items-start gap-3 text-sm">
+          <input type="checkbox" className="mt-0.5 h-5 w-5 shrink-0" checked={shop.cropProfilePromptEnabled !== false} onChange={async (e) => {
+            await db.shops.update(shop.id, { cropProfilePromptEnabled: e.target.checked, updatedAt: nowIso() });
+            await audit(ctx.shopId, ctx.user, "shops", shop.id, "update", `crop profile prompt ${e.target.checked ? "on" : "off"}`);
+          }} />
+          <span><span className="font-semibold">Automatic crop profile prompt</span><span className="block text-xs text-slate-500">Ask once after a farmer’s first bill of each calendar year. Turning this off does not remove crop profiles or stop manual entry.</span></span>
+        </label>
+      </div>
       <div className="flex flex-col gap-3">
         {FEATURES.map((f) => (
           <label key={f} className={`flex items-start gap-3 text-sm ${planIncludes(member.plan, f) ? "" : "opacity-60"}`}>
