@@ -41,7 +41,7 @@ export const SECTIONS: Section[] = [
     icon: "👨‍🌾",
     items: [
       { href: "/farmers/", key: "farmers" },
-      { href: "/crops/", key: "cropTracking", feature: "cropTracking" },
+      { href: "/crops/", key: "cropTracking" },
       { href: "/dues/", key: "dues" },
       { href: "/recovery/", key: "recovery", feature: "reminders", notStaff: true },
       { href: "/offers/", key: "offers", feature: "marketing", notStaff: true },
