@@ -500,7 +500,7 @@ function BillingPage() {
         // Offer crop setup after the first saved bill of the calendar year; never block billing.
         const pc = typeof window !== "undefined" && window.innerWidth >= 1024;
         const nextUrl = `/sales/?id=${sale.id}&done=1${pc ? "&print=1" : ""}`;
-        if (party?.type === "farmer" && shop.features?.cropTracking !== 0) {
+        if (party?.type === "farmer" && shop.cropProfilePromptEnabled !== false) {
           const year = date.slice(0, 4);
           const [bills, profiles] = await Promise.all([
             db.sales.where("partyId").equals(party.id).toArray(),
