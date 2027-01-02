@@ -1,6 +1,6 @@
 "use client";
 
-import { useMemo, useState } from "react";
+import { useEffect, useMemo, useRef, useState } from "react";
 import { useSearchParams } from "next/navigation";
 import { useLiveQuery } from "dexie-react-hooks";
 import { useApp } from "@/components/AppProvider";
@@ -57,6 +57,7 @@ function CropPage() {
   const searchParams = useSearchParams();
   const presetFarmerId = searchParams.get("farmer") ?? "";
   const [farmerId, setFarmerId] = useState(presetFarmerId);
+  const autoOpenedFor = useRef("");
   const [editing, setEditing] = useState<CropProfile | null>(null);
   const [activityCrop, setActivityCrop] = useState<CropProfile | null>(null);
   const [kind, setKind] = useState<ActivityKind>("fertilizer");
@@ -85,6 +86,18 @@ function CropPage() {
     };
   }, [shop.id]);
   const farmers = data?.farmers ?? [];
+  const presetFarmer = farmers.find((f) => f.id === presetFarmerId);
+  useEffect(() => {
+    if (!presetFarmerId || !data || autoOpenedFor.current === presetFarmerId) return;
+    autoOpenedFor.current = presetFarmerId;
+    const farmer = data.farmers.find((f) => f.id === presetFarmerId);
+    if (!farmer) {
+      setMsg("The farmer selected on the bill could not be found in this shop. Please sync and try again.");
+      return;
+    }
+    setFarmerId(farmer.id);
+    setEditing(blank(shop.id, farmer.id, ctx.user));
+  }, [presetFarmerId, data, shop.id, ctx.user]);
   const farmerName = (id:string) => farmers.find(x=>x.id===id)?.name ?? "Unknown farmer";
   const cropActivities = useMemo(()=>activityCrop ? (data?.activities??[]).filter(x=>x.cropId===activityCrop.id) : [],[data?.activities,activityCrop]);
   const saveCrop = async () => {
