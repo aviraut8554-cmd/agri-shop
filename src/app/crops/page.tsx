@@ -219,14 +219,21 @@ function CropPage() {
     {activityCrop && <Card title={`Activity timeline · ${activityCrop.cropName}`}>
       <p className="mb-3 text-sm text-slate-600">{farmerName(activityCrop.farmerId)} · {activityCrop.acreage} acres · {activityCrop.season}</p>
       <div className="grid gap-3 sm:grid-cols-3">
-        <Field label="Activity type"><Select value={kind} onChange={e=>setKind(e.target.value as ActivityKind)}>{KINDS.map(k=><option key={k} value={k}>{k.replaceAll("_"," ")}</option>)}</Select></Field>
+        <Field label="Activity type"><Select value={kind} onChange={e=>{const next=e.target.value as ActivityKind;setKind(next);setProduct("");setCustomProduct("");if(next==="harvest")setUnit("quintal");else if(next==="irrigation")setUnit("hour");else setUnit("kg");}}>{KINDS.map(k=><option key={k} value={k}>{k.replaceAll("_"," ")}</option>)}</Select></Field>
         <Field label="Date"><Input type="date" value={activityDate} onChange={e=>setActivityDate(e.target.value)}/></Field>
-        <Field label="Product / activity"><Select value={product} onChange={e=>{setProduct(e.target.value);setCustomProduct("");}}><option value="">Select product / activity</option>{(data?.products??[]).map(p=><option key={p.id} value={p.name}>{p.name}</option>)}<option value="__custom">Other / enter manually</option></Select>{product==="__custom" && <Input value={customProduct} onChange={e=>setCustomProduct(e.target.value)} placeholder="Enter product or activity"/>}</Field>
-        <Field label="Quantity"><NumInput value={qty} onChange={setQty}/></Field>
-        <Field label="Unit"><Select value={unit} onChange={e=>setUnit(e.target.value)}>{UNITS.map(u=><option key={u} value={u}>{u}</option>)}</Select></Field>
+        {(kind==="fertilizer"||kind==="pesticide") && <Field label="Inventory product"><Select value={product} onChange={e=>{setProduct(e.target.value);setCustomProduct("");}}><option value="">Select product</option>{(data?.products??[]).map(p=><option key={p.id} value={p.name}>{p.name}</option>)}<option value="__custom">Other / enter manually</option></Select>{product==="__custom" && <Input value={customProduct} onChange={e=>setCustomProduct(e.target.value)} placeholder="Enter product name"/>}</Field>}
+        {kind==="pest_observation" && <Field label="Pest / disease observed"><Input value={target} onChange={e=>setTarget(e.target.value)} placeholder="Name of pest or disease"/></Field>}
+        {kind==="pest_observation" && <Field label="Severity"><Select value={severity} onChange={e=>setSeverity(e.target.value as CropActivity["severity"])}><option value="low">Low</option><option value="medium">Medium</option><option value="high">High</option><option value="severe">Severe</option></Select></Field>}
+        {kind==="irrigation" && <Field label="Water source"><ChoiceField value={irrigationSource} options={WATER_SOURCES} onChange={setIrrigationSource} placeholder="water source"/></Field>}
+        {kind==="irrigation" && <Field label="Duration (minutes)"><NumInput value={durationMinutes} onChange={setDurationMinutes}/></Field>}
+        <Field label={kind==="harvest" ? "Total yield" : kind==="irrigation" ? "Water quantity (optional)" : "Quantity (optional)"}><NumInput value={qty} onChange={setQty}/></Field>
+        <Field label={kind==="harvest" ? "Yield unit" : "Unit"}><Select value={unit} onChange={e=>setUnit(e.target.value)}>{UNITS.map(u=><option key={u} value={u}>{u}</option>)}</Select></Field>
         <Field label="Area covered (acres)"><NumInput value={area} onChange={setArea}/></Field>
+        {kind==="harvest" && <Field label="Quality / grade"><ChoiceField value={qualityGrade} options={GRADES} onChange={setQualityGrade} placeholder="grade"/></Field>}
+        {kind==="harvest" && <Field label="Selling price per unit (₹)"><NumInput value={sellingPrice} onChange={setSellingPrice}/></Field>}
         <Field label="Actual expenditure (₹)"><NumInput value={cost} onChange={setCost}/></Field>
-        <Field label="Notes"><Input value={notes} onChange={e=>setNotes(e.target.value)}/></Field>
+        <Field label="Follow-up date (optional)"><Input type="date" value={followUpDate} onChange={e=>setFollowUpDate(e.target.value)}/></Field>
+        <Field label={kind==="pest_observation" ? "Symptoms / observation notes" : "Notes"}><Input value={notes} onChange={e=>setNotes(e.target.value)}/></Field>
       </div>
       <div className="mt-3 flex gap-2"><Button onClick={saveActivity}>Save activity</Button><Button variant="secondary" onClick={()=>setActivityCrop(null)}>Close timeline</Button></div>
       <div className="mt-4 divide-y divide-slate-100">{cropActivities.map(a=><div key={a.id} className="flex flex-wrap items-center justify-between gap-2 py-3 text-sm"><div><b className="capitalize">{a.kind.replaceAll("_"," ")}</b><div className="text-slate-500">{a.date} · {a.productName || a.notes || "—"} · {a.quantity} {a.unit} · ₹{a.actualCost.toLocaleString("en-IN")}</div>{a.notes && <div className="text-xs text-slate-500">{a.notes}</div>}</div><Button variant="ghost" onClick={()=>removeActivity(a)}>Delete</Button></div>)}</div>
