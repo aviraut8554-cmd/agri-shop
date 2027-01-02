@@ -19,7 +19,6 @@ export const FEATURE_TIER: Record<Feature, Tier> = {
   marketing: "promax",
   reorder: "promax",
   kisanApp: "promax",
-  cropTracking: "starter",
 };
 
 /** Plan names saved before the three tiers existed. */
