@@ -1848,6 +1848,146 @@ function Account({
   );
 }
 
+function FarmerCropProfiles({ token, pin, offline }: { token: string; pin: string; offline: boolean }) {
+  const emptyForm = (): FarmerCropProfileInput => ({
+    season: "Kharif 2027",
+    cropName: "",
+    variety: "",
+    acreage: 0,
+    sowingDate: todayLocal(),
+    irrigation: "",
+    soilType: "",
+    notes: "",
+    status: "active",
+  });
+  const [profiles, setProfiles] = useState<FarmerCropProfile[]>([]);
+  const [loading, setLoading] = useState(false);
+  const [saving, setSaving] = useState(false);
+  const [error, setError] = useState("");
+  const [formOpen, setFormOpen] = useState(false);
+  const [form, setForm] = useState<FarmerCropProfileInput>(emptyForm());
+
+  useEffect(() => {
+    if (!token || offline) return;
+    let live = true;
+    setLoading(true);
+    farmerCropProfiles(token, pin)
+      .then((rows) => { if (live) setProfiles(rows); })
+      .catch((e) => { if (live) setError(e instanceof Error ? e.message : String(e)); })
+      .finally(() => { if (live) setLoading(false); });
+    return () => { live = false; };
+  }, [token, pin, offline]);
+
+  const startNew = () => {
+    setForm(emptyForm());
+    setFormOpen(true);
+    setError("");
+  };
+  const startEdit = (profile: FarmerCropProfile) => {
+    setForm({
+      id: profile.id,
+      season: profile.season,
+      cropName: profile.cropName,
+      variety: profile.variety,
+      acreage: profile.acreage,
+      sowingDate: profile.sowingDate,
+      irrigation: profile.irrigation,
+      soilType: profile.soilType,
+      notes: profile.notes,
+      status: profile.status,
+    });
+    setFormOpen(true);
+    setError("");
+  };
+  const save = async () => {
+    if (!form.cropName.trim() || !form.season.trim() || !Number.isFinite(form.acreage) || form.acreage <= 0) {
+      setError("Enter crop name, season and area greater than zero.");
+      return;
+    }
+    setSaving(true);
+    setError("");
+    try {
+      const saved = await saveFarmerCropProfile(token, pin, { ...form, cropName: form.cropName.trim(), season: form.season.trim() });
+      setProfiles((current) => [saved, ...current.filter((p) => p.id !== saved.id)]);
+      setFormOpen(false);
+      setForm(emptyForm());
+    } catch (e) {
+      setError(e instanceof Error ? e.message : String(e));
+    } finally {
+      setSaving(false);
+    }
+  };
+
+  return (
+    <Card className="flex flex-col gap-3">
+      <div className="flex items-center justify-between gap-3">
+        <div>
+          <div className="text-[16px] font-bold">My crop profiles</div>
+          <p className="text-xs text-slate-500">Add or update your crops and field details.</p>
+        </div>
+        <Btn onClick={startNew} disabled={offline}>+ Add crop</Btn>
+      </div>
+      {offline && <p className="rounded-lg bg-amber-50 p-3 text-sm text-amber-800">Connect to the internet to view or update crop profiles.</p>}
+      {loading && <p className="text-sm text-slate-500">Loading crop profiles…</p>}
+      {error && <p className="rounded-lg bg-red-50 p-3 text-sm text-red-700">{error}</p>}
+      {formOpen && (
+        <div className="rounded-xl border border-slate-200 p-3">
+          <div className="mb-3 text-sm font-bold">{form.id ? "Update crop profile" : "New crop profile"}</div>
+          <div className="grid grid-cols-1 gap-3 sm:grid-cols-2">
+            <label className="flex flex-col gap-1 text-xs font-semibold text-slate-600">Season
+              <input value={form.season} onChange={(e) => setForm((v) => ({ ...v, season: e.target.value }))} placeholder="Kharif 2027" className="min-h-11 rounded-[10px] border border-slate-300 bg-white px-3 py-2 text-sm font-normal text-slate-900" />
+            </label>
+            <label className="flex flex-col gap-1 text-xs font-semibold text-slate-600">Crop name
+              <input value={form.cropName} onChange={(e) => setForm((v) => ({ ...v, cropName: e.target.value }))} placeholder="Soybean, Jowar…" className="min-h-11 rounded-[10px] border border-slate-300 bg-white px-3 py-2 text-sm font-normal text-slate-900" />
+            </label>
+            <label className="flex flex-col gap-1 text-xs font-semibold text-slate-600">Variety
+              <input value={form.variety} onChange={(e) => setForm((v) => ({ ...v, variety: e.target.value }))} className="min-h-11 rounded-[10px] border border-slate-300 bg-white px-3 py-2 text-sm font-normal text-slate-900" />
+            </label>
+            <label className="flex flex-col gap-1 text-xs font-semibold text-slate-600">Area (acres)
+              <input type="number" min="0.01" step="any" value={form.acreage || ""} onChange={(e) => setForm((v) => ({ ...v, acreage: Number(e.target.value) }))} className="min-h-11 rounded-[10px] border border-slate-300 bg-white px-3 py-2 text-sm font-normal text-slate-900" />
+            </label>
+            <label className="flex flex-col gap-1 text-xs font-semibold text-slate-600">Sowing date
+              <input type="date" value={form.sowingDate} onChange={(e) => setForm((v) => ({ ...v, sowingDate: e.target.value }))} className="min-h-11 rounded-[10px] border border-slate-300 bg-white px-3 py-2 text-sm font-normal text-slate-900" />
+            </label>
+            <label className="flex flex-col gap-1 text-xs font-semibold text-slate-600">Irrigation
+              <input value={form.irrigation} onChange={(e) => setForm((v) => ({ ...v, irrigation: e.target.value }))} placeholder="Rainfed / well / drip" className="min-h-11 rounded-[10px] border border-slate-300 bg-white px-3 py-2 text-sm font-normal text-slate-900" />
+            </label>
+            <label className="flex flex-col gap-1 text-xs font-semibold text-slate-600">Soil type
+              <input value={form.soilType} onChange={(e) => setForm((v) => ({ ...v, soilType: e.target.value }))} className="min-h-11 rounded-[10px] border border-slate-300 bg-white px-3 py-2 text-sm font-normal text-slate-900" />
+            </label>
+            <label className="flex flex-col gap-1 text-xs font-semibold text-slate-600">Status
+              <select value={form.status} onChange={(e) => setForm((v) => ({ ...v, status: e.target.value as FarmerCropProfileInput["status"] }))} className="min-h-11 rounded-[10px] border border-slate-300 bg-white px-3 py-2 text-sm font-normal text-slate-900">
+                <option value="active">Active</option><option value="completed">Completed</option>
+              </select>
+            </label>
+            <label className="flex flex-col gap-1 text-xs font-semibold text-slate-600 sm:col-span-2">Notes
+              <textarea value={form.notes} onChange={(e) => setForm((v) => ({ ...v, notes: e.target.value }))} rows={3} className="rounded-[10px] border border-slate-300 bg-white px-3 py-2 text-sm font-normal text-slate-900" />
+            </label>
+          </div>
+          <div className="mt-3 flex gap-2">
+            <Btn onClick={save} disabled={saving || offline}>{saving ? "Saving…" : "Save profile"}</Btn>
+            <Btn kind="light" onClick={() => { setFormOpen(false); setForm(emptyForm()); }} disabled={saving}>Cancel</Btn>
+          </div>
+        </div>
+      )}
+      {!offline && !loading && profiles.length === 0 && !formOpen && <p className="text-sm text-slate-500">No crop profiles yet. Add your first crop.</p>}
+      {!offline && profiles.map((p) => (
+        <div key={p.id} className="rounded-xl border border-slate-200 p-3">
+          <div className="flex items-start justify-between gap-3">
+            <div className="min-w-0">
+              <div className="font-bold">{p.cropName}</div>
+              <div className="mt-1 text-xs text-slate-500">{p.season} · {p.acreage} acres · {p.variety || "Variety not set"}</div>
+              <div className="mt-1 text-xs text-slate-500">Sown: {fmtDate(p.sowingDate)} · {p.irrigation || "Irrigation not set"} · {p.soilType || "Soil not set"}</div>
+              {p.notes && <p className="mt-2 text-sm text-slate-600">{p.notes}</p>}
+            </div>
+            <Btn kind="light" onClick={() => startEdit(p)}>Edit</Btn>
+          </div>
+        </div>
+      ))}
+    </Card>
+  );
+}
+
 function BillPrint({
   id,
   sale,
