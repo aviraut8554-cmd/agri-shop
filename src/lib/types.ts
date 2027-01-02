@@ -205,7 +205,7 @@ export interface Party extends SyncFields {
   lastRemindedAt?: string; // when the last udhaar reminder was sent
   followUpDate?: string; // farmer promised to pay by this date (no reminders before it)
   followUpNote?: string; // what the farmer said
-  promiseAmount?: number;
+  promiseAmount?: number;\n  cropPromptSkippedYear?: string; // year in which staff skipped the automatic crop setup prompt
   portalToken?: string; // farmer: secret part of his Kisan app link
   portalPin?: string; // farmer: hash of his 4-digit Kisan app PIN (never the PIN itself)
   harvestMonths?: number[]; // farmer: months (1-12) his crops are harvested; reminders go then
