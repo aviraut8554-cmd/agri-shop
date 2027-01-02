@@ -84,7 +84,7 @@ function CropPage() {
       farmers: parties.filter(x=>x.shopId===shop.id && x.type==="farmer"&&!x.deleted).sort((a,b)=>a.name.localeCompare(b.name)),
       products: products.filter(x=>x.shopId===shop.id && x.active&&!x.deleted).sort((a,b)=>a.name.localeCompare(b.name)),
       activities: activities.filter(x=>x.shopId===shop.id && !x.deleted).sort((a,b)=>b.date.localeCompare(a.date)),
-      sales: sales.filter(x=>x.shopId===shop.id && !x.deleted && x.status==="active").sort((a,b)=>b.date.localeCompare(a.date)),
+      sales: sales.filter(x=>x.shopId===shop.id && !x.deleted && x.status==="active").sort((a,b)=>b.date.localeCompare(a.date) || b.createdAt.localeCompare(a.createdAt) || b.billNo.localeCompare(a.billNo)),
     };
   }, [shop.id]);
   const farmers = data?.farmers ?? [];
@@ -208,7 +208,10 @@ function CropPage() {
       </div>
       <div className="mt-3 flex gap-2"><Button onClick={saveActivity}>Save activity</Button><Button variant="secondary" onClick={()=>setActivityCrop(null)}>Close timeline</Button></div>
       <div className="mt-4 divide-y divide-slate-100">{cropActivities.map(a=><div key={a.id} className="flex flex-wrap items-center justify-between gap-2 py-3 text-sm"><div><b className="capitalize">{a.kind.replaceAll("_"," ")}</b><div className="text-slate-500">{a.date} · {a.productName || a.notes || "—"} · {a.quantity} {a.unit} · ₹{a.actualCost.toLocaleString("en-IN")}</div>{a.notes && <div className="text-xs text-slate-500">{a.notes}</div>}</div><Button variant="ghost" onClick={()=>removeActivity(a)}>Delete</Button></div>)}</div>
-      <p className="mt-3 text-sm font-semibold">Recorded expenditure: ₹{cropActivities.reduce((n,a)=>n+a.actualCost,0).toLocaleString("en-IN")}</p>
+      <div className="mt-3 rounded-lg bg-slate-50 p-3 text-sm">
+        <div className="font-semibold">Recorded expenditure: ₹{cropActivities.reduce((n,a)=>n+a.actualCost,0).toLocaleString("en-IN")}</div>
+        <div className="mt-1 text-slate-600">Per acre: ₹{activityCrop.acreage > 0 ? (cropActivities.reduce((n,a)=>n+a.actualCost,0) / activityCrop.acreage).toLocaleString("en-IN", { maximumFractionDigits: 2 }) : "—"}</div>
+      </div>
     </Card>}
   </>;
 }
