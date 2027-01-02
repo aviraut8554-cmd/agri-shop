@@ -9,7 +9,7 @@ import { PartySearch, ProductSearch } from "@/components/pickers";
 import { NoProducts } from "@/components/StartSetup";
 import { Icon } from "@/components/icons";
 import { useScreen } from "@/components/Screen";
-import { Badge, Button, Card, Field, Input, NumInput, PageTitle, Select } from "@/components/ui";
+import { Badge, Button, Card, Field, Input, Modal, NumInput, PageTitle, Select } from "@/components/ui";
 import { addDays, calcSaleLine, fmtDate, money, totals } from "@/lib/calc";
 import { db, today } from "@/lib/db";
 import { balances, batchesWithStock, isDayLocked, openDocs, saveSale, updateSale } from "@/lib/ops";
@@ -75,6 +75,7 @@ function BillingPage() {
   const [date, setDate] = useState(today());
   const [err, setErr] = useState("");
   const [busy, setBusy] = useState(false);
+  const [cropPrompt, setCropPrompt] = useState<{ farmerId: string; year: string; nextUrl: string } | null>(null);
   const partyBal =
     useLiveQuery(
       async () => (party ? ((await balances("farmer")).get(party.id) ?? 0) - (editing?.partyId === party.id ? editing.credit : 0) : 0),
@@ -496,9 +497,24 @@ function BillingPage() {
         // Offline: the Today screen closes the order later, from the bill.
         if (sale.orderId) void orderBilled(sale.orderId, sale.id).catch(() => undefined);
         if (party && sale.credit > 0.5) notifyFarmerSoon(shop, has, { kind: "bill", saleId: sale.id });
-        // PC: the printer is at the counter, print straight away. Phone: the saved screen offers WhatsApp, PDF and print.
+        // Offer crop setup after the first saved bill of the calendar year; never block billing.
         const pc = typeof window !== "undefined" && window.innerWidth >= 1024;
-        router.push(`/sales/?id=${sale.id}&done=1${pc ? "&print=1" : ""}`);
+        const nextUrl = `/sales/?id=${sale.id}&done=1${pc ? "&print=1" : ""}`;
+        if (party?.type === "farmer" && shop.features?.cropTracking !== 0) {
+          const year = date.slice(0, 4);
+          const [bills, profiles] = await Promise.all([
+            db.sales.where("partyId").equals(party.id).toArray(),
+            db.cropProfiles.where("farmerId").equals(party.id).toArray(),
+          ]);
+          const firstBillThisYear = bills.filter(x => !x.deleted && x.date.slice(0, 4) === year).length === 1;
+          const hasYearProfile = profiles.some(x => !x.deleted && (x.createdAt.slice(0, 4) === year || x.season.includes(year)));
+          if (firstBillThisYear && !hasYearProfile && party.cropPromptSkippedYear !== year) {
+            setBusy(false);
+            setCropPrompt({ farmerId: party.id, year, nextUrl });
+            return;
+          }
+        }
+        router.push(nextUrl);
       }
     } catch (e) {
       setErr(t((e as Error).message));
@@ -508,6 +524,24 @@ function BillingPage() {
 
   return (
     <>
+      <Modal open={!!cropPrompt} onClose={() => setCropPrompt(null)} title="Set up this farmer’s crop profile?">
+        <p className="mb-4 text-sm text-slate-600">The bill has been saved. Add the farmer’s crop and field details for {cropPrompt?.year}, or skip and continue billing. You can create the profile manually later.</p>
+        <div className="flex flex-wrap justify-end gap-2">
+          <Button variant="secondary" onClick={async () => {
+            if (!cropPrompt) return;
+            await db.parties.update(cropPrompt.farmerId, { cropPromptSkippedYear: cropPrompt.year, updatedAt: new Date().toISOString() });
+            const next = cropPrompt.nextUrl;
+            setCropPrompt(null);
+            router.push(next);
+          }}>Skip for now</Button>
+          <Button onClick={() => {
+            if (!cropPrompt) return;
+            const id = cropPrompt.farmerId;
+            setCropPrompt(null);
+            router.push(`/crops/?farmer=${encodeURIComponent(id)}`);
+          }}>Create crop profile</Button>
+        </div>
+      </Modal>
       <ScreenHead
         title={isEstimate ? (estimate ? `${t("edit")} — ${estimate.no}` : t("newEstimate")) : editing ? `${t("edit")} — ${editing.billNo}` : t("newBill")}
         dateLabel={date === today() ? t("today") : fmtDate(date)}
