@@ -92,8 +92,35 @@ export interface Post extends SyncFields {
 }
 
 /** Optional parts of the app the owner can switch off to keep screens simple. */
-export type Feature = "estimates" | "orders" | "schemes" | "interest" | "compliance" | "insights" | "reminders" | "recovery" | "marketing" | "reorder" | "kisanApp";
-export const FEATURES: Feature[] = ["compliance", "estimates", "orders", "schemes", "interest", "insights", "reminders", "recovery", "marketing", "reorder", "kisanApp"];
+export type Feature = "estimates" | "orders" | "schemes" | "interest" | "compliance" | "insights" | "reminders" | "recovery" | "marketing" | "reorder" | "kisanApp" | "cropTracking";
+export const FEATURES: Feature[] = ["compliance", "estimates", "orders", "schemes", "interest", "insights", "reminders", "recovery", "marketing", "reorder", "kisanApp", "cropTracking"];
+
+export interface CropProfile extends SyncFields {
+  farmerId: string;
+  season: string;
+  cropName: string;
+  variety: string;
+  acreage: number;
+  sowingDate: string;
+  irrigation: string;
+  soilType: string;
+  notes: string;
+  status: "active" | "completed";
+}
+export interface CropActivity extends SyncFields {
+  cropId: string;
+  farmerId: string;
+  kind: "fertilizer" | "pesticide" | "irrigation" | "pest_observation" | "harvest";
+  date: string;
+  productName: string;
+  quantity: number;
+  unit: string;
+  area: number;
+  actualCost: number;
+  notes: string;
+  followUpDate?: string;
+  saleItemId?: string;
+}
 
 export interface User extends SyncFields {
   name: string;
