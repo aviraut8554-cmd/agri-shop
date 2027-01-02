@@ -113,6 +113,26 @@ function CropPage() {
   }, [presetFarmerId, data, shop.id, ctx.user]);
   const farmerName = (id:string) => farmers.find(x=>x.id===id)?.name ?? "Unknown farmer";
   const cropActivities = useMemo(()=>activityCrop ? (data?.activities??[]).filter(x=>x.cropId===activityCrop.id) : [],[data?.activities,activityCrop]);
+  const reports = useMemo(() => {
+    if (!data) return null;
+    const byCrop = new Map<string, { count: number; acreage: number; expense: number }>();
+    const byVillage = new Map<string, { farmers: Set<string>; acreage: number; expense: number }>();
+    for (const crop of data.crops) {
+      const cropExpense = data.activities.filter((activity) => activity.cropId === crop.id).reduce((sum, activity) => sum + activity.actualCost, 0);
+      const cropRow = byCrop.get(crop.cropName) ?? { count: 0, acreage: 0, expense: 0 };
+      cropRow.count += 1; cropRow.acreage += crop.acreage; cropRow.expense += cropExpense; byCrop.set(crop.cropName, cropRow);
+      const village = farmers.find((farmer) => farmer.id === crop.farmerId)?.village?.trim() || "Village not recorded";
+      const villageRow = byVillage.get(village) ?? { farmers: new Set<string>(), acreage: 0, expense: 0 };
+      villageRow.farmers.add(crop.farmerId); villageRow.acreage += crop.acreage; villageRow.expense += cropExpense; byVillage.set(village, villageRow);
+    }
+    return {
+      cropRows: [...byCrop.entries()].map(([name, value]) => ({ name, ...value })).sort((a, b) => b.acreage - a.acreage),
+      villageRows: [...byVillage.entries()].map(([name, value]) => ({ name, farmers: value.farmers.size, acreage: value.acreage, expense: value.expense })).sort((a, b) => b.acreage - a.acreage),
+      acreage: data.crops.reduce((sum, crop) => sum + crop.acreage, 0),
+      expense: data.activities.reduce((sum, activity) => sum + activity.actualCost, 0),
+      active: data.crops.filter((crop) => crop.status === "active").length,
+    };
+  }, [data, farmers]);
   const saveCrop = async () => {
     if (!editing || !editing.cropName.trim() || !Number.isFinite(editing.acreage) || editing.acreage <= 0 || editing.acreage > 1000000) {
       return setMsg("Enter a valid crop name and acreage greater than 0.");
@@ -228,8 +248,25 @@ function CropPage() {
       </div>
       <div className="mt-3 flex gap-2"><Button onClick={saveCrop}>Save profile</Button><Button variant="secondary" onClick={()=>setEditing(null)}>Cancel</Button></div>
     </Card>}
+    {reports && <Card title="Crop overview & reports">
+      <div className="grid grid-cols-2 gap-3 sm:grid-cols-4">
+        <div className="rounded-lg bg-slate-50 p-3"><div className="text-xs text-slate-500">Crop profiles</div><div className="text-xl font-bold">{data?.crops.length ?? 0}</div></div>
+        <div className="rounded-lg bg-slate-50 p-3"><div className="text-xs text-slate-500">Active crops</div><div className="text-xl font-bold">{reports.active}</div></div>
+        <div className="rounded-lg bg-slate-50 p-3"><div className="text-xs text-slate-500">Total acreage</div><div className="text-xl font-bold">{reports.acreage.toLocaleString("en-IN", { maximumFractionDigits: 2 })}</div></div>
+        <div className="rounded-lg bg-slate-50 p-3"><div className="text-xs text-slate-500">Recorded input expense</div><div className="text-xl font-bold">₹{reports.expense.toLocaleString("en-IN")}</div></div>
+      </div>
+      <div className="mt-4 grid gap-4 lg:grid-cols-2">
+        <div><h3 className="mb-2 text-sm font-bold">Crop-wise distribution</h3>
+          {reports.cropRows.length ? reports.cropRows.map((row) => <div key={row.name} className="flex justify-between gap-3 border-b border-slate-100 py-2 text-sm"><span>{row.name} <span className="text-xs text-slate-500">({row.count} profiles)</span></span><span className="text-right">{row.acreage.toLocaleString("en-IN", { maximumFractionDigits: 2 })} acres · ₹{row.expense.toLocaleString("en-IN")}</span></div>) : <p className="text-sm text-slate-500">No crop records yet.</p>}
+        </div>
+        <div><h3 className="mb-2 text-sm font-bold">Village-wise summary</h3>
+          {reports.villageRows.length ? reports.villageRows.map((row) => <div key={row.name} className="flex justify-between gap-3 border-b border-slate-100 py-2 text-sm"><span>{row.name} <span className="text-xs text-slate-500">({row.farmers} farmers)</span></span><span className="text-right">{row.acreage.toLocaleString("en-IN", { maximumFractionDigits: 2 })} acres · ₹{row.expense.toLocaleString("en-IN")}</span></div>) : <p className="text-sm text-slate-500">No village data yet.</p>}
+        </div>
+      </div>
+    </Card>}
     {msg && <p className="my-3 text-sm text-emerald-700">{msg}</p>}
     <div className="grid gap-3 lg:grid-cols-2">
+    <div className="grid gap-3 lg:grid-cols-2>
       {(data?.crops??[]).map(c=><Card key={c.id} title={c.cropName}>
         <div className="mb-2 flex flex-wrap gap-2"><Badge>{c.season}</Badge><Badge>{c.acreage} acres</Badge><Badge>{c.status}</Badge></div>
         <p className="text-sm text-slate-600">{farmerName(c.farmerId)} · {c.variety || "Variety not specified"}</p>
