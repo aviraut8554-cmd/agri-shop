@@ -283,6 +283,14 @@ function CropPage() {
           {reports.villageRows.length ? reports.villageRows.map((row) => <div key={row.name} className="flex justify-between gap-3 border-b border-slate-100 py-2 text-sm"><span>{row.name} <span className="text-xs text-slate-500">({row.farmers} farmers)</span></span><span className="text-right">{row.acreage.toLocaleString("en-IN", { maximumFractionDigits: 2 })} acres · ₹{row.expense.toLocaleString("en-IN")}</span></div>) : <p className="text-sm text-slate-500">No village data yet.</p>}
         </div>
       </div>
+      <div className="mt-4 grid gap-4 lg:grid-cols-2">
+        <div><h3 className="mb-2 text-sm font-bold">Season-wise summary</h3>
+          {reports.seasonRows.length ? reports.seasonRows.map((row) => <div key={row.name} className="flex justify-between gap-3 border-b border-slate-100 py-2 text-sm"><span>{row.name} <span className="text-xs text-slate-500">({row.count} profiles)</span></span><span className="text-right">{row.acreage.toLocaleString("en-IN", { maximumFractionDigits: 2 })} acres · ₹{row.expense.toLocaleString("en-IN")}</span></div>) : <p className="text-sm text-slate-500">No season data yet.</p>}
+        </div>
+        <div><h3 className="mb-2 text-sm font-bold">Activity-wise expenditure</h3>
+          {reports.activityRows.length ? reports.activityRows.map((row) => <div key={row.name} className="flex justify-between gap-3 border-b border-slate-100 py-2 text-sm"><span className="capitalize">{row.name.replaceAll("_", " ")} <span className="text-xs text-slate-500">({row.count} entries)</span></span><span className="text-right">₹{row.expense.toLocaleString("en-IN")}</span></div>) : <p className="text-sm text-slate-500">No activity costs recorded yet.</p>}
+        </div>
+      </div>
     </Card>}
     {msg && <p className="my-3 text-sm text-emerald-700">{msg}</p>}
     <div className="grid gap-3 lg:grid-cols-2">
