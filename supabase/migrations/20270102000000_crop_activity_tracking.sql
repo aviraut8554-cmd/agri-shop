@@ -109,7 +109,7 @@ begin
      or length(coalesce(p_irrigation, '')) > 80
      or length(coalesce(p_soil_type, '')) > 80
      or length(coalesce(p_notes, '')) > 1000
-     or coalesce(p_acreage, 0) <= 0 or p_acreage > 1000000
+     or coalesce(p_acreage, 0) <= 0 or p_acreage > 1000000 or p_acreage::text in ('NaN', 'Infinity', '-Infinity')
      or coalesce(p_status, '') not in ('active', 'completed') then
     return jsonb_build_object('error', 'invalid_profile');
   end if;
