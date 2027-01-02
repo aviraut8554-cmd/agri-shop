@@ -524,7 +524,7 @@ function BillingPage() {
 
   return (
     <>
-      <Modal open={!!cropPrompt} onClose={() => setCropPrompt(null)} title="Set up this farmer’s crop profile?">
+      <Modal open={!!cropPrompt} onClose={() => { if (cropPrompt) router.push(cropPrompt.nextUrl); setCropPrompt(null); }} title="Set up this farmer’s crop profile?">
         <p className="mb-4 text-sm text-slate-600">The bill has been saved. Add the farmer’s crop and field details for {cropPrompt?.year}, or skip and continue billing. You can create the profile manually later.</p>
         <div className="flex flex-wrap justify-end gap-2">
           <Button variant="secondary" onClick={async () => {
