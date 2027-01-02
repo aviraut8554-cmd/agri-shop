@@ -67,6 +67,7 @@ function CropPage() {
   const [kind, setKind] = useState<ActivityKind>("fertilizer");
   const [activityDate, setActivityDate] = useState(today());
   const [product, setProduct] = useState("");
+  const [sourceSaleRef, setSourceSaleRef] = useState("");
   const [customProduct, setCustomProduct] = useState("");
   const [qty, setQty] = useState(0);
   const [unit, setUnit] = useState("kg");
@@ -140,7 +141,15 @@ function CropPage() {
     }
     if ((kind === "fertilizer" || kind === "pesticide") && !productName) return setMsg("Select an inventory item or enter the product name.");
     if (kind === "pest_observation" && !target.trim()) return setMsg("Enter the pest or disease observed.");
-    if (kind === "harvest" && (qty <= 0 || sellingPrice < 0)) return setMsg("Enter the harvest quantity and a valid selling price.");
+    if (kind === "harvest" && (qty <= 0 || !Number.isFinite(sellingPrice) || sellingPrice < 0)) return setMsg("Enter the harvest quantity and a valid selling price.");
+    let linkedSale: { id: string; itemIndex: number } | null = null;
+    if (sourceSaleRef) {
+      const [saleId, itemIndexText] = sourceSaleRef.split(":");
+      const itemIndex = Number(itemIndexText);
+      const sale = (data?.sales ?? []).find((s) => s.id === saleId && s.partyId === activityCrop.farmerId);
+      if (!sale || !Number.isInteger(itemIndex) || !sale.items[itemIndex]) return setMsg("The selected bill item could not be found for this farmer.");
+      linkedSale = { id: sale.id, itemIndex };
+    }
     const now = nowIso();
     const row: CropActivity = {
       ...(editingActivity ?? { id: uid(), shopId: shop.id, createdAt: now, createdBy: ctx.user }),
@@ -148,6 +157,7 @@ function CropPage() {
       kind, date: activityDate,
       productName: kind === "fertilizer" || kind === "pesticide" ? productName : "",
       quantity: qty, unit, area, actualCost: cost, notes,
+      ...(linkedSale ? { sourceSaleId: linkedSale.id, sourceSaleItemIndex: linkedSale.itemIndex } : {}),
       target: target.trim(), severity: kind === "pest_observation" ? severity : undefined,
       irrigationSource: kind === "irrigation" ? irrigationSource : "",
       durationMinutes: kind === "irrigation" ? durationMinutes : 0,
@@ -157,7 +167,7 @@ function CropPage() {
     };
     await db.cropActivities.put(row);
     await audit(ctx.shopId, ctx.user, "cropActivities", row.id, editingActivity ? "update" : "create", kind);
-    setEditingActivity(null); setProduct(""); setCustomProduct(""); setQty(0); setArea(0); setCost(0); setNotes("");
+    setEditingActivity(null); setProduct(""); setCustomProduct(""); setSourceSaleRef(""); setQty(0); setArea(0); setCost(0); setNotes("");
     setTarget(""); setSeverity("medium"); setIrrigationSource(""); setDurationMinutes(0);
     setQualityGrade(""); setSellingPrice(0); setFollowUpDate(""); setMsg(editingActivity ? "Activity updated." : "Activity saved.");
   };
@@ -167,6 +177,7 @@ function CropPage() {
     setActivityDate(row.date);
     const matchesInventory = (data?.products ?? []).some((p) => p.name === row.productName);
     setProduct(row.productName ? (matchesInventory ? row.productName : "__custom") : "");
+    setSourceSaleRef(row.sourceSaleId && row.sourceSaleItemIndex !== undefined ? `${row.sourceSaleId}:${row.sourceSaleItemIndex}` : "");
     setCustomProduct(matchesInventory ? "" : row.productName ?? "");
     setQty(row.quantity ?? 0); setUnit(row.unit || "kg"); setArea(row.area ?? 0);
     setCost(row.actualCost ?? 0); setNotes(row.notes ?? ""); setTarget(row.target ?? "");
@@ -176,7 +187,7 @@ function CropPage() {
     setMsg("");
   };
   const cancelActivityEdit = () => {
-    setEditingActivity(null); setProduct(""); setCustomProduct(""); setQty(0); setArea(0);
+    setEditingActivity(null); setProduct(""); setCustomProduct(""); setSourceSaleRef(""); setQty(0); setArea(0);
     setCost(0); setNotes(""); setTarget(""); setSeverity("medium"); setIrrigationSource("");
     setDurationMinutes(0); setQualityGrade(""); setSellingPrice(0); setFollowUpDate("");
   };
