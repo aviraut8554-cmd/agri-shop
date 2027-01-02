@@ -182,7 +182,7 @@ const en: Dict = {
   errPictureBig: "This picture is too big even after making it smaller. Try another.",
   errFarmerMissing: "This farmer is not in your khata on this device. Sync and try again.",
   kisanApp: "Kisan app",
-  feat_kisanApp: "Kisan app (farmer app)",
+  feat_kisanApp: "Kisan app (farmer app)",\n  feat_cropTracking: "Farmer crop tracking",\n  featHint_cropTracking: "Maintain crop profiles, field acreage, seasonal activities and actual input expenditure for each farmer.",
   featHint_kisanApp: "Farmers see their khata and bills, pay by UPI with proof, see your offers and book items.",
   kcTitle: "Kisan app centre",
   kcLead: "Manage what your farmers see. Works on PC.",
