@@ -5,7 +5,7 @@ import { useLiveQuery } from "dexie-react-hooks";
 import { useApp } from "@/components/AppProvider";
 import { Suspended } from "@/components/Suspended";
 import { Badge, Button, Card, Empty, Field, Input, NumInput, PageTitle, Select, Textarea } from "@/components/ui";
-import { audit, db, nowIso, stamp, uid, today } from "@/lib/db";
+import { audit, db, nowIso, uid, today } from "@/lib/db";
 import type { CropActivity, CropProfile } from "@/lib/types";
 
 type ActivityKind = CropActivity["kind"];
