@@ -134,15 +134,28 @@ function CropPage() {
   const saveActivity = async () => {
     if (!activityCrop) return;
     const productName = product === "__custom" ? customProduct.trim() : product.trim();
-    if ((kind==="fertilizer"||kind==="pesticide") && !productName) return setMsg("Enter product or input name.");
+    if (!activityDate || !Number.isFinite(qty) || qty < 0 || !Number.isFinite(area) || area < 0 || area > activityCrop.acreage || !Number.isFinite(cost) || cost < 0) {
+      return setMsg("Check the activity date, quantity, area and expenditure.");
+    }
+    if ((kind === "fertilizer" || kind === "pesticide") && !productName) return setMsg("Select an inventory item or enter the product name.");
+    if (kind === "pest_observation" && !target.trim()) return setMsg("Enter the pest or disease observed.");
+    if (kind === "harvest" && (qty <= 0 || sellingPrice < 0)) return setMsg("Enter the harvest quantity and a valid selling price.");
     const row: CropActivity = {
       id: uid(), shopId: shop.id, createdAt: nowIso(), updatedAt: nowIso(), createdBy: ctx.user,
       cropId: activityCrop.id, farmerId: activityCrop.farmerId, kind, date: activityDate,
-      productName, quantity: qty, unit, area, actualCost: cost, notes,
+      productName: kind === "fertilizer" || kind === "pesticide" ? productName : "",
+      quantity: qty, unit, area, actualCost: cost, notes,
+      ...(target.trim() ? { target: target.trim() } : {}),
+      ...(kind === "pest_observation" ? { severity } : {}),
+      ...(kind === "irrigation" ? { irrigationSource, durationMinutes } : {}),
+      ...(kind === "harvest" ? { qualityGrade, sellingPrice } : {}),
+      ...(followUpDate ? { followUpDate } : {}),
     };
     await db.cropActivities.put(row);
     await audit(ctx.shopId, ctx.user, "cropActivities", row.id, "create", kind);
-    setProduct(""); setCustomProduct(""); setQty(0); setArea(0); setCost(0); setNotes(""); setMsg("Activity saved.");
+    setProduct(""); setCustomProduct(""); setQty(0); setArea(0); setCost(0); setNotes("");
+    setTarget(""); setSeverity("medium"); setIrrigationSource(""); setDurationMinutes(0);
+    setQualityGrade(""); setSellingPrice(0); setFollowUpDate(""); setMsg("Activity saved.");
   };
   const removeActivity = async (row: CropActivity) => {
     await db.cropActivities.update(row.id, { deleted: 1, updatedAt: nowIso() });
