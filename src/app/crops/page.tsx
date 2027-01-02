@@ -102,12 +102,12 @@ function CropPage() {
   const presetFarmer = farmers.find((f) => f.id === presetFarmerId);
   useEffect(() => {
     if (!presetFarmerId || !data || autoOpenedFor.current === presetFarmerId) return;
-    autoOpenedFor.current = presetFarmerId;
     const farmer = data.farmers.find((f) => f.id === presetFarmerId);
     if (!farmer) {
-      setMsg("The farmer selected on the bill could not be found in this shop. Please sync and try again.");
+      setMsg("The farmer selected on the bill is still syncing to this device. Please sync and try again.");
       return;
     }
+    autoOpenedFor.current = presetFarmerId;
     setFarmerId(farmer.id);
     setEditing(blank(shop.id, farmer.id, ctx.user));
   }, [presetFarmerId, data, shop.id, ctx.user]);
