@@ -36,10 +36,10 @@ function CropPage() {
   const [msg, setMsg] = useState("");
   const data = useLiveQuery(async () => {
     const [crops, parties, products, activities] = await Promise.all([
-      db.cropProfiles.where("shopId").equals(shop.id).toArray(),
-      db.parties.where("shopId").equals(shop.id).toArray(),
-      db.products.where("shopId").equals(shop.id).toArray(),
-      db.cropActivities.where("shopId").equals(shop.id).toArray(),
+      db.cropProfiles.toArray(),
+      db.parties.toArray(),
+      db.products.toArray(),
+      db.cropActivities.toArray(),
     ]);
     return {
       crops: crops.filter(x => x.shopId===shop.id && !x.deleted).sort((a,b)=>b.updatedAt.localeCompare(a.updatedAt)),
@@ -79,7 +79,6 @@ function CropPage() {
     await db.cropActivities.update(row.id, { deleted: 1, updatedAt: nowIso() });
     await audit(ctx.shopId, ctx.user, "cropActivities", row.id, "delete", row.kind);
   };
-  if (!can("settings")) return <><PageTitle>Crop Activity Tracking</PageTitle><p className="text-sm text-slate-500">Owner permission required.</p></>;
   return <>
     <PageTitle>Farmer Crop Profiles</PageTitle>
     <p className="mb-4 text-sm text-slate-600">Track each farmer’s fields, crop seasons, farm activities and actual input expenditure. This module does not provide pesticide or fertilizer dosage advice.</p>
