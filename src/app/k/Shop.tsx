@@ -6,7 +6,7 @@
 import { useEffect, useMemo, useRef, useState, useSyncExternalStore } from "react";
 import QRCode from "qrcode";
 import { addDays, fmtDate } from "@/lib/calc";
-import { cancelOrder, checkout, cleanRef, groupPacks, indiaDate, ORDER_DAYS, orderLines, packOf, payOrder, photoUrl, refLooksRight, type PortalData, type PortalRequest, type ShopItem } from "@/lib/kisan";
+import { cancelOrder, checkout, cleanRef, dueAtShop, givenValue, groupPacks, indiaDate, isToken, ORDER_DAYS, orderLines, orderTotal, packOf, payOrder, photoUrl, planOrder, refLooksRight, tokenOf, type PortalData, type PortalRequest, type ShopItem } from "@/lib/kisan";
 import type { KKey } from "@/lib/kisanText";
 import { upiUri } from "@/lib/ops2";
 import { lookOf } from "@/lib/productLook";
@@ -20,7 +20,7 @@ export type ShopView =
   | { v: "list"; cat: string }
   | { v: "product"; id: string }
   | { v: "cart" }
-  | { v: "pay"; id: string; amount: number }
+  | { v: "pay"; id: string; amount: number; total?: number }
   | { v: "order"; id: string };
 export type Go = (view: ShopView, replace?: boolean) => void;
 
@@ -583,7 +583,7 @@ export function CartPage({ pays, offline, onSent, ...p }: ShopProps & { pays: bo
     try {
       const r = await checkout(AUTH.token, AUTH.pin, lines.map((x) => ({ id: x.id, qty: cart[x.id] })), note.trim());
       onSent();
-      if (r.amount > 0) go({ v: "pay", id: r.id, amount: r.amount });
+      if (r.amount > 0) go({ v: "pay", id: r.id, amount: r.amount, total: r.total });
       else {
         const rest = { ...cart };
         lines.forEach((x) => delete rest[x.id]);
@@ -682,6 +682,11 @@ export function CartPage({ pays, offline, onSent, ...p }: ShopProps & { pays: bo
           {s.save > 0.004 && row(t("youSave"), `−${rs(s.save)}`, "font-semibold text-emerald-800")}
           {Math.abs(s.round) > 0.004 && row(t("roundOff"), `${s.round > 0 ? "+" : "−"}${rs(Math.abs(s.round))}`)}
           {row(t("toPay"), rs(s.pay), "border-t border-slate-200 pt-3 !text-lg font-bold")}
+          {pays && tokenOf(s.pay, data.shop.app?.tokenPct) !== null && (
+            <span id="k-cart-token" className="text-sm font-semibold text-[var(--shop)]">
+              {t("cartToken", { amt: rs(tokenOf(s.pay, data.shop.app?.tokenPct)!) })}
+            </span>
+          )}
           <span className="text-[13px] text-slate-600">
             {t("noMore")}
             {pays ? "" : ` ${t("payAtShop")}`}
@@ -721,7 +726,10 @@ const UPI_APPS: [string, string][] = [
 
 const Num = ({ n }: { n: number }) => <span className="flex h-7 w-7 shrink-0 items-center justify-center rounded-full bg-slate-900 text-sm font-bold text-white">{n}</span>;
 
-export function PayPage({ id, amount, data, t, go, cart, offline, onSent }: { id: string; amount: number; offline: boolean; onSent: () => void } & Omit<ShopProps, "setQty">) {
+export function PayPage({ id, amount: asked, total: askedTotal, data, t, go, cart, offline, onSent }: { id: string; amount: number; total?: number; offline: boolean; onSent: () => void } & Omit<ShopProps, "setQty">) {
+  const [plan, setPlan] = useState<{ amount: number; total: number } | null>(null); // what the server last saved
+  const [choosing, setChoosing] = useState(false);
+  const [unsure, setUnsure] = useState(false); // the choice may not have reached the shop: no UPI buttons until it has
   const [ref, setRef] = useState("");
   const [shot, setShot] = useState("");
   const [err, setErr] = useState("");
@@ -732,6 +740,47 @@ export function PayPage({ id, amount, data, t, go, cart, offline, onSent }: { id
   const left = useRef(false); // went to a UPI app
   const shop = data.shop;
   const order = data.requests.find((r) => r.id === id);
+  const amount = plan?.amount ?? (order && order.amount > 0 ? order.amount : asked);
+  const total = plan?.total ?? (order && order.amount > 0 ? orderTotal(order) : (askedTotal ?? asked));
+  const token = !order || order.status === "unpaid" ? tokenOf(total, shop.app?.tokenPct) : null;
+  const choose = async (part: boolean) => {
+    if (choosing || offline) return;
+    setChoosing(true);
+    setErr("");
+    try {
+      setPlan(await planOrder(AUTH.token, AUTH.pin, id, part));
+      setUnsure(false);
+    } catch (e) {
+      const m = (e as Error)?.message;
+      if (m === "no_token") setErr(t("planOff"));
+      else if (m === "too_late") setErr(t("ordGoneSome"));
+      else {
+        setUnsure(true);
+        setErr(t("planRetry"));
+      }
+    } finally {
+      setChoosing(false);
+      onSent();
+    }
+  };
+  const option = (part: boolean, sel: boolean, title: string, sub: string) => (
+    <button
+      id={part ? "k-plan-token" : "k-plan-full"}
+      role="radio"
+      aria-checked={sel}
+      disabled={choosing || offline}
+      onClick={() => (sel && !unsure ? undefined : void choose(part))}
+      className={`flex w-full items-start gap-3 rounded-[16px] border-2 bg-white px-4 py-3 text-left disabled:opacity-60 ${sel ? "border-[var(--shop)]" : "border-slate-200"}`}
+    >
+      <span className={`mt-1 flex h-5 w-5 shrink-0 items-center justify-center rounded-full border-2 ${sel ? "border-[var(--shop)]" : "border-slate-400"}`}>
+        {sel && <span className="h-2.5 w-2.5 rounded-full bg-[var(--shop)]" />}
+      </span>
+      <span>
+        <span className="block text-base font-bold leading-snug">{title}</span>
+        <span className="block text-sm text-slate-600">{sub}</span>
+      </span>
+    </button>
+  );
   const uri = upiUri(shop.upiId, shop.name, amount, `${data.party.name} order`);
   const android = typeof navigator !== "undefined" && /android/i.test(navigator.userAgent);
   const phone = typeof navigator !== "undefined" && /android|iphone|ipad/i.test(navigator.userAgent);
@@ -781,7 +830,20 @@ export function PayPage({ id, amount, data, t, go, cart, offline, onSent }: { id
           {rs(amount)}
         </div>
       </div>
-      <section className="flex flex-col gap-3">
+      {token !== null ? (
+        <div id="k-plan" role="radiogroup" className="flex flex-col gap-2.5">
+          {option(false, amount >= total, t("planFull", { amt: rs(total) }), t("planFullSub"))}
+          {option(true, amount < total, t("planToken", { amt: rs(amount < total ? amount : token) }), t("planTokenSub", { amt: rs(total - (amount < total ? amount : token)) }))}
+          {amount < total && <p className="text-sm leading-relaxed text-slate-600">{t("planBack")}</p>}
+        </div>
+      ) : (
+        amount < total && (
+          <p className="text-sm leading-relaxed text-slate-600">
+            {t("payDue", { amt: rs(total - amount) })} {t("planBack")}
+          </p>
+        )
+      )}
+      <section className={`flex-col gap-3 ${choosing || unsure ? "hidden" : "flex"}`}>
         <h2 className="flex items-center gap-2.5 text-[17px] font-bold">
           <Num n={1} />
           {t("payStep1")}
@@ -845,7 +907,7 @@ export function PayPage({ id, amount, data, t, go, cart, offline, onSent }: { id
       </section>
       <Bar>
         <div className="flex-1">
-          <Btn onClick={send} disabled={busy || offline}>
+          <Btn onClick={send} disabled={busy || choosing || offline}>
             {busy ? t("sending") : t("placeOrder")}
           </Btn>
         </div>
@@ -897,7 +959,7 @@ export function OrderList({ list, t, go }: { list: PortalRequest[]; t: T; go: Go
           <span className={`shrink-0 rounded-full px-2.5 py-0.5 text-xs font-semibold ${l.tone}`}>{l.text}</span>
         </span>
         <span className="mt-1 line-clamp-2 block text-sm text-slate-600">{(r.items ?? []).map((i) => `${i.name} × ${i.qty}`).join(", ")}</span>
-        {prepaid(r) && <span className="mt-1 block text-[15px] font-bold">{rs(r.amount)}</span>}
+        {prepaid(r) && <span className="mt-1 block text-[15px] font-bold">{isToken(r) ? t("listToken", { a: rs(r.amount), b: rs(orderTotal(r)) }) : rs(r.amount)}</span>}
       </button>
     );
   };
@@ -927,6 +989,9 @@ export function OrderPage({ id, data, t, go, offline, onSent, notify }: { id: st
   const packed = orderLines({ items, answer_items: r.answerItems ?? [] });
   const refund = Number(r.refund ?? 0);
   const returned = Number(r.refunded ?? 0);
+  const part = isToken(r);
+  const due = part ? dueAtShop(items, r.answerItems ?? [], r.amount) : 0;
+  const value = part && ["ready", "done"].includes(r.status) ? givenValue(items, r.answerItems ?? []) : orderTotal(r);
   const drop = async () => {
     if (!confirm(t(paid ? "dropQ" : "ordCancelQ"))) return;
     setBusy(true);
@@ -950,7 +1015,7 @@ export function OrderPage({ id, data, t, go, offline, onSent, notify }: { id: st
       case "received":
         return { title: t("ohPacking"), text: t("ohPackingText"), tone: "wait" };
       case "ready":
-        return { title: t("ohReady"), text: `${t("ohPickBy", { date: pickBy(r) })}${paid ? "" : `. ${t("ohPayThere")}`}`, tone: "good" };
+        return { title: t("ohReady"), text: `${t("ohPickBy", { date: pickBy(r) })}${paid ? (due > 0 ? `. ${t("payDue", { amt: rs(due) })}` : "") : `. ${t("ohPayThere")}`}`, tone: "good" };
       case "done":
         return { title: t("st_done"), text: "", tone: "good" };
       case "not_received":
@@ -986,7 +1051,7 @@ export function OrderPage({ id, data, t, go, offline, onSent, notify }: { id: st
         )}
       </section>
       {(r.status === "unpaid" || r.status === "not_received") && paid && (
-        <Btn onClick={() => go({ v: "pay", id: r.id, amount: r.amount })} disabled={offline}>
+        <Btn onClick={() => go({ v: "pay", id: r.id, amount: r.amount, total: r.total })} disabled={offline}>
           {t(r.status === "unpaid" ? "contPay" : "sendAgain")}
         </Btn>
       )}
@@ -1035,10 +1100,28 @@ export function OrderPage({ id, data, t, go, offline, onSent, notify }: { id: st
             </div>
           );
         })}
-        {paid && (
+        {paid && !part && (
           <div className="flex justify-between py-3 text-base font-bold">
             <span>{t(r.paidAt ? "paidTot" : r.status === "unpaid" ? "toPay" : "totalWord")}</span>
             <span>{rs(r.amount)}</span>
+          </div>
+        )}
+        {part && (
+          <div id="k-token-rows" className="flex flex-col gap-1.5 py-3 text-[15px]">
+            <div className="flex justify-between">
+              <span>{t("orderTot")}</span>
+              <span className="font-bold">{rs(value)}</span>
+            </div>
+            <div className="flex justify-between">
+              <span>{t(r.paidAt ? "tokenPaid" : r.status === "unpaid" ? "tokenToPay" : "tokenSent")}</span>
+              <span className="font-bold">{rs(r.amount)}</span>
+            </div>
+            {OPEN.includes(r.status) && (
+              <div className="flex justify-between text-base font-bold">
+                <span>{t("atShop")}</span>
+                <span>{rs(due)}</span>
+              </div>
+            )}
           </div>
         )}
       </Card>

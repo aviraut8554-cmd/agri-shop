@@ -41,7 +41,8 @@ export interface PortalRequest {
   postId: string;
   items?: OrderItem[];
   answerItems?: OrderGiven[];
-  // Orders paid in the app (amount > 0)
+  // Orders paid in the app (amount > 0: what he sends by UPI)
+  total?: number; // value of the order; more than amount when only a token was paid
   refund?: number; // to give back to the farmer: short or refused items
   refunded?: number; // given back so far
   refundRef?: string;
@@ -147,13 +148,40 @@ export async function submitRequest(token: string, pin: string, r: { kind: "paym
  * Check the cart on the server and fix its rates. amount > 0: pay exactly this by UPI, then payOrder().
  * amount 0 (the shop has no UPI ID): the order has gone to the shop and is paid there.
  */
-export async function checkout(token: string, pin: string, items: { id: string; qty: number }[], note: string): Promise<{ id: string; amount: number }> {
+export async function checkout(token: string, pin: string, items: { id: string; qty: number }[], note: string): Promise<{ id: string; amount: number; total: number }> {
   const { data, error } = await supa().rpc("farmer_checkout", { p_token: token, p_items: items, p_note: note, p_pin: pin || null });
   if (error) throw error;
-  const d = data as { id?: string; amount?: number; error?: string; name?: string; left?: number };
+  const d = data as { id?: string; amount?: number; total?: number; error?: string; name?: string; left?: number };
   if (d.error) throw new Error([d.error, d.name, d.left].filter((x) => x !== undefined).join("|"));
-  return { id: d.id ?? "", amount: Number(d.amount ?? 0) };
+  return { id: d.id ?? "", amount: Number(d.amount ?? 0), total: Number(d.total || d.amount || 0) };
 }
+
+/** Before paying: the full amount, or only the shop's token now (the rest at the counter). */
+export async function planOrder(token: string, pin: string, id: string, part: boolean): Promise<{ amount: number; total: number }> {
+  const { data, error } = await supa().rpc("farmer_order_plan", { p_token: token, p_id: id, p_part: part, p_pin: pin || null });
+  if (error) throw error;
+  const d = data as { amount?: number; total?: number; error?: string };
+  if (d.error) throw new Error(d.error);
+  return { amount: Number(d.amount), total: Number(d.total) };
+}
+
+/** The token for an order of this value, as the server counts it; null when the shop takes none. */
+export function tokenOf(total: number, pct: number | undefined): number | null {
+  if (!pct || !Number.isInteger(pct) || pct < 1 || pct > 99) return null;
+  const tok = Math.ceil((total * pct) / 100);
+  return tok >= 1 && tok < total ? tok : null;
+}
+
+/** The value of the order: what he pays in all. */
+export const orderTotal = (r: { amount: number; total?: number }) => Number(r.total) > 0 ? Number(r.total) : Number(r.amount);
+/** Only a token was paid by UPI. */
+export const isToken = (r: { amount: number; total?: number }) => Number(r.amount) > 0 && orderTotal(r) > Number(r.amount);
+/** Goods the shop gives (after short items), in whole rupees. */
+export function givenValue(items: OrderItem[], given: OrderGiven[]): number {
+  return Math.round(orderLines({ items, answer_items: given }).reduce((s, i) => s + (i.rate ?? 0) * i.qty, 0) + 1e-9);
+}
+/** What is still to be paid at the counter on a token order. */
+export const dueAtShop = (items: OrderItem[], given: OrderGiven[], paidNow: number) => Math.max(givenValue(items, given) - Number(paidNow), 0);
 
 /** The farmer has paid: send his UPI number (or a screenshot) so the shop can find the money. */
 export async function payOrder(token: string, pin: string, id: string, ref: string, screenshot: string | null): Promise<void> {
@@ -244,6 +272,7 @@ export interface FarmerRequest {
   items: OrderItem[];
   answer_items: OrderGiven[];
   sale_id: string;
+  total: number; // value of the order; more than amount when only a token was paid
   code: string;
   paid_at: string | null;
   refund: number;
@@ -254,7 +283,7 @@ export interface FarmerRequest {
   updated_at: string;
 }
 
-const LIST_COLS = "id, shop_id, party_id, party_name, kind, status, amount, ref, note, post_id, item, qty, advance, reply, payment_id, items, answer_items, sale_id, code, paid_at, refund, refunded, refund_due, refund_ref, created_at, updated_at";
+const LIST_COLS = "id, shop_id, party_id, party_name, kind, status, amount, ref, note, post_id, item, qty, advance, reply, payment_id, items, answer_items, sale_id, code, total, paid_at, refund, refunded, refund_due, refund_ref, created_at, updated_at";
 
 /** Waiting for the shop: new payments, bookings and orders, goods not yet picked up, and money to give back. */
 export async function openRequests(shopId: string): Promise<FarmerRequest[]> {

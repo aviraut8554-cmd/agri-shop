@@ -53,6 +53,7 @@ export interface KisanAppSettings {
   showRates?: boolean; // also show today's rate for those products
   stockIds?: string[]; // products shown in the stock list (and open for orders)
   takeOrders?: boolean; // farmers can buy those products in the app, paid by UPI, for pick-up at the shop (default off)
+  tokenPct?: number; // paid orders: the farmer may pay only this % now and the rest at the counter (0 = full payment only)
   advancePct?: number; // default advance for bookings, % (default 10)
   timings?: string; // shop timings shown under "About shop"
   shortName?: string; // name under the icon on the farmer's home screen (up to 12 letters)

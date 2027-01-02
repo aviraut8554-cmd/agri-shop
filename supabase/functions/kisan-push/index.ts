@@ -41,6 +41,8 @@ const TEXT: Record<Lang, Record<string, (p: Record<string, string>) => Msg>> = {
     payNo: (p) => ({ title: "The shop did not find your payment", body: p.why || `${p.amt}: open the app, check the UPI number and send it again.` }),
     paidReady: (p) => ({ title: `Packed. Pick-up code ${p.code}`, body: `${p.item}. Show the code at the shop.` }),
     paidShort: (p) => ({ title: `Packed, some items short. Code ${p.code}`, body: `The shop will return ${p.back} to you. Open the app to see what is packed.` }),
+    dueReady: (p) => ({ title: `Packed. Pick-up code ${p.code}`, body: `${p.item}. Show the code and pay ${p.due} at the shop.` }),
+    dueShort: (p) => ({ title: `Packed, some items short. Code ${p.code}`, body: `Pay ${p.due} at the shop. Open the app to see what is packed.` }),
     paidNo: (p) => ({ title: "The shop cannot give this order", body: `The shop will return your ${p.back}.${p.why ? ` ${p.why}` : ""}` }),
     refunded: (p) => ({ title: "Money returned", body: `The shop returned ${p.back} to you.${p.ref ? ` UPI ref ${p.ref}.` : ""}` }),
     dueSoon: (p) => ({ title: "Bill date coming up", body: `Bill ${p.no}: ${p.amt} is due on ${p.date}. Pay by UPI or at the shop.` }),
@@ -64,6 +66,8 @@ const TEXT: Record<Lang, Record<string, (p: Record<string, string>) => Msg>> = {
     payNo: (p) => ({ title: "दुकान को आपका भुगतान नहीं मिला", body: p.why || `${p.amt}: ऐप खोलें, UPI नंबर देखकर फिर भेजें।` }),
     paidReady: (p) => ({ title: `ऑर्डर पैक है। कोड ${p.code}`, body: `${p.item}। दुकान पर कोड दिखाएं।` }),
     paidShort: (p) => ({ title: `पैक है, कुछ सामान कम। कोड ${p.code}`, body: `दुकान आपको ${p.back} लौटाएगी। क्या पैक है, ऐप में देखें।` }),
+    dueReady: (p) => ({ title: `ऑर्डर पैक है। कोड ${p.code}`, body: `${p.item}। दुकान पर कोड दिखाएं और ${p.due} दें।` }),
+    dueShort: (p) => ({ title: `पैक है, कुछ सामान कम। कोड ${p.code}`, body: `दुकान पर ${p.due} देने हैं। क्या पैक है, ऐप में देखें।` }),
     paidNo: (p) => ({ title: "दुकान यह ऑर्डर नहीं दे सकती", body: `दुकान आपके ${p.back} लौटाएगी।${p.why ? ` ${p.why}` : ""}` }),
     refunded: (p) => ({ title: "पैसे लौटा दिए", body: `दुकान ने आपको ${p.back} लौटा दिए।${p.ref ? ` UPI रेफ ${p.ref}।` : ""}` }),
     dueSoon: (p) => ({ title: "बिल की तारीख आ रही है", body: `बिल ${p.no}: ${p.amt} की तारीख ${p.date} है। UPI से या दुकान पर भरें।` }),
@@ -87,6 +91,8 @@ const TEXT: Record<Lang, Record<string, (p: Record<string, string>) => Msg>> = {
     payNo: (p) => ({ title: "दुकानाला तुमचे पेमेंट सापडले नाही", body: p.why || `${p.amt}: ॲप उघडा, UPI नंबर पाहून पुन्हा पाठवा.` }),
     paidReady: (p) => ({ title: `ऑर्डर पॅक आहे. कोड ${p.code}`, body: `${p.item}. दुकानात कोड दाखवा.` }),
     paidShort: (p) => ({ title: `पॅक आहे, काही माल कमी. कोड ${p.code}`, body: `दुकान तुम्हाला ${p.back} परत करेल. काय पॅक आहे ते ॲपमध्ये पहा.` }),
+    dueReady: (p) => ({ title: `ऑर्डर पॅक आहे. कोड ${p.code}`, body: `${p.item}. दुकानात कोड दाखवा आणि ${p.due} द्या.` }),
+    dueShort: (p) => ({ title: `पॅक आहे, काही माल कमी. कोड ${p.code}`, body: `दुकानात ${p.due} द्यायचे आहेत. काय पॅक आहे ते ॲपमध्ये पहा.` }),
     paidNo: (p) => ({ title: "दुकान ही ऑर्डर देऊ शकत नाही", body: `दुकान तुमचे ${p.back} परत करेल.${p.why ? ` ${p.why}` : ""}` }),
     refunded: (p) => ({ title: "पैसे परत केले", body: `दुकानाने तुम्हाला ${p.back} परत केले.${p.ref ? ` UPI रेफ ${p.ref}.` : ""}` }),
     dueSoon: (p) => ({ title: "बिलाची तारीख जवळ आली", body: `बिल ${p.no}: ${p.amt} ची तारीख ${p.date} आहे. UPI ने किंवा दुकानात भरा.` }),
@@ -182,13 +188,18 @@ async function onEvent(req: Request, db: SupabaseClient, body: Record<string, st
 
   if (body.kind === "request") {
     if (app.notifyRequests === false) return json({ sent: 0, why: "setting_off" });
-    const { data: r } = await db.from("farmer_requests").select("id,party_id,kind,status,amount,item,qty,reply,answer_items,ref,code,refund,refunded,refund_ref").eq("shop_id", shopId).eq("id", body.requestId).maybeSingle();
+    const { data: r } = await db.from("farmer_requests").select("id,party_id,kind,status,amount,total,items,item,qty,reply,answer_items,ref,code,refund,refunded,refund_ref").eq("shop_id", shopId).eq("id", body.requestId).maybeSingle();
     if (!r) return json({ error: "not_found" }, 404);
     const short = Array.isArray(r.answer_items) && r.answer_items.length > 0;
     const prepaid = r.kind === "order" && Number(r.amount) > 0;
+    // Token order: what is still to be paid at the counter for the goods the shop gives.
+    const token = prepaid && Number(r.total) > Number(r.amount);
+    const given = new Map(((r.answer_items ?? []) as { id: string; qty: number }[]).map((g) => [g.id, Number(g.qty)]));
+    const value = token ? Math.round(((r.items ?? []) as { id: string; qty: number; rate?: number }[]).reduce((s, i) => s + Number(i.rate ?? 0) * (given.get(i.id) ?? Number(i.qty)), 0) + 1e-9) : 0;
+    const due = token ? Math.max(value - Number(r.amount), 0) : 0;
     const which = body.what === "refund" ? (prepaid && Number(r.refunded) > 0 ? "refunded" : "")
       : r.kind === "payment" && r.status === "received" ? "received" : r.kind === "booking" && (r.status === "ready" || r.status === "accepted") ? r.status
-      : prepaid ? ({ received: "payIn", not_received: "payNo", ready: short && Number(r.refund) > 0 ? "paidShort" : "paidReady", rejected: "paidNo" } as Record<string, string>)[r.status] ?? ""
+      : prepaid ? ({ received: "payIn", not_received: "payNo", ready: short && Number(r.refund) > 0 ? "paidShort" : due > 0 ? (short ? "dueShort" : "dueReady") : "paidReady", rejected: "paidNo" } as Record<string, string>)[r.status] ?? ""
       : r.kind === "order" && r.status === "ready" ? (short ? "orderShort" : "orderReady")
       : r.kind === "order" && r.status === "rejected" ? "orderNo" : "";
     if (!which) return json({ sent: 0, why: "nothing_to_tell" });
@@ -198,7 +209,7 @@ async function onEvent(req: Request, db: SupabaseClient, body: Record<string, st
     const subs = await subsFor(db, shopId, [r.party_id]);
     const item = r.kind === "order" ? String(r.item) : `${r.item}${Number(r.qty) > 0 ? ` × ${Number(r.qty)}` : ""}`;
     const back = rupees(which === "refunded" ? Number(r.refunded) : Math.max(Number(r.refund) - Number(r.refunded), 0));
-    const sent = await sendTo(db, shopId, subs, (l) => TEXT[l][which]({ amt: rupees(Number(r.amount)), item, why: String(r.reply ?? ""), code: String(r.code ?? ""), back, ref: String(r.refund_ref ?? "") }), `req-${r.id}`);
+    const sent = await sendTo(db, shopId, subs, (l) => TEXT[l][which]({ amt: rupees(Number(r.amount)), item, why: String(r.reply ?? ""), code: String(r.code ?? ""), back, due: rupees(due), ref: String(r.refund_ref ?? "") }), `req-${r.id}`);
     return json({ sent });
   }
 

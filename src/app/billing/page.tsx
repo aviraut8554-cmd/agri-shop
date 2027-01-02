@@ -17,7 +17,7 @@ import type { Batch, Estimate, LineItem, Party, Product, Sale } from "@/lib/type
 import { farmerRating, lateAmount, lateDays, type Rating } from "@/lib/credit";
 import Link from "next/link";
 import { saveEstimate, setEstimateStatus } from "@/lib/ops2";
-import { getRequest, notifyFarmerSoon, orderBilled, orderLines, orderPaid, saleForOrder } from "@/lib/kisan";
+import { getRequest, isToken, notifyFarmerSoon, orderBilled, orderLines, orderPaid, saleForOrder } from "@/lib/kisan";
 
 type BatchQ = Batch & { qty: number };
 interface Row {
@@ -56,7 +56,9 @@ function BillingPage() {
   const copyId = params.get("copy"); // start again from a bill that was undone
   const orderParam = params.get("order"); // make the bill for a Kisan app order
   // The order this bill is for; paid: money already taken in the app, at the rates of that day.
-  const [order, setOrder] = useState<{ id: string; partyId: string; paid: number; rates: Record<string, number> } | null>(null);
+  const [order, setOrder] = useState<{ id: string; partyId: string; paid: number; token: boolean; rates: Record<string, number> } | null>(null);
+  // Token order: UPI = the token, Cash = the rest, following the bill until the cashier types his own split.
+  const [autoSplit, setAutoSplit] = useState(false);
   const [openLines, setOpenLines] = useState<Set<string>>(new Set());
   const isEstimate = params.get("mode") === "estimate" || !!estimateId;
   const [estimate, setEstimate] = useState<Estimate | null>(null);
@@ -146,8 +148,10 @@ function BillingPage() {
       if (!live) return;
       setParty(p && !p.deleted ? p : null);
       setRows(loaded);
-      setOrder({ id: r.id, partyId: r.party_id, paid, rates });
-      if (paid > 0) setPayMode("upi");
+      const token = paid > 0 && isToken(r);
+      setOrder({ id: r.id, partyId: r.party_id, paid, token, rates });
+      setAutoSplit(token);
+      if (paid > 0) setPayMode(token ? "mix" : "upi");
       setErr(short.length ? t("ordShortStock").replace("{list}", short.join(", ")) : "");
     })();
     return () => {
@@ -237,10 +241,18 @@ function BillingPage() {
 
   const items = rows.map((r) => r.line);
   const tot = useMemo(() => totals(items), [items]);
-  const paidCash = payMode === "cash" ? tot.total : payMode === "mix" ? cash : 0;
-  const paidUpi = payMode === "upi" ? tot.total : payMode === "mix" ? upi : 0;
-  const credit = Math.max(0, Math.round((tot.total - paidCash - paidUpi) * 100) / 100);
   const paidInApp = !!order?.paid && party?.id === order.partyId;
+  const split = autoSplit && paidInApp && !!order?.token;
+  const mixUpi = split ? Math.min(order!.paid, tot.total) : upi;
+  const mixCash = split ? Math.round((tot.total - mixUpi) * 100) / 100 : cash;
+  const typeSplit = (nextCash: number, nextUpi: number) => {
+    setAutoSplit(false);
+    setCash(nextCash);
+    setUpi(nextUpi);
+  };
+  const paidCash = payMode === "cash" ? tot.total : payMode === "mix" ? mixCash : 0;
+  const paidUpi = payMode === "upi" ? tot.total : payMode === "mix" ? mixUpi : 0;
+  const credit = Math.max(0, Math.round((tot.total - paidCash - paidUpi) * 100) / 100);
   const appDiff = paidInApp ? Math.round((tot.total - order!.paid) * 100) / 100 : 0; // bill minus what he paid in the app
   const td = today();
 
@@ -330,6 +342,7 @@ function BillingPage() {
     setParty(null);
     setCash(0);
     setUpi(0);
+    setAutoSplit(false);
     setPayMode("cash");
     setSeason("");
     setErr("");
@@ -454,8 +467,8 @@ function BillingPage() {
       const bad = lineRateError(r);
       if (bad) return setErr(bad);
     }
-    if (payMode === "mix" && (cash < 0 || upi < 0)) return setErr(t("errPaidMore"));
-    if (payMode === "mix" && cash + upi > tot.total + 0.005) return setErr(t("errPaidMore"));
+    if (payMode === "mix" && (mixCash < 0 || mixUpi < 0)) return setErr(t("errPaidMore"));
+    if (payMode === "mix" && mixCash + mixUpi > tot.total + 0.005) return setErr(t("errPaidMore"));
     if (credit > 0 && !party) return setErr(t("errCreditNeedsFarmer"));
     if (await isDayLocked(date)) return setErr(t("errDayClosed"));
     const short = rows.find((r) => warnings(r).includes(t("stockShort")));
@@ -465,7 +478,8 @@ function BillingPage() {
     if (overLimit && !confirm(`${t("overLimit")}. ${t("continueQ")}`)) return;
     if (creditStopped && user.role !== "owner") return setErr(t("errCreditStopStaff").replace("{n}", String(partyLate)));
     if (creditStopped && !confirm(`${t("creditStopped").replace("{n}", String(partyLate))}. ${t("continueQ")}`)) return;
-    if (paidInApp && Math.abs(appDiff) > 0.5) {
+    // A token order's bill is meant to be more than what came by UPI.
+    if (paidInApp && Math.abs(appDiff) > 0.5 && !(order!.token && appDiff > 0)) {
       const q = t(appDiff > 0 ? "opMoreQ" : "opLessQ").replace("{paid}", money(order!.paid)).replace("{bill}", money(tot.total)).replace("{diff}", money(Math.abs(appDiff)));
       if (payMode === "upi" && !confirm(q)) return;
     }
@@ -525,8 +539,8 @@ function BillingPage() {
       )}
       {paidInApp && (
         <div id="paid-in-app" className="mb-3 rounded-[12px] border border-emerald-300 bg-emerald-50 px-4 py-3 text-[15px] font-semibold text-emerald-900">
-          ✓ {t("opBill").replace("{amt}", money(order!.paid))}
-          {rows.length > 0 && Math.abs(appDiff) > 0.5 && (
+          ✓ {order!.token ? t("opTokenBill").replace("{amt}", money(order!.paid)).replace("{due}", money(Math.max(appDiff, 0))) : t("opBill").replace("{amt}", money(order!.paid))}
+          {rows.length > 0 && Math.abs(appDiff) > 0.5 && !(order!.token && appDiff > 0) && (
             <span className="block font-normal text-amber-900">{t(appDiff > 0 ? "opBillMore" : "opBillLess").replace("{diff}", money(Math.abs(appDiff)))}</span>
           )}
         </div>
@@ -773,16 +787,16 @@ function BillingPage() {
           </div>
           {payMode === "mix" && (
             <div className="mt-3 grid grid-cols-3 gap-2">
-              <Field label={t("cash")}><NumInput value={cash} onChange={setCash} /></Field>
-              <Field label={t("upi")}><NumInput value={upi} onChange={setUpi} /></Field>
+              <Field label={t("cash")}><NumInput value={mixCash} onChange={(n) => typeSplit(n, mixUpi)} /></Field>
+              <Field label={t("upi")}><NumInput value={mixUpi} onChange={(n) => typeSplit(mixCash, n)} /></Field>
               <Field label={t("creditShort")}>
                 {/* Udhaar is whatever Cash + UPI leave unpaid, so the three always add up to the bill. */}
                 <div id="mix-credit" className={`flex min-h-[44px] items-center justify-end rounded-lg border px-3 text-base font-semibold ${credit > 0 ? "border-amber-300 bg-amber-50 text-amber-900" : "border-slate-200 bg-slate-50 text-slate-500"}`}>
                   {money(credit)}
                 </div>
               </Field>
-              {cash + upi > tot.total + 0.005 && <p className="col-span-3 text-sm text-red-600">{t("errPaidMore")}</p>}
-              {cash + upi <= tot.total + 0.005 && <p className="col-span-3 text-xs text-slate-500">{t("mixHint")}</p>}
+              {mixCash + mixUpi > tot.total + 0.005 && <p className="col-span-3 text-sm text-red-600">{t("errPaidMore")}</p>}
+              {mixCash + mixUpi <= tot.total + 0.005 && <p className="col-span-3 text-xs text-slate-500">{t("mixHint")}</p>}
             </div>
           )}
           {credit > 0 && (

@@ -602,6 +602,7 @@ export default function KisanApp() {
                       {...shop}
                       id={view.id}
                       amount={view.amount}
+                      total={view.total}
                       offline={state === "offline"}
                       onSent={refresh}
                     />

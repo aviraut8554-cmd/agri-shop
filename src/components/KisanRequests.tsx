@@ -9,7 +9,7 @@ import { useApp } from "./AppProvider";
 import { Button, Modal, NumInput } from "./ui";
 import { addDays, fmtDate, money } from "@/lib/calc";
 import { db, today } from "@/lib/db";
-import { answerOrder, answerOrderPayment, answerRequest, farmerLink, indiaDate, openRequests, orderBilled, orderLines, ORDER_DAYS, paymentForRequest, refundSent, requestScreenshot, requestTag, saleForOrder, type FarmerRequest } from "@/lib/kisan";
+import { answerOrder, answerOrderPayment, answerRequest, dueAtShop, farmerLink, indiaDate, isToken, orderTotal, openRequests, orderBilled, orderLines, ORDER_DAYS, paymentForRequest, refundSent, requestScreenshot, requestTag, saleForOrder, type FarmerRequest } from "@/lib/kisan";
 import { whatsappLink } from "@/lib/ops2";
 import type { Party } from "@/lib/types";
 import { batchesWithStock, ledger, savePayment } from "@/lib/ops";
@@ -232,6 +232,8 @@ function OrderRow({ r, reload, onShot }: { r: FarmerRequest; reload: () => void;
   const checking = paid && r.status === "new"; // the farmer says he paid; nobody has looked yet
   const toPack = r.status === "received" || (!paid && r.status === "new");
   const due = Number(r.refund_due ?? 0);
+  const part = isToken(r); // only a token came by UPI
+  const collect = part ? dueAtShop(r.items, r.answer_items ?? [], r.amount) : 0;
   const fill = (k: string, p: Record<string, string | number>) => Object.entries(p).reduce((s, [a, b]) => s.split(`{${a}}`).join(String(b)), t(k));
   const run = async (f: () => Promise<void>) => {
     setBusy(true);
@@ -294,6 +296,7 @@ function OrderRow({ r, reload, onShot }: { r: FarmerRequest; reload: () => void;
             <div>
               <div className="text-[24px] font-bold leading-tight">{rs(r.amount)}</div>
               <div className="text-sm text-slate-600">{r.ref ? fill("opRef", { ref: r.ref }) : t("opNoRef")}</div>
+              {part && <div className="text-sm font-semibold text-amber-900">{fill("opToken", { total: rs(orderTotal(r)), due: rs(collect) })}</div>}
             </div>
             {r.ref && (
               <Button variant="secondary" onClick={() => navigator.clipboard?.writeText(r.ref).then(() => setCopied(true), () => undefined)}>
@@ -303,7 +306,7 @@ function OrderRow({ r, reload, onShot }: { r: FarmerRequest; reload: () => void;
           </div>
         )}
         {paid && !checking && r.paid_at && r.status !== "rejected" && (
-          <div className="text-[13px] font-semibold text-emerald-800">✓ {fill("opPaid", { amt: rs(r.amount) })}{r.ref ? ` · ${r.ref}` : ""}</div>
+          <div className="text-[13px] font-semibold text-emerald-800">✓ {part && ["received", "ready"].includes(r.status) ? fill("opTokenPaid", { amt: rs(r.amount), due: rs(collect) }) : fill("opPaid", { amt: rs(r.amount) })}{r.ref ? ` · ${r.ref}` : ""}</div>
         )}
 
         <ul className="mt-1.5 flex flex-col gap-1 text-sm">
@@ -360,6 +363,7 @@ function OrderRow({ r, reload, onShot }: { r: FarmerRequest; reload: () => void;
           {r.status === "ready" && <Button variant="secondary" disabled={busy} onClick={no}>{t("ordCloseBtn")}</Button>}
         </div>
         {paid && r.status === "ready" && <p className="mt-1.5 text-[13px] text-slate-500">{t("opHereHint")}</p>}
+        {part && r.status === "ready" && <p className="mt-1 text-[13px] text-slate-500">{fill("opTokenNoShow", { btn: t("ordCloseBtn") })}</p>}
       </div>
       {shortOpen && <ShortModal r={r} stock={stock ?? new Map()} onClose={() => setShortOpen(false)} onSave={(given) => run(async () => { await answerOrder(r.id, "ready", "", given); setShortOpen(false); })} err={err} busy={busy} />}
     </div>
@@ -385,6 +389,7 @@ function ShortModal({ r, stock, onClose, onSave, err, busy }: { r: FarmerRequest
           </div>
         ))}
       </div>
+      {!nothing && back < 0 && isToken(r) && <p className="mt-2 text-sm font-semibold text-slate-700">{t("opCollect").replace("{amt}", rs(-back))}</p>}
       {!nothing && back > 0 && <p id="ord-back" className="mt-2 text-sm font-semibold text-amber-900">{t("opShortBack").replace("{amt}", rs(back))}</p>}
       {nothing && <p className="mt-2 text-sm text-amber-800">{t("ordNothing")}</p>}
       {err && <p className="mt-2 text-sm text-red-600">{err}</p>}

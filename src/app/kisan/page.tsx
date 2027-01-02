@@ -9,7 +9,7 @@ import { KisanRequests, useKisanRequests } from "@/components/KisanRequests";
 import { Badge, Button, Card, Empty, Field, Input, Modal, NumInput, PageTitle, Select, Table, Textarea } from "@/components/ui";
 import { fmtDate, money } from "@/lib/calc";
 import { audit, db, nowIso, stamp, today } from "@/lib/db";
-import { farmerLink, iconKey, makeAppIcons, notifyFarmers, okLink, pushFarmerCount, recentRequests, resetFarmerLink, seenByParty, seenStats, setFarmerPin, shrinkImage, youtubeThumb, type FarmerRequest, type SeenStats } from "@/lib/kisan";
+import { farmerLink, iconKey, makeAppIcons, notifyFarmers, okLink, pushFarmerCount, recentRequests, resetFarmerLink, seenByParty, seenStats, setFarmerPin, shrinkImage, youtubeThumb, type FarmerRequest, type SeenStats, isToken } from "@/lib/kisan";
 import { whatsappLink } from "@/lib/ops2";
 import { planIncludes } from "@/lib/plans";
 import type { KisanAppSettings, Lang, Party, Post, PostKind } from "@/lib/types";
@@ -106,7 +106,7 @@ function RequestsTab({ req }: { req: ReturnType<typeof useKisanRequests> }) {
                 <tr key={r.id}>
                   <td className="whitespace-nowrap">{fmtDate(r.created_at.slice(0, 10))}</td>
                   <td>{r.party_name}</td>
-                  <td>{r.kind === "payment" ? `${money(r.amount)} · ${r.ref}` : r.kind === "order" ? `${r.item}${r.amount > 0 ? ` · ${money(r.amount)}` : ""}` : `${r.item} × ${r.qty}`}</td>
+                  <td>{r.kind === "payment" ? `${money(r.amount)} · ${r.ref}` : r.kind === "order" ? `${r.item}${r.amount > 0 ? ` · ${money(r.amount)}${isToken(r) ? ` (${t("opTokenTag")})` : ""}` : ""}` : `${r.item} × ${r.qty}`}</td>
                   <td><Badge tone={r.status === "received" || r.status === "done" ? "green" : ["rejected", "not_received", "cancelled", "expired"].includes(r.status) ? "red" : "blue"}>{statusLabel(t, r.status)}</Badge></td>
                 </tr>
               ))}
@@ -645,6 +645,22 @@ function SettingsTab() {
             <input id="kc-take-orders" type="checkbox" className="mt-0.5 h-5 w-5 shrink-0 accent-emerald-700" checked={!!s.takeOrders} onChange={(e) => set({ takeOrders: e.target.checked })} />
           </label>
           {s.takeOrders && !shop.upiId?.trim() && <p className="rounded-[10px] bg-amber-50 p-2 text-sm text-amber-900">{t("kcOrderUpi")}</p>}
+          {s.takeOrders && !!shop.upiId?.trim() && (
+            <div className="rounded-[12px] border border-slate-200 p-3">
+              <label className="flex items-start justify-between gap-3 text-[15px]">
+                <span>
+                  <span className="font-semibold">{t("kcToken")}</span>
+                  <span className="block text-xs text-slate-500">{t("kcTokenHint")}</span>
+                </span>
+                <input id="kc-token" type="checkbox" className="mt-0.5 h-5 w-5 shrink-0 accent-emerald-700" checked={!!s.tokenPct} onChange={(e) => set({ tokenPct: e.target.checked ? 20 : 0 })} />
+              </label>
+              {!!s.tokenPct && (
+                <div className="mt-2 max-w-[12rem]">
+                  <Field label={t("kcTokenPct")}><NumInput value={s.tokenPct} onChange={(n) => set({ tokenPct: Math.max(1, Math.min(90, Math.round(n))) })} /></Field>
+                </div>
+              )}
+            </div>
+          )}
           {!s.takeOrders && (
             <>
               <label className="flex items-center justify-between gap-2 text-[15px]">{t("kcSeeStock")}<input id="kc-show-stock" type="checkbox" className="h-5 w-5 accent-emerald-700" checked={!!s.showStock} onChange={(e) => set({ showStock: e.target.checked })} /></label>

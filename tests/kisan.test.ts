@@ -1,7 +1,7 @@
 import "fake-indexeddb/auto";
 import { test } from "node:test";
 import assert from "node:assert/strict";
-import { cleanRef, okLink, orderLines, refLooksRight, youtubeThumb } from "../src/lib/kisan";
+import { cleanRef, dueAtShop, isToken, okLink, orderLines, refLooksRight, tokenOf, youtubeThumb } from "../src/lib/kisan";
 import { kt, KTEXT } from "../src/lib/kisanText";
 
 test("UPI ref check: spaces allowed, 6-40 letters or digits", () => {
@@ -97,4 +97,20 @@ test("the drawing shows the right use for every medicine on the ready list", asy
   assert.deepEqual(lookOf({ name: "Ammonium Sulphate 50kg", category: "fertilizer", unit: "bag" }).grade, ["AMMONIUM", "SULPHATE"]);
   assert.equal(lookOf({ name: "Bt Cotton 475g", category: "seed", unit: "pkt" }).crop, "cotton");
   assert.equal(lookOf({ name: "Roundup 1L", category: "pesticide", unit: "btl", technical: "Glyphosate 41% SL" }).shape, "can");
+});
+
+test("token booking: the same token as the server, and what is left to pay at the counter", () => {
+  assert.equal(tokenOf(2940, 20), 588);
+  assert.equal(tokenOf(1355, 20), 271);
+  assert.equal(tokenOf(1001, 20), 201); // rounded up to a whole rupee
+  assert.equal(tokenOf(1, 20), null); // the token would be the whole order
+  assert.equal(tokenOf(500, 0), null);
+  assert.equal(tokenOf(500, undefined), null);
+  assert.equal(isToken({ amount: 588, total: 2940 }), true);
+  assert.equal(isToken({ amount: 2940, total: 2940 }), false);
+  assert.equal(isToken({ amount: 900, total: 0 }), false); // orders from before tokens
+  const items = [{ id: "a", name: "A", unit: "bag", qty: 2, rate: 1470 }];
+  assert.equal(dueAtShop(items, [], 588), 2352);
+  assert.equal(dueAtShop(items, [{ id: "a", qty: 1 }], 588), 882);
+  assert.equal(dueAtShop(items, [{ id: "a", qty: 0 }], 588), 0); // nothing given: the token goes back
 });
