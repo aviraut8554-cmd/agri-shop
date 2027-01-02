@@ -30,6 +30,8 @@ const VARIETIES_BY_CROP: Record<string, string[]> = {
 const IRRIGATION = ["Rainfed", "Well", "Borewell", "Canal", "Drip", "Sprinkler", "Other"];
 const SOILS = ["Black soil", "Medium black soil", "Deep black soil", "Red soil", "Sandy soil", "Loamy soil", "Laterite soil", "Other"];
 const UNITS = ["kg", "g", "litre", "ml", "bag", "packet", "bottle", "acre", "hour", "day", "quintal", "ton"];
+const WATER_SOURCES = ["Well", "Borewell", "Canal", "River", "Farm pond", "Rainwater", "Other"];
+const GRADES = ["A", "B", "C", "Premium", "Standard", "Local market", "Other"];
 function ChoiceField({ value, options, onChange, placeholder }: { value: string; options: string[]; onChange: (v: string) => void; placeholder: string }) {
   const choices = options.filter((option) => option !== "Other");
   const custom = value === "__custom" || (value !== "" && !choices.includes(value));
@@ -70,6 +72,13 @@ function CropPage() {
   const [area, setArea] = useState(0);
   const [cost, setCost] = useState(0);
   const [notes, setNotes] = useState("");
+  const [target, setTarget] = useState("");
+  const [severity, setSeverity] = useState<CropActivity["severity"]>("medium");
+  const [irrigationSource, setIrrigationSource] = useState("");
+  const [durationMinutes, setDurationMinutes] = useState(0);
+  const [qualityGrade, setQualityGrade] = useState("");
+  const [sellingPrice, setSellingPrice] = useState(0);
+  const [followUpDate, setFollowUpDate] = useState("");
   const [msg, setMsg] = useState("");
   const data = useLiveQuery(async () => {
     const [crops, parties, products, activities, sales] = await Promise.all([
