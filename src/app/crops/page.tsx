@@ -101,16 +101,24 @@ function CropPage() {
   const farmerName = (id:string) => farmers.find(x=>x.id===id)?.name ?? "Unknown farmer";
   const cropActivities = useMemo(()=>activityCrop ? (data?.activities??[]).filter(x=>x.cropId===activityCrop.id) : [],[data?.activities,activityCrop]);
   const saveCrop = async () => {
-    if (!editing || !editing.cropName.trim() || editing.acreage <= 0) return setMsg("Crop name and acreage are required.");
-    const row = { ...editing, updatedAt: nowIso() };
+    if (!editing || !editing.cropName.trim() || !Number.isFinite(editing.acreage) || editing.acreage <= 0 || editing.acreage > 1000000) {
+      return setMsg("Enter a valid crop name and acreage greater than 0.");
+    }
+    const farmer = farmers.find((f) => f.id === editing.farmerId);
+    if (!farmer || farmer.shopId !== shop.id || farmer.type !== "farmer" || farmer.deleted) {
+      return setMsg("This crop profile is not linked to a valid farmer in this shop.");
+    }
+    const row = { ...editing, shopId: shop.id, updatedAt: nowIso() };
     const existed = await db.cropProfiles.get(row.id);
     await db.cropProfiles.put(row);
     await audit(ctx.shopId, ctx.user, "cropProfiles", row.id, existed ? "update" : "create", row.cropName);
     setEditing(null); setMsg("Crop profile saved.");
   };
   const addCrop = () => {
-    if (!farmerId) return setMsg("Select a farmer first.");
-    setEditing(blank(shop.id, farmerId, ctx.user));
+    const farmer = farmers.find((f) => f.id === farmerId && f.shopId === shop.id && f.type === "farmer" && !f.deleted);
+    if (!farmer) return setMsg("Select a valid farmer first.");
+    setMsg("");
+    setEditing(blank(shop.id, farmer.id, ctx.user));
   };
   const saveActivity = async () => {
     if (!activityCrop) return;
