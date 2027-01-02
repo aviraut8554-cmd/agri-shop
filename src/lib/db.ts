@@ -25,6 +25,8 @@ import type {
   Scheme,
   PosCheck,
   Post,
+  CropProfile,
+  CropActivity,
 } from "./types";
 
 // Local, offline-first database (IndexedDB). Every screen reads and writes
