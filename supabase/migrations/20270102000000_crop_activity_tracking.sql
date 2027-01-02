@@ -113,7 +113,7 @@ begin
      or coalesce(p_status, '') not in ('active', 'completed') then
     return jsonb_build_object('error', 'invalid_profile');
   end if;
-  if coalesce(p_sowing_date, '') !~ '^\\d{4}-\\d{2}-\\d{2}$' then
+  if coalesce(p_sowing_date, '') !~ '^[0-9]{4}-[0-9]{2}-[0-9]{2}$' then
     return jsonb_build_object('error', 'invalid_date');
   end if;
   begin
