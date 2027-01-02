@@ -55,8 +55,9 @@ function CropPage() {
   const saveCrop = async () => {
     if (!editing || !editing.cropName.trim() || editing.acreage <= 0) return setMsg("Crop name and acreage are required.");
     const row = { ...editing, updatedAt: nowIso() };
+    const existed = await db.cropProfiles.get(row.id);
     await db.cropProfiles.put(row);
-    await audit(ctx.shopId, ctx.user, "cropProfiles", row.id, "save", row.cropName);
+    await audit(ctx.shopId, ctx.user, "cropProfiles", row.id, existed ? "update" : "create", row.cropName);
     setEditing(null); setMsg("Crop profile saved.");
   };
   const addCrop = () => {
