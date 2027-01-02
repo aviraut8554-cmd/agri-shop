@@ -266,7 +266,6 @@ function CropPage() {
     </Card>}
     {msg && <p className="my-3 text-sm text-emerald-700">{msg}</p>}
     <div className="grid gap-3 lg:grid-cols-2">
-    <div className="grid gap-3 lg:grid-cols-2>
       {(data?.crops??[]).map(c=><Card key={c.id} title={c.cropName}>
         <div className="mb-2 flex flex-wrap gap-2"><Badge>{c.season}</Badge><Badge>{c.acreage} acres</Badge><Badge>{c.status}</Badge></div>
         <p className="text-sm text-slate-600">{farmerName(c.farmerId)} · {c.variety || "Variety not specified"}</p>
