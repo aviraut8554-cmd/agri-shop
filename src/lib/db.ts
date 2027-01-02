@@ -53,7 +53,8 @@ export class AgriDB extends Dexie {
   purchaseOrders!: Table<PurchaseOrder, string>;
   schemes!: Table<Scheme, string>;
   posChecks!: Table<PosCheck, string>;
-  posts!: Table<Post, string>;\n  cropProfiles!: Table<CropProfile, string>;\n  cropActivities!: Table<CropActivity, string>;
+  posts!: Table<Post, string>;
+  cropProfiles!: Table<CropProfile, string>;\n  cropActivities!: Table<CropActivity, string>;
   /** Local only: things a browser can remember but not sync, such as the backup folder. */
   handles!: Table<{ key: string; value: unknown }, string>;
 
@@ -87,7 +88,8 @@ export class AgriDB extends Dexie {
     });
     this.version(4).stores({ handles: "key" });
     this.version(5).stores({ posts: "id, kind, status, till" });
-    this.version(6).stores({ cashMoves: "id, date, kind" });\n    this.version(7).stores({ cropProfiles: "id, shopId, farmerId, season, cropName, status, updatedAt", cropActivities: "id, shopId, cropId, farmerId, date, kind, updatedAt" });
+    this.version(6).stores({ cashMoves: "id, date, kind" });
+    this.version(7).stores({ cropProfiles: "id, shopId, farmerId, season, cropName, status, updatedAt", cropActivities: "id, shopId, cropId, farmerId, date, kind, updatedAt" });
   }
 }
 
