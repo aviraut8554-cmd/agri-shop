@@ -75,7 +75,7 @@ function BillingPage() {
   const [date, setDate] = useState(today());
   const [err, setErr] = useState("");
   const [busy, setBusy] = useState(false);
-  const [cropPrompt, setCropPrompt] = useState<{ farmerId: string; year: string; nextUrl: string } | null>(null);
+  const [cropPrompt, setCropPrompt] = useState<{ farmerId: string; year: string; nextUrl: string; hasProfile: boolean } | null>(null);
   const partyBal =
     useLiveQuery(
       async () => (party ? ((await balances("farmer")).get(party.id) ?? 0) - (editing?.partyId === party.id ? editing.credit : 0) : 0),
@@ -508,9 +508,9 @@ function BillingPage() {
           ]);
           const firstBillThisYear = bills.filter(x => !x.deleted && x.date.slice(0, 4) === year).length === 1;
           const hasYearProfile = profiles.some(x => !x.deleted && (x.createdAt.slice(0, 4) === year || x.season.includes(year)));
-          if (firstBillThisYear && !hasYearProfile && party.cropPromptSkippedYear !== year) {
+          if (firstBillThisYear && party.cropPromptSkippedYear !== year) {
             setBusy(false);
-            setCropPrompt({ farmerId: party.id, year, nextUrl });
+            setCropPrompt({ farmerId: party.id, year, nextUrl, hasProfile: hasYearProfile });
             return;
           }
         }
@@ -524,8 +524,8 @@ function BillingPage() {
 
   return (
     <>
-      <Modal open={!!cropPrompt} onClose={() => { if (cropPrompt) router.push(cropPrompt.nextUrl); setCropPrompt(null); }} title="Set up this farmer’s crop profile?">
-        <p className="mb-4 text-sm text-slate-600">The bill has been saved. Add the farmer’s crop and field details for {cropPrompt?.year}, or skip and continue billing. You can create the profile manually later.</p>
+      <Modal open={!!cropPrompt} onClose={() => { if (cropPrompt) router.push(cropPrompt.nextUrl); setCropPrompt(null); }} title={cropPrompt?.hasProfile ? "Crop profile already exists" : "Set up this farmer’s crop profile?"}>
+        <p className="mb-4 text-sm text-slate-600">{cropPrompt?.hasProfile ? "The bill has been saved. This farmer already has a crop profile for " + cropPrompt.year + ". Open the existing profile or continue to the bill." : "The bill has been saved. Add the farmer’s crop and field details for " + cropPrompt?.year + ", or skip and continue billing. You can create the profile manually later."}</p>
         <div className="flex flex-wrap justify-end gap-2">
           <Button variant="secondary" onClick={async () => {
             if (!cropPrompt) return;
@@ -538,8 +538,8 @@ function BillingPage() {
             if (!cropPrompt) return;
             const id = cropPrompt.farmerId;
             setCropPrompt(null);
-            router.push(`/crops/?farmer=${encodeURIComponent(id)}`);
-          }}>Create crop profile</Button>
+            router.push(`/crops/?farmer=${encodeURIComponent(id)}${cropPrompt.hasProfile ? "&view=1" : ""}`);
+          }}>{cropPrompt?.hasProfile ? "View existing profile" : "Create crop profile"}</Button>
         </div>
       </Modal>
       <ScreenHead
