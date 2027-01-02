@@ -120,10 +120,14 @@ function CropPage() {
     if (!data) return null;
     const byCrop = new Map<string, { count: number; acreage: number; expense: number }>();
     const byVillage = new Map<string, { farmers: Set<string>; acreage: number; expense: number }>();
+    const bySeason = new Map<string, { count: number; acreage: number; expense: number }>();
+    const byActivity = new Map<string, { count: number; expense: number }>();
     for (const crop of data.crops) {
       const cropExpense = data.activities.filter((activity) => activity.cropId === crop.id).reduce((sum, activity) => sum + activity.actualCost, 0);
       const cropRow = byCrop.get(crop.cropName) ?? { count: 0, acreage: 0, expense: 0 };
       cropRow.count += 1; cropRow.acreage += crop.acreage; cropRow.expense += cropExpense; byCrop.set(crop.cropName, cropRow);
+      const seasonRow = bySeason.get(crop.season) ?? { count: 0, acreage: 0, expense: 0 };
+      seasonRow.count += 1; seasonRow.acreage += crop.acreage; seasonRow.expense += cropExpense; bySeason.set(crop.season, seasonRow);
       const village = farmers.find((farmer) => farmer.id === crop.farmerId)?.village?.trim() || "Village not recorded";
       const villageRow = byVillage.get(village) ?? { farmers: new Set<string>(), acreage: 0, expense: 0 };
       villageRow.farmers.add(crop.farmerId); villageRow.acreage += crop.acreage; villageRow.expense += cropExpense; byVillage.set(village, villageRow);
@@ -131,6 +135,8 @@ function CropPage() {
     return {
       cropRows: [...byCrop.entries()].map(([name, value]) => ({ name, ...value })).sort((a, b) => b.acreage - a.acreage),
       villageRows: [...byVillage.entries()].map(([name, value]) => ({ name, farmers: value.farmers.size, acreage: value.acreage, expense: value.expense })).sort((a, b) => b.acreage - a.acreage),
+      seasonRows: [...bySeason.entries()].map(([name, value]) => ({ name, ...value })).sort((a, b) => b.acreage - a.acreage),
+      activityRows: [...byActivity.entries()].map(([name, value]) => ({ name, ...value })).sort((a, b) => b.expense - a.expense),
       acreage: data.crops.reduce((sum, crop) => sum + crop.acreage, 0),
       expense: data.activities.reduce((sum, activity) => sum + activity.actualCost, 0),
       active: data.crops.filter((crop) => crop.status === "active").length,
